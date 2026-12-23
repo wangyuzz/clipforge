@@ -100,7 +100,7 @@ export default function AssetsPage() {
   const { providers, defaultImageModel, defaultVideoModel, customModels, imageParams, videoParams, llm, motionIntensity, setMotionIntensity, motionRealism, setMotionRealism, chainMode, setChainMode, visualLook, setVisualLook } = useSettingsStore();
   // beginner/director split: simple mode hides the director panel, the storyboard-grid button
   // and per-shot camera tooling — beginners see shots + generate, nothing else
-  const spendCapUsd = useSettingsStore((st) => st.spendCapUsd);
+  const spendCapCny = useSettingsStore((st) => st.spendCapCny);
   const uiMode = useSettingsStore((st) => st.uiMode);
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
@@ -154,7 +154,7 @@ export default function AssetsPage() {
   /** Priced dryRun awaiting confirmation — nothing has been billed while this is set */
   const [filmPlan, setFilmPlan] = useState<FilmPreview | null>(null);
   const [filmCapAck, setFilmCapAck] = useState(false);
-  const filmNeedsCapAck = !!filmPlan && spendCapUsd > 0 && (!filmPlan.estimate || filmPlan.estimate.maxUsd > spendCapUsd);
+  const filmNeedsCapAck = !!filmPlan && spendCapCny > 0;
   // on-camera presenter from the character library; their multi-view sheet rides the
   // grid and film passes as an identity reference so the person stops morphing
   const { characters: presenterLib } = useCharacterStore();
@@ -950,7 +950,7 @@ export default function AssetsPage() {
       const res = await fetch(`/api/project/${id}/storyboard-film`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scriptId, dryRun: true, spendCapUsd, ...filmVideoRequest(videoModelTarget, videoParams), characterSheetUrl: presenterSheet }),
+        body: JSON.stringify({ scriptId, dryRun: true, spendCapCny, ...filmVideoRequest(videoModelTarget, videoParams), characterSheetUrl: presenterSheet }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || t("filmFailed"));
@@ -961,7 +961,7 @@ export default function AssetsPage() {
     } finally {
       setIsFilmGenerating(false);
     }
-  }, [id, scriptId, videoModelTarget, videoParams, presenterSheet, spendCapUsd, isFilmGenerating, t]);
+  }, [id, scriptId, videoModelTarget, videoParams, presenterSheet, spendCapCny, isFilmGenerating, t]);
 
   const runStoryboardFilm = useCallback(async () => {
     if (!videoModelTarget || !scriptId || isFilmGenerating || !filmPlan || (filmNeedsCapAck && !filmCapAck)) return;
@@ -976,7 +976,7 @@ export default function AssetsPage() {
           ...filmVideoRequest(videoModelTarget, videoParams),
           apiKey: videoModelTarget.apiKey,
           confirmedPreviewKey: filmPlan.previewKey,
-          spendCapUsd,
+          spendCapCny,
           acknowledgeOverCap: filmCapAck,
           characterSheetUrl: presenterSheet,
         }),
@@ -994,7 +994,7 @@ export default function AssetsPage() {
     } finally {
       setIsFilmGenerating(false);
     }
-  }, [id, scriptId, videoModelTarget, videoParams, isFilmGenerating, presenterSheet, spendCapUsd, filmPlan, filmNeedsCapAck, filmCapAck, t]);
+  }, [id, scriptId, videoModelTarget, videoParams, isFilmGenerating, presenterSheet, spendCapCny, filmPlan, filmNeedsCapAck, filmCapAck, t]);
 
   // generate all in one click (sequential, to avoid hitting platform rate limits with concurrent requests).
   // With auto-motion on, this runs TWO passes: (1) every static keyframe, (2) keyframe-chained i2v per shot —
@@ -1356,20 +1356,14 @@ export default function AssetsPage() {
               </p>
             )}
             <p className="mt-1.5 tabular-nums">
-              {filmPlan.estimate
-                ? t("filmEstimate", {
-                    total: filmPlan.estimate.maxUsd.toFixed(2),
-                    unit: filmPlan.estimate.unitUsd,
-                    seconds: filmPlan.estimate.seconds,
-                  })
-                : t("filmEstimateUnknown", { model: filmPlan.model })}
+              {t("filmEstimateUnknown", { model: filmPlan.model })}
             </p>
             {filmPlan.durationOverflow && <p>{t("filmDurationWarn", { seconds: filmPlan.scriptSeconds, max: filmPlan.modelMaxSeconds })}</p>}
             {!filmPlan.referenceQuota.ok && <p>{t("filmQuotaWarn", { count: filmPlan.referenceQuota.count, max: filmPlan.referenceQuota.limit ?? 0 })}</p>}
             {filmNeedsCapAck && (
               <label className="mt-2 flex items-center gap-2">
                 <input type="checkbox" checked={filmCapAck} onChange={(event) => setFilmCapAck(event.target.checked)} />
-                {t("filmCapConfirm", { cap: spendCapUsd })}
+                {t("filmCapConfirm", { cap: spendCapCny })}
               </label>
             )}
             <div className="mt-3 flex gap-2">

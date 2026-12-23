@@ -17,8 +17,6 @@ import {
   filmDurationFit,
   referenceQuotaCheck,
   resolveFilmModel,
-  estimateFilmSpend,
-  parseUnitUsd,
   FILM_MAX_SECONDS,
 } from "@/lib/storyboard-film";
 import {
@@ -29,7 +27,6 @@ import {
   type HeroReferenceInput,
   type HeroShotPlanInput,
 } from "@/lib/omnimodal-hero";
-import { fetchAtlasCatalog } from "@/lib/providers/atlas-catalog";
 import { ATLAS_BASE_URL } from "@/lib/atlas-onekey";
 import { toRemoteUsableImage } from "@/lib/remote-image";
 import { probeMedia } from "@/lib/media-probe";
@@ -103,7 +100,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       options,
       characterSheetUrl,
       dryRun,
-      spendCapUsd,
+      spendCapCny,
       acknowledgeOverCap,
       confirmedPreviewKey,
       allowCustomModel,
@@ -121,8 +118,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       characterSheetUrl?: string;
       /** Preview only: return the full film prompt + counts + warnings, submit nothing, spend nothing */
       dryRun?: boolean;
-      /** Refuse to submit when the estimate exceeds this many USD (0/omitted = no cap) */
-      spendCapUsd?: number;
+      /** Refuse to submit when the estimate exceeds this many yuan (0/omitted = no cap) */
+      spendCapCny?: number;
       /** Explicit go-ahead for a generation the cap would otherwise block */
       acknowledgeOverCap?: boolean;
       confirmedPreviewKey?: string;
@@ -148,7 +145,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         options,
         characterSheetUrl,
         dryRun,
-        spendCapUsd,
+        spendCapCny,
         acknowledgeOverCap,
         confirmedPreviewKey,
         heroPresetId,
@@ -208,19 +205,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const size = { width: opts.width ?? 720, height: opts.height ?? 1280 };
     const prompt = buildStoryboardFilmPrompt(shots, script.characters, { characterSheet: !!characterSheetUrl });
     const dialogueWarnings = dialogueDensityWarnings(shots);
-    const rawCap = Number(spendCapUsd);
+    const rawCap = Number(spendCapCny);
     const cap = Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 0;
     const checkCap = cap > 0 && acknowledgeOverCap !== true;
     if (dryRun || confirmedPreviewKey !== undefined || checkCap) {
-      // 只有官方线路有已核验的逐秒费率和分辨率倍率，中转价格需向服务商核实。
-      const official = platform === "atlas-cloud" && endpoint === ATLAS_BASE_URL;
-      let catalogIsCurrent = true;
-      const entries = official ? await fetchAtlasCatalog(ATLAS_BASE_URL, {
-        onStatus: (status) => { catalogIsCurrent = !status.fallback; },
-      }) : [];
-      const entry = entries.find((item) => item.model === choice.model);
-      const unitUsd = catalogIsCurrent ? parseUnitUsd(entry?.priceBase) : undefined;
-      const estimate = estimateFilmSpend(unitUsd, fit.seconds, size);
+      // Randian model discovery provides no verified yuan rate. Require explicit confirmation.
       const plannedRefs = shots.length + (characterSheetUrl ? 1 : 0);
       const preview = {
         dryRun: true,
@@ -238,7 +227,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         dialogueWarnings,
         ...size,
         platform: url?.host || platform,
-        ...(estimate && { estimate }),
       };
       // 只返回摘要。换平台、接入点、模型、分辨率、脚本或报价后，需要重新确认。
       const confirmation = [
@@ -255,13 +243,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           error: errText(req, "生成设置或报价已变化，请核对新预览后再生成。", "The setup or estimate changed. Review the updated preview before generating."),
         }, { status: 409 });
       }
-      if (checkCap && !estimate) {
-        return apiError(req, `无法核实这条线路是否低于单次上限 $${cap}。请向服务商核对价格后明确确认。`,
-          `The rate for this endpoint is unknown. Check your provider's price and confirm the $${cap} spending limit override.`, 400);
-      }
-      if (checkCap && estimate && estimate.maxUsd > cap) {
-        return apiError(req, `预估花费最高 $${estimate.maxUsd.toFixed(2)}，超过单次上限 $${cap}。请调整生成设置或明确确认本次费用。`,
-          `The estimate of up to $${estimate.maxUsd.toFixed(2)} exceeds the $${cap} per-run cap. Adjust the settings or confirm the override.`, 400);
+      if (checkCap) {
+        return apiError(req, `无法核实这条线路是否低于单次上限 ¥${cap}。请核对燃点计费后再确认。`,
+          `The rate for this endpoint is unknown. Check your provider's price and confirm the ¥${cap} spending limit override.`, 400);
       }
     }
 
@@ -444,7 +428,7 @@ interface HeroShotRouteParams {
   options?: Record<string, unknown>;
   characterSheetUrl?: string;
   dryRun?: boolean;
-  spendCapUsd?: number;
+  spendCapCny?: number;
   acknowledgeOverCap?: boolean;
   confirmedPreviewKey?: string;
   heroPresetId?: string;
@@ -562,23 +546,11 @@ async function handleHeroShotFilm(req: NextRequest, p: HeroShotRouteParams): Pro
   const endpoint = url?.href || configuredEndpoint;
   const opts = (p.options ?? {}) as { width?: number; height?: number };
   const size = { width: opts.width ?? 720, height: opts.height ?? 1280 };
-  const rawCap = Number(p.spendCapUsd);
+  const rawCap = Number(p.spendCapCny);
   const cap = Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 0;
   const checkCap = cap > 0 && p.acknowledgeOverCap !== true;
 
   if (p.dryRun || p.confirmedPreviewKey !== undefined || checkCap) {
-    const official = platform === "atlas-cloud" && endpoint === ATLAS_BASE_URL;
-    let catalogIsCurrent = true;
-    const entries = official
-      ? await fetchAtlasCatalog(ATLAS_BASE_URL, {
-          onStatus: (status) => {
-            catalogIsCurrent = !status.fallback;
-          },
-        })
-      : [];
-    const entry = entries.find((item) => item.model === plan.preset.modelId);
-    const unitUsd = catalogIsCurrent ? parseUnitUsd(entry?.priceBase) : undefined;
-    const estimate = estimateFilmSpend(unitUsd, plan.durationSeconds, size);
     const preview = {
       dryRun: true,
       heroShotMode: true,
@@ -594,7 +566,6 @@ async function handleHeroShotFilm(req: NextRequest, p: HeroShotRouteParams): Pro
       providerOptions: plan.providerOptions,
       ...size,
       platform: url?.host || platform,
-      ...(estimate && { estimate }),
     };
     const previewKey = createHash("sha256")
       .update(JSON.stringify([p.projectId, script?.id ?? null, platform, endpoint, cap, preview]))
@@ -615,19 +586,11 @@ async function handleHeroShotFilm(req: NextRequest, p: HeroShotRouteParams): Pro
         { status: 409 }
       );
     }
-    if (checkCap && !estimate) {
+    if (checkCap) {
       return apiError(
         req,
-        `无法核实这条线路是否低于单次上限 $${cap}。请向服务商核对价格后明确确认。`,
-        `The rate for this endpoint is unknown. Check your provider's price and confirm the $${cap} spending limit override.`,
-        400
-      );
-    }
-    if (checkCap && estimate && estimate.maxUsd > cap) {
-      return apiError(
-        req,
-        `预估花费最高 $${estimate.maxUsd.toFixed(2)}，超过单次上限 $${cap}。请调整设置或明确确认本次费用。`,
-        `The estimate of up to $${estimate.maxUsd.toFixed(2)} exceeds the $${cap} per-run cap. Adjust settings or confirm override.`,
+        `无法核实这条线路是否低于单次上限 ¥${cap}。请核对燃点计费后再确认。`,
+        `The rate for this endpoint is unknown. Check your provider's price and confirm the ¥${cap} spending limit override.`,
         400
       );
     }

@@ -724,7 +724,7 @@ export default function ProductsPage() {
                               e.stopPropagation();
                               startEdit(product);
                             }}
-                            className="flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white hover:bg-primary transition-colors"
+                            className="flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white hover:bg-primary hover:text-primary-foreground transition-colors"
                           >
                             <LuPencil className="w-3.5 h-3.5" />
                           </button>

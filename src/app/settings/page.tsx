@@ -300,13 +300,14 @@ export default function SettingsPage() {
                         ),
                     )}
                     <label className="grid gap-2 text-sm">
-                      单次预算（美元，0 不限）
+                      单次预算（人民币元，0 不限）
                       <Input
                         type="number"
                         min={0}
-                        value={s.spendCapUsd}
+                        step="0.01"
+                        value={s.spendCapCny}
                         onChange={(e) =>
-                          s.setSpendCapUsd(Number(e.target.value))
+                          s.setSpendCapCny(Number(e.target.value))
                         }
                       />
                     </label>

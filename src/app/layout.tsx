@@ -13,7 +13,7 @@ const geistMono = GeistMono;
 
 export const metadata: Metadata = {
   // Title/description are bilingual (Chinese first): prioritize domestic traffic while covering overseas search indexing
-  title: "ClipForge — AI 短视频带货创作工具 | AI Short Video Creator",
+  title: "randianClip",
   description:
     "一句话主题或一张商品图，一键产出抖音 / 快手 / 小红书 / TikTok 竖屏带货短视频：AI 写脚本、自动配画面、燃点配音、烧字幕。Turn one sentence or a product photo into a vertical short video — AI script, stock footage, Randian voiceover & subtitles in one click.",
   keywords: [

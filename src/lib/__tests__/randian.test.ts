@@ -7,7 +7,7 @@ import { NextRequest } from "next/server";
 import { GET, POST } from "@/app/api/randian/route";
 import { POST as discover } from "@/app/api/ai/models/route";
 import { authorize, COOKIE } from "@/lib/randian-session";
-import { BASE, ORIGIN, catalogFor } from "@/lib/randian";
+import { BASE, ORIGIN, catalogFor, formatQuotaYuan } from "@/lib/randian";
 import { RandianProvider } from "@/lib/providers/randian";
 
 const origin = "http://localhost:3419";
@@ -47,7 +47,7 @@ it("keeps keys on the server, selects usable general tokens first and invalidate
     expect(url.startsWith(ORIGIN + "/")).toBe(true);
     const ok = (data: unknown) => Response.json({ success: true, data });
     if (url.endsWith("/login"))
-      return ok({ access_token: "access-secret", user: { username: "test" } });
+      return ok({ access_token: "access-secret", user: { username: "test", quota: 11_255_000 } });
     if (url.includes("/token/?"))
       return ok({
         items: [
@@ -85,6 +85,8 @@ it("keeps keys on the server, selects usable general tokens first and invalidate
   expect(output).not.toMatch(/private-key|access-secret/);
   const { account } = JSON.parse(output);
   expect(account.selected).toBe(2);
+  expect(formatQuotaYuan(account.quota)).toBe("¥22.51");
+  expect(formatQuotaYuan(undefined)).toBeUndefined();
   expect(account.tokens).toHaveLength(2);
   expect(account.catalog.audio).toEqual(["seed-tts-2.0"]);
   const req = request({}, cookie);

@@ -153,7 +153,7 @@ export async function bind(s: Session, requested?: number, firstLogin = false) {
       await upstream(
         "token/",
         {
-          name: "ClipForge",
+          name: "randianClip",
           expired_time: -1,
           remain_quota: 0,
           unlimited_quota: true,
@@ -166,6 +166,10 @@ export async function bind(s: Session, requested?: number, firstLogin = false) {
     } catch {
       /* Account remains available for manual management. */
     }
+  }
+  if (!firstLogin || s.account.quota == null) {
+    const self = await upstream("user/self", undefined, s.access).catch(() => null);
+    if (typeof self?.data?.quota === "number") s.account.quota = self.data.quota;
   }
   const tokens = usable(items);
   const token = requested
@@ -203,6 +207,7 @@ export async function bind(s: Session, requested?: number, firstLogin = false) {
     token && token.expired_time > 0 ? token.expired_time * 1000 : Infinity;
   s.account = {
     name: s.account.name,
+    quota: s.account.quota,
     tokens: tokens.map(({ id, name }) => ({ id, name })),
     selected: token?.id ?? 0,
     catalog,
@@ -214,7 +219,7 @@ export async function login(
   data: {
     access_token: string;
     session?: { id: string };
-    user?: { username: string };
+    user?: { username: string; display_name?: string; quota?: number };
   },
   refresh: string,
 ) {
@@ -231,6 +236,7 @@ export async function login(
     tokenExpires: 0,
     account: {
       name: user.display_name || user.username,
+      quota: user.quota,
       tokens: [],
       selected: 0,
       catalog: models,

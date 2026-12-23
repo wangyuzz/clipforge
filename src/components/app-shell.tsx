@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Sun, Moon } from "lucide-react";
+import { Sun, Moon, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { LanguageToggle } from "@/components/language-toggle";
 import { TaskCenter } from "@/components/task-center";
@@ -31,7 +31,7 @@ const NAV_SECTIONS: { labelKey: string; items: NavItem[] }[] = [
   {
     labelKey: "navSectionCreate",
     items: [
-      { key: "navHome", href: "/start", icon: "home" },
+      { key: "navHome", href: "/start", icon: "plus" },
       { key: "navNew", href: "/project/new", icon: "plus", proOnly: true },
       { key: "navClone", href: "/project/clone", icon: "film" },
       { key: "navMediaLab", href: "/media-lab", icon: "scan", proOnly: true },
@@ -156,7 +156,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       aria-label={t(item.key)}
       aria-current={active === item.href ? "page" : undefined}
       data-collapsed={collapsed}
-      className="cf-shell-nav"
+      className={item.href === "/start" ? "cf-shell-nav cf-create-link" : "cf-shell-nav"}
     >
       <NavIcon name={item.icon} />
       {!collapsed && t(item.key)}
@@ -167,14 +167,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-screen">
       {/* Desktop sidebar */}
       <aside className={`sticky top-0 cf-shell-side hidden h-dvh shrink-0 flex-col transition-[width] md:flex ${collapsed ? "w-14" : "w-56"}`}>
-        <Link href="/start" aria-label="ClipForge" className={`cf-shell-brand border-b border-border py-5 ${collapsed ? "justify-center" : "px-5"}`}>
-          <img src="/icon.svg" alt="" width={30} height={30} className="rounded-[9px]" />
-          {!collapsed && <span >ClipForge</span>}
-        </Link>
+        <div className="rc-brand-row" data-collapsed={collapsed}>
+          <Link href="/start" aria-label="randianClip" className="cf-shell-brand">
+            <img src="/randian-logo.png" alt="" width={30} height={30} />
+            {!collapsed && <span>randianClip</span>}
+          </Link>
+          <button type="button" onClick={toggleCollapsed}
+            aria-label={t(collapsed ? "navExpand" : "navCollapse")}
+            title={t(collapsed ? "navExpand" : "navCollapse")}>
+            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+        </div>
         <nav className={`flex-1 overflow-y-auto pb-3 ${collapsed ? "px-2" : "px-3"}`}>
           {sections.map((section) => (
             <div key={section.labelKey} className="space-y-0.5">
-              {!collapsed && (
+              {!collapsed && section.labelKey !== "navSectionCreate" && (
                 <div className="cf-shell-section">
                   {t(section.labelKey)}
                 </div>
@@ -182,6 +189,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {section.items.map(navLink)}
             </div>
           ))}
+          <div id="rc-sidebar-projects" hidden={collapsed} />
         </nav>
         <div className={`space-y-1 border-t border-border/50 py-3 ${collapsed ? "px-2" : "px-3"}`}>
           {/* UI mode: beginner ⇄ director (hidden when collapsed — expand to switch) */}
@@ -195,7 +203,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   onClick={() => setUiMode(m)}
                   className={`flex-1 rounded-md py-1.5 text-xs transition-colors ${
                     uiMode === m
-                      ? "bg-primary/15 font-medium text-primary"
+                      ? "bg-sidebar-accent font-medium text-foreground"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -213,7 +221,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             title={collapsed ? t("settings") : undefined}
             className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${collapsed ? "justify-center px-0" : ""} ${
               settingsActive
-                ? "bg-primary/15 font-medium text-primary"
+                ? "bg-sidebar-accent font-medium text-foreground"
                 : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
             }`}
           >
@@ -222,16 +230,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
           <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between px-1.5"}`}>
             {!collapsed && <LanguageToggle />}
-            {!collapsed && themeButton}
-            <button
-              type="button"
-              onClick={toggleCollapsed}
-              aria-label={t(collapsed ? "navExpand" : "navCollapse")}
-              title={t(collapsed ? "navExpand" : "navCollapse")}
-              className={`flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-all hover:bg-muted/50 hover:text-foreground ${collapsed ? "rotate-180" : ""}`}
-            >
-              <NavIcon name="chevron" />
-            </button>
+            {themeButton}
+
           </div>
         </div>
       </aside>
@@ -240,8 +240,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-50 flex h-12 items-center justify-between border-b border-border/50 bg-sidebar px-4 md:hidden">
           <Link href="/start" className="flex items-center gap-2">
-            <img src="/icon.svg" alt="" width={24} height={24} className="rounded-[7px]" />
-            <span className="text-base font-semibold tracking-tight">ClipForge</span>
+            <img src="/randian-logo.png" alt="" width={24} height={24} className="rounded-[7px]" />
+            <span className="text-base font-semibold tracking-tight">randianClip</span>
           </Link>
           <div className="flex items-center gap-1">
             <TaskCenter collapsed />

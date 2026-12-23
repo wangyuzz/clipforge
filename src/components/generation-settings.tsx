@@ -123,10 +123,6 @@ export function GenerationSettings() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">{t("openaiVideoSize")}</Label>
-                <Input value={videoParams.openaiSize ?? ""} onChange={(e) => setVideoParams({ ...videoParams, openaiSize: e.target.value })} placeholder={t("openaiVideoSizePlaceholder")} className="font-mono text-xs" />
-              </div>
               <NumberField label={t("duration")} value={videoParams.duration} onChange={(v) => setVideoParams({ ...videoParams, duration: v })} placeholder="5" />
               <NumberField label={t("fps")} value={videoParams.fps} onChange={(v) => setVideoParams({ ...videoParams, fps: v })} placeholder={t("platformDefault")} />
               <NumberField label={t("motionStrength")} value={videoParams.motionStrength} onChange={(v) => setVideoParams({ ...videoParams, motionStrength: v })} step="0.1" placeholder={t("platformDefault")} />

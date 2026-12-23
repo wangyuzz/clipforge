@@ -77,8 +77,8 @@ export interface SettingsState {
   defaultVideoModel: string;
   // 默认分辨率
   defaultResolution: "720p" | "1080p";
-  /** Refuse a single paid generation whose estimate exceeds this many USD (0 = no cap) */
-  spendCapUsd: number;
+  /** Refuse a single paid generation whose estimate exceeds this many yuan (0 = no cap) */
+  spendCapCny: number;
   // 默认画面比例
   defaultAspectRatio: "9:16" | "16:9" | "1:1";
   // 用户自定义模型（挂在已有平台上的任意 model id）
@@ -115,7 +115,7 @@ export interface SettingsState {
   setDefaultImageModel: (model: string) => void;
   setDefaultVideoModel: (model: string) => void;
   setDefaultResolution: (resolution: "720p" | "1080p") => void;
-  setSpendCapUsd: (usd: number) => void;
+  setSpendCapCny: (yuan: number) => void;
   setDefaultAspectRatio: (ratio: "9:16" | "16:9" | "1:1") => void;
   setImageParams: (params: ImageGenParams) => void;
   setVideoParams: (params: VideoGenParams) => void;
@@ -270,7 +270,7 @@ export const useSettingsStore = create<SettingsState>()(
       defaultResolution: "720p",
       // a per-run ceiling, on by default: an unattended run used to be able to spend
       // whatever the model charged, with no figure shown beforehand (issue #28)
-      spendCapUsd: 5,
+      spendCapCny: 5,
       defaultAspectRatio: "9:16",
       customModels: [],
       imageParams: DEFAULT_IMAGE_PARAMS,
@@ -295,8 +295,8 @@ export const useSettingsStore = create<SettingsState>()(
       setDefaultVideoModel: (model) => set({ defaultVideoModel: model }),
       setDefaultResolution: (resolution) =>
         set({ defaultResolution: resolution }),
-      setSpendCapUsd: (usd) =>
-        set({ spendCapUsd: Number.isFinite(usd) && usd >= 0 ? usd : 0 }),
+      setSpendCapCny: (yuan) =>
+        set({ spendCapCny: Number.isFinite(yuan) && yuan >= 0 ? Math.round(yuan * 100) / 100 : 0 }),
       setDefaultAspectRatio: (ratio) => set({ defaultAspectRatio: ratio }),
       setImageParams: (params) => set({ imageParams: params }),
       setVideoParams: (params) => set({ videoParams: params }),
@@ -320,7 +320,7 @@ export const useSettingsStore = create<SettingsState>()(
       // v4：补充面向创作目标的生产方案；旧设置迁移到兼顾质量与成本的 balanced。
       // v5：Atlas 一键接入曾把「素材网关」/api/v1 写进 LLM 地址，导致写脚本必 404（issue #24），
       // 迁到 OpenAI 兼容的聊天网关 /v1。
-      version: 6,
+      version: 7,
       merge: (saved, current) => {
         const state = { ...current, ...(saved as Partial<SettingsState>) };
         const trusted = state.llm?.baseUrl === BASE;
@@ -357,7 +357,14 @@ export const useSettingsStore = create<SettingsState>()(
         llm: { ...state.llm, apiKey: "" },
         tts: { ...state.tts, apiKey: "" },
       }),
-      migrate: (persisted) => migrateSettings(persisted as SettingsState),
+      migrate: (persisted) => {
+        const previous = migrateSettings(persisted as SettingsState) as SettingsState & { spendCapUsd?: number };
+        // Preserve an explicit opt-out. Start old dollar budgets at the new yuan default.
+        previous.spendCapCny = previous.spendCapUsd === 0 ? 0 : 5;
+        previous.theme = "dark";
+        delete previous.spendCapUsd;
+        return previous;
+      },
     },
   ),
 );

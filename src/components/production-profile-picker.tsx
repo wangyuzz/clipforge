@@ -72,7 +72,7 @@ export function ProductionProfilePicker() {
             >
               <span className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                  <span className={`grid size-7 place-items-center rounded-lg ${selected ? "bg-primary text-white" : "bg-white/6 text-muted-foreground"}`}>
+                  <span className={`grid size-7 place-items-center rounded-lg ${selected ? "bg-primary text-primary-foreground" : "bg-white/6 text-muted-foreground"}`}>
                     <Icon className="size-3.5" aria-hidden="true" />
                   </span>
                   {t(`profile_${id}_name`)}

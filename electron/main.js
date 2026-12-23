@@ -3,12 +3,17 @@
 //  - Data is written to app.getPath('userData')/data (writable), injected into the server via APP_DATA_DIR (standalone cwd is read-only)
 //  - ffmpeg/ffprobe use bundled binaries, injected via FFMPEG_PATH/FFPROBE_PATH (no ffmpeg install required on the user's machine)
 //  - Acquire a free port (not hardcoded to 3000), poll HTTP until ready before loadURL, kill child process on exit
-const { app, BrowserWindow, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu } = require("electron");
 const { fork } = require("child_process");
 const http = require("http");
 const net = require("net");
 const path = require("path");
 const fs = require("fs");
+
+// Keep the original data location across the product rename and respect isolated profiles.
+if (!app.commandLine.hasSwitch("user-data-dir")) {
+  app.setPath("userData", path.join(app.getPath("appData"), "ClipForge"));
+}
 
 let serverChild = null;
 let mainWindow = null;
@@ -35,7 +40,7 @@ function initLog() {
     const logDir = path.join(app.getPath("userData"), "logs");
     fs.mkdirSync(logDir, { recursive: true });
     logFilePath = path.join(logDir, "server.log");
-    fs.writeFileSync(logFilePath, `=== ClipForge 启动 ${new Date().toISOString()} (${process.platform}/${process.arch}) ===\n`);
+    fs.writeFileSync(logFilePath, `=== randianClip 启动 ${new Date().toISOString()} (${process.platform}/${process.arch}) ===\n`);
   } catch {
     logFilePath = "";
   }
@@ -190,6 +195,7 @@ function killServer() {
 }
 
 if (hasInstanceLock) app.whenReady().then(async () => {
+  if (process.platform === "win32") Menu.setApplicationMenu(null);
   const storage = createSettingsStorage(path.join(app.getPath("userData"), "data", "settings"));
   ipcMain.on("clipforge:settings", (event, operation, key, value) => {
     try {
@@ -215,7 +221,7 @@ if (hasInstanceLock) app.whenReady().then(async () => {
     // window simply never appears and the user reports "clicked, nothing happened" with no way to diagnose.
     if (!process.env.HEADLESS_SMOKE) {
       dialog.showErrorBox(
-        "ClipForge 启动失败 / Failed to start",
+        "randianClip 启动失败 / Failed to start",
         `本地服务未能启动 / The local service failed to start.\n\n${(e && e.message) || e}\n\n` +
           `日志 / Log: ${logFilePath || "(不可用)"}\n\n--- 日志末尾 / log tail ---\n${readLogTail()}`
       );
@@ -251,16 +257,34 @@ function createWindow(url) {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 860,
-    title: "ClipForge",
-    backgroundColor: "#0a0a0a",
+    title: "randianClip",
+    icon: path.join(__dirname, "icon.png"),
+    autoHideMenuBar: true,
+    backgroundColor: "#101010",
     webPreferences: { contextIsolation: true, preload: path.join(__dirname, "preload.cjs") },
   });
+  if (process.platform === "win32") {
+    mainWindow.webContents.on("before-input-event", (event, input) => {
+      if (input.type !== "keyDown" || input.alt || input.isAutoRepeat) return;
+      const window = mainWindow;
+      if (!window || window.isDestroyed()) return;
+      if (input.key === "F11") window.setFullScreen(!window.isFullScreen());
+      else if (input.key === "F5" || (input.control && input.key.toLowerCase() === "r")) window.reload();
+      else if (input.control && input.key.toLowerCase() === "w") window.close();
+      else if (input.control && ["=", "+", "-", "0"].includes(input.key)) {
+        const current = window.webContents.getZoomLevel();
+        const next = input.key === "0" ? 0 : current + (input.key === "-" ? -1 : 1);
+        window.webContents.setZoomLevel(Math.max(-3, Math.min(5, next)));
+      } else return;
+      event.preventDefault();
+    });
+  }
   // Surface a failed page load (e.g. the server died right after readiness) rather than leaving a blank window.
   mainWindow.webContents.on("did-fail-load", (_e, errorCode, errorDescription, validatedURL) => {
     if (errorCode === -3) return; // ERR_ABORTED: benign (e.g. redirect/navigation), ignore
     log(`页面加载失败 code=${errorCode} desc=${errorDescription} url=${validatedURL}`);
     dialog.showErrorBox(
-      "ClipForge 页面加载失败 / Page load failed",
+      "randianClip 页面加载失败 / Page load failed",
       `${errorDescription} (${errorCode})\n${validatedURL}\n\n日志 / Log: ${logFilePath || "(不可用)"}`
     );
   });

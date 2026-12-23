@@ -7,7 +7,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", var(--font-geist-sans), sans-serif;
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -80,63 +80,64 @@
 
 :root {
   color-scheme: light;
-  --background: #f7f7f4;
-  --foreground: #202329;
+  --background: #f8f8fa;
+  --foreground: #1d1d21;
   --card: #fff;
   --card-foreground: var(--foreground);
   --popover: #fff;
   --popover-foreground: var(--foreground);
-  --primary: #2d54c4;
+  --primary: #27272a;
   --primary-foreground: #fff;
-  --link: #294eb8;
-  --secondary: #edede9;
-  --secondary-foreground: #373a40;
-  --muted: #eeefec;
-  --muted-foreground: #62666e;
-  --accent: #e6eaf4;
-  --accent-foreground: #18203b;
+  --link: #38383c;
+  --secondary: #f1f1f3;
+  --secondary-foreground: #404046;
+  --muted: #f1f1f3;
+  --muted-foreground: #686872;
+  --accent: #eaeaec;
+  --accent-foreground: #1d1d21;
   --destructive: #bc3634;
-  --border: #d7d8d5;
-  --input: #ced0ce;
-  --ring: #3862ca;
+  --border: #e4e4e8;
+  --input: #d7d7dc;
+  --ring: #bd551e;
   --chart-1: #4564a6;
   --chart-2: #70867d;
   --chart-3: #a9846b;
   --chart-4: #a99040;
   --chart-5: #6c838d;
-  --radius: .5rem;
-  --sidebar: #eeefec;
+  --radius: .75rem;
+  --sidebar: #f1f1f3;
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: #fff;
-  --sidebar-accent: #e0e6f4;
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: #e5e5e8;
   --sidebar-accent-foreground: var(--link);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
   --brand: var(--primary);
-  --brand-foreground: #fff;
+  --brand-foreground: var(--primary-foreground);
   --amber: #9a661a;
 }
 .dark {
   color-scheme: dark;
-  --background: #18191c;
-  --foreground: #f1f2ef;
-  --card: #202124;
-  --popover: #252629;
-  --primary: #325bc9;
-  --link: #8aafff;
-  --secondary: #2a2b2e;
-  --secondary-foreground: #dedfdd;
-  --muted: #292a2d;
-  --muted-foreground: #a7a9ae;
-  --accent: #2b303a;
-  --accent-foreground: #e5e9f1;
+  --background: #101010;
+  --foreground: #f3f3f5;
+  --card: #161616;
+  --popover: #1b1b1b;
+  --primary: #ededee;
+  --primary-foreground: #18181a;
+  --link: #e6e6e9;
+  --secondary: #242424;
+  --secondary-foreground: #dedee1;
+  --muted: #242424;
+  --muted-foreground: #b4b4bc;
+  --accent: #2e2e30;
+  --accent-foreground: #f5f5f6;
   --destructive: #ff9891;
-  --border: #37383b;
-  --input: #45464a;
-  --ring: #85aafd;
-  --sidebar: #121316;
-  --sidebar-accent: #1f2b46;
+  --border: #303032;
+  --input: #414145;
+  --ring: #ff915e;
+  --sidebar: #161616;
+  --sidebar-accent: #38383b;
   --amber: #e0b26f;
 }
 @layer base {
@@ -148,7 +149,7 @@
   .text-primary { color: var(--link); }
 }
 /* Retain existing utility names so every product surface picks up the same theme. */
-.brand-gradient { background-color: var(--primary); color: white; }
+.brand-gradient { background-color: var(--primary); color: var(--primary-foreground); }
 .brand-gradient-text { color: var(--link); }
 .glass-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
 .grid-bg { background: var(--background); }
@@ -157,15 +158,36 @@
 .card-hover:hover { border-color: var(--muted-foreground); }
 
 .cf-shell-side { background:var(--sidebar); border-right:1px solid var(--sidebar-border); }
-.cf-shell-brand { display:flex; align-items:center; gap:10px; color:var(--foreground); font-size:21px; font-weight:650; letter-spacing:-1.1px; }
+.cf-shell-brand { display:flex; align-items:center; gap:10px; color:var(--foreground); font:italic 750 21px/1.1 var(--font-geist-sans),sans-serif; letter-spacing:-.9px; }
 .cf-shell-brand img { border-radius:6px; }
 .cf-shell-section { margin:21px 12px 7px; color:var(--muted-foreground); font-size:11px; font-weight:600; }
-.cf-shell-nav { position:relative; display:flex; align-items:center; gap:11px; min-height:38px; padding:7px 12px; border-radius:5px; color:var(--muted-foreground); font-size:13px; font-weight:500; }
+.cf-shell-nav { position:relative; display:flex; align-items:center; gap:11px; min-height:40px; padding:8px 12px; border-radius:10px; color:var(--muted-foreground); font-size:13px; font-weight:500; }
 .cf-shell-nav:hover { background:var(--muted); color:var(--foreground); }
 .cf-shell-nav[aria-current=page] { color:var(--link); background:var(--sidebar-accent); }
-.cf-shell-nav[aria-current=page]::before { content:""; position:absolute; left:0; top:10px; bottom:10px; width:2px; background:var(--link); border-radius:2px; }
 .cf-shell-nav[data-collapsed=true] { justify-content:center; padding-inline:0; }
 .cf-shell-nav:focus-visible,.cf-shell-brand:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
 
 .cf-theme-button { display:grid; place-items:center; width:32px; height:32px; color:var(--muted-foreground); border-radius:4px; }
 .cf-theme-button:hover { color:var(--foreground); background:var(--muted); }
+
+.rc-brand-row { display:flex; align-items:center; justify-content:space-between; padding:19px 16px 24px; gap:10px; }
+.rc-brand-row[data-collapsed=true] { flex-direction:column; padding-inline:0; gap:18px; }
+.rc-brand-row button { display:grid; place-items:center; width:26px; height:26px; color:var(--muted-foreground); border-radius:7px; }
+.rc-brand-row button:hover { color:var(--foreground); background:var(--sidebar-accent); }
+.cf-shell-nav.cf-create-link { margin-bottom:13px; background:var(--sidebar-accent); color:var(--foreground); font-weight:600; }
+.cf-shell-nav.cf-create-link:hover { background:color-mix(in srgb,var(--foreground) 19%,var(--sidebar)); }
+.cf-shell-nav svg { width:17px; height:17px; }
+.dark .cf-shell-side { border-color:#ffffff08; }
+
+.rc-history a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+  border-radius: 9px;
+  color: var(--secondary-foreground);
+}
+.rc-history a:hover { background: var(--muted); }
+.rc-history span { flex: 1; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.rc-history i { width: 6px; height: 6px; border-radius: 50%; background: #2fb787; }

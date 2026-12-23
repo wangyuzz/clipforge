@@ -101,7 +101,7 @@ export async function POST(
           404,
         );
       }
-      if (!draftName) draftName = `${project.name} - ClipForge`;
+      if (!draftName) draftName = `${project.name} - randianClip`;
 
       const [script] = await db
         .select()

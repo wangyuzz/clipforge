@@ -65,7 +65,7 @@
   },
   "build": {
     "appId": "com.clipforge.app",
-    "productName": "ClipForge",
+    "productName": "randianClip",
     "npmRebuild": false,
     "compression": "maximum",
     "directories": {

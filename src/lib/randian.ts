@@ -86,6 +86,7 @@ export const models = {
 
 export type Catalog = typeof models;
 export type Account = {
+  quota?: number;
   name: string;
   tokens: { id: number; name: string }[];
   selected: number;
@@ -149,4 +150,11 @@ export function catalogFor(items: RemoteModel[]): Catalog {
     catalog[kind].push(id);
   }
   return catalog;
+}
+
+/** RandianTV and airandian use 500,000 quota units per yuan. */
+export function formatQuotaYuan(quota?: number) {
+  return typeof quota === "number" && Number.isFinite(quota)
+    ? "¥" + (quota / 500_000).toFixed(2)
+    : undefined;
 }

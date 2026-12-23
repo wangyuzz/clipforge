@@ -399,7 +399,7 @@ export function buildClipForgeJianyingDraft(input: JianyingDraftInput): Jianying
   }
 
   const draftId = input.draftId?.trim() || crypto.randomUUID().toUpperCase();
-  const draftName = (input.draftName || "ClipForge Draft").trim();
+  const draftName = (input.draftName || "randianClip Draft").trim();
   const fps =
     typeof input.fps === "number" && Number.isFinite(input.fps) && input.fps >= 1 && input.fps <= 240
       ? Number(input.fps.toFixed(3))

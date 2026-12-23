@@ -7,7 +7,10 @@
  */
 
 import "./workstation.css";
-import { ArrowRight, Clapperboard, FileVideo, FolderOpen, Play, BookOpen } from "lucide-react";
+import { CanvasAssistantLaunchpadWave } from "./launchpad-wave";
+import { formatQuotaYuan } from "@/lib/randian";
+import { ArrowUp, Plus, ChevronDown, ArrowRight, Clapperboard, FileVideo, FolderOpen, Play, BookOpen } from "lucide-react";
+import { createPortal } from "react-dom";
 import { randomUUID } from "@/lib/uuid";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
@@ -65,12 +68,13 @@ export default function StartPage() {
   const router = useRouter();
   const t = useT("start");
   const locale = useLocale();
-  const { llm } = useSettingsStore();
+  const { llm, account, setLLM } = useSettingsStore();
+  const balance = formatQuotaYuan(account?.quota);
   const llmReady = llm.apiKey.trim().length > 0;
   // example products follow the UI language
   const examples = getExampleProducts(locale);
 
-  const [mode, setMode] = useState<Mode>("upload");
+  const [mode, setMode] = useState<Mode>("topic");
   // generation-task mode: the free/paid fork, explicit with cost up front
   // (open-source BYOK — AI charges go to the user's own model platform, never to us)
   const [genMode, setGenMode] = useState<"free" | "ai">("free");
@@ -90,6 +94,8 @@ export default function StartPage() {
   const [stageIdx, setStageIdx] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [needKey, setNeedKey] = useState(false);
+  const [projectRail, setProjectRail] = useState<HTMLElement | null>(null);
+  const [inProgress, setInProgress] = useState(0);
   const [recent, setRecent] = useState<RecentProject[]>([]);
   const [recentStatus, setRecentStatus] = useState<"loading" | "ready" | "error">("loading");
   const [trends, setTrends] = useState<TrendTopic[]>([]);
@@ -178,6 +184,8 @@ export default function StartPage() {
           return Number.isFinite(time) ? time : 0;
         };
         if (!cancelled) {
+          setProjectRail(document.getElementById("rc-sidebar-projects"));
+          setInProgress(list.filter(project => ["scripting", "assets", "composing", "video"].includes(project.status)).length);
           setRecent([...list].sort((a, b) => ts(b) - ts(a)).slice(0, 4));
           setRecentStatus("ready");
         }
@@ -497,20 +505,36 @@ export default function StartPage() {
 
   return (
     <main className="cf-root">
+      {projectRail && recent.length > 0 && createPortal(
+        <div className="rc-history">
+          <div className="cf-shell-section">{t("recentLabel")}</div>
+          {recent.map(project => (
+            <Link key={project.id} href={`/project/${project.id}/${stepFor(project.status)}`}>
+              <span>{project.name || project.productName || t("untitledProject")}</span>
+              {project.status !== "done" && <i aria-label={t(stageKeyFor(project.status))} />}
+            </Link>
+          ))}
+        </div>, projectRail)}
+      <CanvasAssistantLaunchpadWave />
       <div className="cf-wrap">
         <header className="cf-pagehead">
-          <h1>{t("workspace")}</h1>
+
           <a href="#work-guide" onClick={event => { event.preventDefault(); setShowGuide(true); requestAnimationFrame(() => document.getElementById("work-guide")?.scrollIntoView({block:"center"})); }} className="cf-help"><BookOpen size={15}/>{t("viewGuide")}</a>
+          <Link className="rc-account" href="/settings?tab=providers">
+            {/* eslint-disable-next-line @next/next/no-img-element -- local application mark */}
+            <img src="/randian-logo.png" width="19" height="19" alt="" />
+            <span>{account?.name || (locale === "zh" ? "登录燃点 AI" : "Sign in to Randian AI")}</span>
+            {balance && <strong>{balance}</strong>}
+          </Link>
         </header>
-        <nav className="cf-mobile-shortcuts" aria-label={t("workspace")}>
-          <a href="#work-create">{t("createJump")}</a>
-          <Link href="/project/clone">{t("referenceTitle")}</Link>
-          <a href="#work-recent">{t("recentJump")}</a>
-        </nav>
+
         <div className="cf-workgrid">
           <section id="work-create" aria-labelledby="work-create-title" className="cf-create">
-            <div className="cf-sectionhead"><h2 id="work-create-title">{t("newProject")}</h2></div>
-          <div className="cf-card" ref={cardRef}>
+            <div className="rc-intro">
+              {inProgress > 0 && <Link href="/projects" className="rc-progress"><i />{inProgress} {locale === "zh" ? "个项目进行中" : "projects in progress"}</Link>}
+              <h1 id="work-create-title">{locale === "zh" ? <>和 <em>randianClip</em> 一起创作</> : <>Create with <em>randianClip</em></>}</h1>
+            </div>
+          <div className="cf-card" data-mode={mode} ref={cardRef}>
             {busy ? (
               /* busy takeover: the whole card becomes a live checklist so the 20–60s
                  creation wait reads as progress, not a frozen button */
@@ -539,21 +563,6 @@ export default function StartPage() {
               </div>
             ) : (
               <>
-            <div className="cf-tabs" role="group" aria-label={t("newProject")}>
-              <button aria-pressed={mode === "upload"} className={`cf-tab${mode === "upload" ? " on" : ""}`} onClick={() => setMode("upload")}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.6-3.6a2 2 0 0 0-2.8 0L6 20" /></svg>
-                {t("tabUpload")}
-              </button>
-              <button aria-pressed={mode === "link"} className={`cf-tab${mode === "link" ? " on" : ""}`} onClick={() => setMode("link")}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg>
-                {t("tabLink")}
-              </button>
-              <button aria-pressed={mode === "topic"} className={`cf-tab${mode === "topic" ? " on" : ""}`} onClick={() => setMode("topic")}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 19v3" /><path d="M8 22h8" /><rect x="9" y="2" width="6" height="13" rx="3" /><path d="M5 10a7 7 0 0 0 14 0" /></svg>
-                {t("tabTopic")}
-              </button>
-            </div>
-
             {mode === "upload" ? (
               <>
                 <div
@@ -602,28 +611,17 @@ export default function StartPage() {
                   aria-label={t("tabLink")} className="cf-input"
                   value={link}
                   onChange={(e) => setLink(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter" && canStart && !busy) runGeneration(); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") onStart(); }}
                   placeholder={t("linkPlaceholder")}
                 />
                 <div className="cf-ds" style={{ marginTop: 8 }}>{t("linkHint")}</div>
               </div>
             ) : (
               <div className="cf-field" style={{ marginTop: 0 }}>
-                <textarea className="cf-area" style={{ minHeight: 120 }} value={topic} onChange={(e) => setTopic(e.target.value)} placeholder={t("topicPlaceholder")} />
+                <textarea className="cf-area rc-prompt" aria-label={t("tabTopic")} onKeyDown={e => { if (!e.nativeEvent.isComposing && e.key === "Enter" && (e.ctrlKey || e.metaKey)) onStart(); }} value={topic} onChange={(e) => setTopic(e.target.value)} placeholder={t("topicPlaceholder")} />
               </div>
             )}
 
-            {/* generation-task mode: the free/paid fork every mature product makes explicit —
-                cost and key requirements live ON the option, never behind it */}
-            <div className="cf-fieldlabel">{t("creationMethod")}</div>
-            <div className="cf-genrow">
-              {(["free", "ai"] as const).map((g) => (
-                <button key={g} type="button" aria-pressed={genMode === g} className={`cf-gen${genMode === g ? " on" : ""}`} onClick={() => setGenMode(g)}>
-                  <b>{t(g === "free" ? "genFree" : "genAi")}</b>
-                  <span>{t(g === "free" ? "genFreeDesc" : "genAiDesc")}</span>
-                </button>
-              ))}
-            </div>
             {/* commerce form: only asked when it actually changes the outcome (AI visuals);
                 the free quick cut uses generic stock footage where this choice is moot */}
             {genMode === "ai" && mode !== "topic" && (
@@ -658,39 +656,54 @@ export default function StartPage() {
 
             {needKey && !llmReady && <div ref={keyformRef} className="cf-keyform"><RandianAccount/></div>}
             <div className="cf-cta-row">
-              <button className="cf-cta" onClick={onStart} disabled={!canStart || busy}>
-                {busy ? (stage || t("busyDefault")) : t("ctaStart")}
-                {!busy && <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M5 12h14M13 6l6 6-6 6" /></svg>}
+              <button type="button" aria-label={t("dropTitle")} title={t("dropTitle")} className="rc-add" onClick={() => {
+                setMode("upload");
+                requestAnimationFrame(() => fileRef.current?.click());
+              }}><Plus size={19} /></button>
+              <label className="rc-choice">
+                <select aria-label={t("creationMethod")} value={genMode} onChange={e => setGenMode(e.target.value as "ai" | "free")}>
+                  <option value="free">{t("genFree")}</option>
+                  <option value="ai">{t("genAi")}</option>
+                </select><ChevronDown size={13} />
+              </label>
+              {account?.selected && account.catalog.text.length > 0 ? (
+                <label className="rc-choice rc-model" title={llm.model}>
+                  <select aria-label={locale === "zh" ? "脚本模型" : "Script model"} value={llm.model} onChange={e => setLLM({...llm, model:e.target.value})}>
+                    {account.catalog.text.map(model => <option key={model} value={model}>{model}</option>)}
+                  </select><ChevronDown size={13} />
+                </label>
+              ) : null}
+              <button className="cf-cta" aria-label={t("ctaStart")} title={t("ctaStart")} onClick={onStart} disabled={!canStart || busy}>
+                <ArrowUp size={19} />
               </button>
-
             </div>
             {error && <div className="cf-err">{error}</div>}
               </>
             )}
           </div>
 
-          </section>
-          <aside className="cf-side">
-            <section className="cf-reference">
-              <div className="cf-sectionhead"><h2>{t("referenceTitle")}</h2><Clapperboard size={19} aria-hidden="true" /></div>
-              <button type="button" className="cf-preview" aria-label={t("samplePreview")} onClick={() => {
-                sampleDialog.current?.showModal();
-                void sampleVideo.current?.play().catch(() => {});
-              }}>
-                {/* eslint-disable-next-line @next/next/no-img-element -- contact sheet from the bundled 17-second sample */}
-                <img src="/examples/tissue-reference-strip.jpg" width="648" height="384" alt="" />
-                <span className="cf-timecodes" aria-hidden="true"><i>00:00</i><i>00:06</i><i>00:13</i></span>
-                <span className="cf-previewbar"><span><Play size={13} fill="currentColor" />{t("sampleMaterial")} · {t("sampleName")}</span><time>00:17</time></span>
+          {!busy && (
+            <>
+              <div className="cf-tabs" role="group" aria-label={t("newProject")}>
+              <button aria-pressed={mode === "upload"} className={`cf-tab${mode === "upload" ? " on" : ""}`} onClick={() => setMode("upload")}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.6-3.6a2 2 0 0 0-2.8 0L6 20" /></svg>
+                {t("tabUpload")}
               </button>
-              <p>{t("referenceDesc")}</p>
-              <Link className="cf-refaction" href="/project/clone">{t("referenceOpen")}<ArrowRight size={16} /></Link>
-              <dialog aria-label={t("samplePreview")} className="cf-dialog" ref={sampleDialog} onClose={() => sampleVideo.current?.pause()}>
-                <div><span>{t("sampleMaterial")} · {t("sampleName")}</span><button type="button" aria-label={t("closePreview")} onClick={() => sampleDialog.current?.close()}>×</button></div>
-                <video ref={sampleVideo} controls playsInline preload="none" src="/examples/sample-tissue.mp4" />
-              </dialog>
-            </section>
+              <button aria-pressed={mode === "link"} className={`cf-tab${mode === "link" ? " on" : ""}`} onClick={() => setMode("link")}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg>
+                {t("tabLink")}
+              </button>
+              <button aria-pressed={mode === "topic"} className={`cf-tab${mode === "topic" ? " on" : ""}`} onClick={() => setMode("topic")}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 19v3" /><path d="M8 22h8" /><rect x="9" y="2" width="6" height="13" rx="3" /><path d="M5 10a7 7 0 0 0 14 0" /></svg>
+                {t("tabTopic")}
+              </button>
+            <Link href="/project/clone" className="cf-tab"><Clapperboard size={16} />{t("referenceTitle")}</Link>
+            </div>
+              <p className="rc-mode-note">{t(genMode === "ai" ? "genAiDesc" : "genFreeDesc")}</p>
+            </>
+          )}
+          </section>
 
-          </aside>
         </div>
             <section id="work-recent" className="cf-recent">
               <div className="cf-sectionhead"><h2>{t("recentLabel")}</h2><Link href="/projects">{t("recentAll")} <ArrowRight size={14}/></Link></div>
@@ -714,6 +727,27 @@ export default function StartPage() {
                 })}
               </div> : <p className="cf-empty"><FolderOpen size={17} />{t(recentStatus === "error" ? "recentError" : recentStatus === "loading" ? "recentLoading" : "recentEmpty")}</p>}
             </section>
+          <aside className="cf-side">
+            <section className="cf-reference">
+              <div className="cf-sectionhead"><h2>{t("referenceTitle")}</h2><Clapperboard size={19} aria-hidden="true" /></div>
+              <button type="button" className="cf-preview" aria-label={t("samplePreview")} onClick={() => {
+                sampleDialog.current?.showModal();
+                void sampleVideo.current?.play().catch(() => {});
+              }}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- contact sheet from the bundled 17-second sample */}
+                <img src="/examples/tissue-reference-strip.jpg" width="648" height="384" alt="" />
+                <span className="cf-timecodes" aria-hidden="true"><i>00:00</i><i>00:06</i><i>00:13</i></span>
+                <span className="cf-previewbar"><span><Play size={13} fill="currentColor" />{t("sampleMaterial")} · {t("sampleName")}</span><time>00:17</time></span>
+              </button>
+              <p>{t("referenceDesc")}</p>
+              <Link className="cf-refaction" href="/project/clone">{t("referenceOpen")}<ArrowRight size={16} /></Link>
+              <dialog aria-label={t("samplePreview")} className="cf-dialog" ref={sampleDialog} onClose={() => sampleVideo.current?.pause()}>
+                <div><span>{t("sampleMaterial")} · {t("sampleName")}</span><button type="button" aria-label={t("closePreview")} onClick={() => sampleDialog.current?.close()}>×</button></div>
+                <video ref={sampleVideo} controls playsInline preload="none" src="/examples/sample-tissue.mp4" />
+              </dialog>
+            </section>
+
+          </aside>
         <section className="cf-below">
           {showGuide && (
             <div id="work-guide" className="cf-guide">

@@ -13,7 +13,7 @@ import { useEffect, useState } from "react";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ORIGIN } from "@/lib/randian";
+import { ORIGIN, formatQuotaYuan } from "@/lib/randian";
 
 export function RandianSession() {
   const setAccount = useSettingsStore((s) => s.setAccount);
@@ -134,7 +134,7 @@ export function RandianAccount({
     <div className={featured ? styles.featured : styles.compact}>
       {featured && (
         <aside className={styles.brand}>
-          <div className={styles.brandName}>燃点 TV</div>
+          <div className={styles.brandName}>randianClip</div>
           <div className={styles.artwork}>
             <div className={styles.halo} aria-hidden="true" />
             <div className={styles.emblem}>
@@ -178,6 +178,7 @@ export function RandianAccount({
                   已登录
                 </p>
                 <strong className="block break-all">{account.name}</strong>
+                {formatQuotaYuan(account.quota) && <p className="mt-1 text-sm tabular-nums">余额 {formatQuotaYuan(account.quota)}</p>}
               </div>
               <Button
                 variant="outline"
@@ -405,7 +406,7 @@ export function RandianAccount({
         {!account && (
           <p className={styles.hint}>
             <LuLockKeyhole aria-hidden="true" />
-            首次登录时，若账号没有令牌，将自动创建 ClipForge 通用令牌。
+            首次登录时，若账号没有令牌，将自动创建 randianClip 通用令牌。
           </p>
         )}
       </div>

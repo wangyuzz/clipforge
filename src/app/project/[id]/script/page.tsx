@@ -79,7 +79,7 @@ export default function ScriptPage() {
   const [genError, setGenError] = useState("");
   const { llm } = useSettingsStore();
   // beginner/director split: simple mode swaps the 3-column editor for a read-and-go card
-  const spendCapUsd = useSettingsStore((st) => st.spendCapUsd);
+  const spendCapCny = useSettingsStore((st) => st.spendCapCny);
   const uiMode = useSettingsStore((st) => st.uiMode);
   const setUiMode = useSettingsStore((st) => st.setUiMode);
   // judge panel: four narrow judges tear the lines apart before generation money is spent
@@ -524,7 +524,7 @@ export default function ScriptPage() {
       body: JSON.stringify({
         scriptId,
         dryRun: true,
-        spendCapUsd: settings.spendCapUsd,
+        spendCapCny: settings.spendCapCny,
         ...video,
         // a picked presenter WILL ride as a reference sheet (generated on demand later), so the
         // preview must count its slot now — the dryRun branch only reads truthiness
@@ -638,7 +638,7 @@ export default function ScriptPage() {
           ...video,
           apiKey: videoKey,
           confirmedPreviewKey: fresh.previewKey,
-          spendCapUsd: s.spendCapUsd,
+          spendCapCny: s.spendCapCny,
           // the user ticked "spend anyway" against a cap-busting estimate
           acknowledgeOverCap: overCapAck,
           ...(sheet && { characterSheetUrl: sheet }),
@@ -843,7 +843,7 @@ export default function ScriptPage() {
   if (filmPreview && !aiFilming) {
     const overQuota = filmPreview.referenceQuota && !filmPreview.referenceQuota.ok;
     // cap gate: a priced run above the ceiling needs an explicit tick before it can be confirmed
-    const overCap = spendCapUsd > 0 && (!filmPreview.estimate || filmPreview.estimate.maxUsd > spendCapUsd);
+    const overCap = spendCapCny > 0;
     return (
       <div className="min-h-screen grid-bg">
         {headerBar}
@@ -875,28 +875,7 @@ export default function ScriptPage() {
                 <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-destructive">{aiFilmError}</div>
               )}
               <div className="rounded-lg border border-border/60 bg-muted/30 px-4 py-2.5 text-xs">
-                {filmPreview.estimate ? (
-                  <>
-                    <span className="font-semibold tabular-nums">
-                      {filmPreview.estimate.tierMultiplier > 1
-                        ? t("aiFilmEstimateRange", {
-                            min: filmPreview.estimate.minUsd.toFixed(2),
-                            max: filmPreview.estimate.maxUsd.toFixed(2),
-                          })
-                        : t("aiFilmEstimate", { total: filmPreview.estimate.minUsd.toFixed(2) })}
-                    </span>
-                    {/* the arithmetic stays visible so a wrong per-second assumption is auditable */}
-                    <span className="ml-2 text-muted-foreground tabular-nums">
-                      {t("aiFilmEstimateFormula", {
-                        unit: filmPreview.estimate.unitUsd,
-                        seconds: filmPreview.estimate.seconds,
-                        model: filmPreview.model,
-                      })}
-                    </span>
-                  </>
-                ) : (
-                  <span className="text-muted-foreground">{t("aiFilmEstimateUnknown", { model: filmPreview.model })}</span>
-                )}
+                <span className="text-muted-foreground">{t("aiFilmEstimateUnknown", { model: filmPreview.model })}</span>
               </div>
               {overCap && (
                 <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-600 dark:text-amber-500">
@@ -906,7 +885,7 @@ export default function ScriptPage() {
                     onChange={(e) => setOverCapAck(e.target.checked)}
                     className="mt-0.5 h-4 w-4 accent-primary"
                   />
-                  <span>{filmPreview.estimate ? t("aiFilmOverCap", { total: filmPreview.estimate.maxUsd.toFixed(2), cap: spendCapUsd }) : t("aiFilmUnknownCap", { cap: spendCapUsd })}</span>
+                  <span>{t("aiFilmUnknownCap", { cap: spendCapCny })}</span>
                 </label>
               )}
               <details className="rounded-lg border border-border/60 p-3 text-xs">
