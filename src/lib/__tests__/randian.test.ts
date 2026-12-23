@@ -1,5 +1,8 @@
 // @vitest-environment node
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { mkdtempSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { NextRequest } from "next/server";
 import { GET, POST } from "@/app/api/randian/route";
 import { POST as discover } from "@/app/api/ai/models/route";
@@ -20,7 +23,18 @@ function request(body: object, cookie = "") {
     body: JSON.stringify(body),
   });
 }
-afterEach(() => vi.unstubAllGlobals());
+let dataDir: string;
+beforeEach(() => {
+  dataDir = mkdtempSync(join(tmpdir(), "clipforge-login-test-"));
+  vi.stubEnv("APP_DATA_DIR", dataDir);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  for (const file of readdirSync(dataDir)) unlinkSync(join(dataDir, file));
+  rmdirSync(dataDir);
+});
 it("keeps keys on the server, selects usable general tokens first and invalidates logout", async () => {
   const token = {
     status: 1,
@@ -111,9 +125,81 @@ it("supports two-factor challenges without issuing a session", async () => {
       data: { require_2fa: true, flow_token: "challenge" },
     }),
   );
-  const res = await POST(request({ action: "login" }));
+  const res = await POST(
+    request({ action: "login", username: "test", password: "mock" }),
+  );
   expect(res.headers.has("set-cookie")).toBe(false);
   expect(await res.json()).toEqual({ flow: "challenge" });
+});
+
+it("blocks concurrent retries for the same account and restores access after the window", async () => {
+  const start = Date.now();
+  const now = vi.spyOn(Date, "now").mockReturnValue(start);
+  const mock = vi.fn(async () =>
+    Response.json({ success: false, message: "密码错误" }, { status: 401 }),
+  );
+  vi.stubGlobal("fetch", mock);
+  const attempts = await Promise.all(
+    Array.from({ length: 8 }, (_, index) =>
+      POST(
+        request(
+          {
+            action: "login",
+            username: index % 2 ? "TEST" : "test",
+            password: "mock",
+          },
+          "separate-session=" + index,
+        ),
+      ),
+    ),
+  );
+  expect(mock).toHaveBeenCalledTimes(5);
+  const limited = attempts.filter((response) => response.status === 429);
+  expect(limited).toHaveLength(3);
+  expect(limited[0].headers.get("Retry-After")).toBe("600");
+  expect(await limited[0].json()).toMatchObject({ retryAfter: 600 });
+  expect(
+    attempts.every((response) => !response.headers.has("set-cookie")),
+  ).toBe(true);
+  now.mockReturnValue(start + 600_000);
+  const retried = await POST(
+    request({ action: "login", username: "test", password: "mock" }),
+  );
+  expect(retried.status).toBe(400);
+  expect(mock).toHaveBeenCalledTimes(6);
+});
+
+it("honors Randian's 429 and locally enforces the SMS resend cooldown", async () => {
+  const mock = vi.fn(
+    async () =>
+      new Response(null, { status: 429, headers: { "Retry-After": "90" } }),
+  );
+  vi.stubGlobal("fetch", mock);
+  const verification = {
+    action: "2fa",
+    flow_token: "challenge",
+    code: "123456",
+  };
+  expect((await POST(request(verification))).headers.get("Retry-After")).toBe(
+    "90",
+  );
+  expect((await POST(request(verification))).status).toBe(429);
+  expect(mock).toHaveBeenCalledTimes(1);
+
+  mock
+    .mockReset()
+    .mockImplementation(async () => Response.json({ success: true, data: {} }));
+  const send = {
+    action: "send",
+    phone: "13800000000",
+    captcha_token: "captcha",
+    captcha_code: "abcd",
+  };
+  expect((await POST(request(send))).status).toBe(200);
+  const blocked = await POST(request({ ...send, phone: "+86 13800000000" }));
+  expect(blocked.status).toBe(429);
+  expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
+  expect(mock).toHaveBeenCalledTimes(1);
 });
 it("pins media to Randian and resumes each video protocol on its own path", async () => {
   const mock = vi.fn(async (_url: string, init: RequestInit) =>

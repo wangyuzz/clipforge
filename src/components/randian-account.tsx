@@ -60,7 +60,23 @@ export function RandianAccount({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [retryUntil, setRetryUntil] = useState<Record<string, number>>({});
+  const [now, setNow] = useState(Date.now);
+  const submitAction = flow ? "2fa" : sms ? (sent ? "sms" : "send") : "login";
+  const secondsLeft = (action: string) =>
+    Math.max(0, Math.ceil(((retryUntil[action] ?? 0) - now) / 1000));
+  const submitCooldown = secondsLeft(submitAction);
+  const captchaCooldown = sms && !sent && !flow ? secondsLeft("captcha") : 0;
+  const cooldown = Math.max(submitCooldown, captchaCooldown);
+
+  useEffect(() => {
+    if (!cooldown) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldown, now]);
+
   async function run(action: string, fields: object = {}) {
+    if (busy || (retryUntil[action] ?? 0) > Date.now()) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -71,6 +87,17 @@ export function RandianAccount({
         body: JSON.stringify({ action, ...fields }),
       });
       const data = await res.json();
+      if (res.status === 429) {
+        const seconds =
+          Number(data.retryAfter ?? res.headers.get("Retry-After")) || 60;
+        const receivedAt = Date.now();
+        setNow(receivedAt);
+        setRetryUntil((previous) => ({
+          ...previous,
+          [action]: receivedAt + seconds * 1000,
+        }));
+        return;
+      }
       if (!res.ok) {
         if (res.status === 401) setAccount(null);
         throw new Error(data.error);
@@ -195,7 +222,7 @@ export function RandianAccount({
             onSubmit={(e) => {
               e.preventDefault();
               const fields = Object.fromEntries(new FormData(e.currentTarget));
-              void run(flow ? "2fa" : sms ? (sent ? "sms" : "send") : "login", {
+              void run(submitAction, {
                 ...fields,
                 flow_token: flow,
                 captcha_token: captcha.token,
@@ -279,7 +306,7 @@ export function RandianAccount({
                       type="button"
                       aria-label="刷新图形验证码"
                       onClick={() => run("captcha")}
-                      disabled={busy}
+                      disabled={busy || captchaCooldown > 0}
                     >
                       {captcha.image ? (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -323,12 +350,18 @@ export function RandianAccount({
                 </label>
               </>
             )}
-            <Button className={styles.submit} type="submit" disabled={busy}>
+            <Button
+              className={styles.submit}
+              type="submit"
+              disabled={busy || submitCooldown > 0}
+            >
               {busy
                 ? "请稍候…"
-                : !flow && sms && !sent
-                  ? "发送短信验证码"
-                  : "登录燃点 AI"}
+                : submitCooldown > 0
+                  ? "请稍后重试"
+                  : !flow && sms && !sent
+                    ? "发送短信验证码"
+                    : "登录燃点 AI"}
               {busy ? (
                 <LuLoaderCircle className={styles.spinner} aria-hidden="true" />
               ) : (
@@ -357,6 +390,11 @@ export function RandianAccount({
           <p role="alert" className={styles.error}>
             <LuCircleAlert aria-hidden="true" />
             {error}
+          </p>
+        )}
+        {cooldown > 0 && (
+          <p role="status" className={styles.notice}>
+            请求过于频繁，请在 {cooldown} 秒后重试。
           </p>
         )}
         {notice && (

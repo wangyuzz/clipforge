@@ -54,6 +54,11 @@ export function unauthorized() {
 }
 
 export class AuthError extends Error {}
+export class UpstreamRateLimit extends AuthError {
+  constructor(readonly retryAfter: number) {
+    super("燃点 AI 暂时限制了登录请求");
+  }
+}
 export async function upstream(
   path: string,
   body?: object,
@@ -78,6 +83,15 @@ export async function upstream(
     },
     body: body && JSON.stringify(body),
   });
+  if (res.status === 429) {
+    const header = res.headers.get("retry-after") ?? "";
+    const seconds = /^\d+$/.test(header)
+      ? Number(header)
+      : Math.ceil((Date.parse(header) - Date.now()) / 1000);
+    throw new UpstreamRateLimit(
+      Math.max(1, Math.min(86400, Number.isFinite(seconds) ? seconds : 60)),
+    );
+  }
   const result = await res.json();
   if (!res.ok || !result.success)
     throw new AuthError(result.message || "燃点服务暂时不可用");
