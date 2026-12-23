@@ -23,7 +23,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vitest run src/lib/__tests__/randian.test.ts
+      - run: pnpm exec vitest run src/lib/__tests__/randian.test.ts src/lib/__tests__/randian-login.test.ts
       - run: pnpm pack:dir
       - name: Check packaged app and SQLite
         shell: pwsh

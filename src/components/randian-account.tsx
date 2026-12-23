@@ -223,7 +223,7 @@ export function RandianAccount() {
             首次登录若账号下没有令牌，将自动创建 ClipForge
             通用令牌，额度由燃点账号统一管理。
           </p>
-          <Button disabled={busy}>
+          <Button type="submit" disabled={busy}>
             {busy
               ? "请稍候…"
               : !flow && sms && !sent
