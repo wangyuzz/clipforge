@@ -10,7 +10,8 @@ import {
   type ImageGenParams,
   type VideoGenParams,
 } from "@/lib/gen-params";
-import { ATLAS_BASE_URL, ATLAS_LLM_BASE_URL, ATLAS_ONEKEY_MODELS, fillAtlasModelDefaults } from "@/lib/atlas-onekey";
+import { ATLAS_LLM_BASE_URL } from "@/lib/atlas-onekey";
+import { BASE, type Account } from "@/lib/randian";
 import type { MotionIntensity, MotionRealismTier } from "@/lib/motion-prompt";
 import {
   isProductionProfileId,
@@ -31,7 +32,7 @@ export interface ProviderSetting {
  */
 export function isProviderReady(
   name: string,
-  setting?: { enabled?: boolean; apiKey?: string; baseUrl?: string }
+  setting?: { enabled?: boolean; apiKey?: string; baseUrl?: string },
 ): boolean {
   if (!setting?.enabled) return false;
   if (name === "local-video") return Boolean(setting.baseUrl?.trim());
@@ -109,7 +110,6 @@ export interface SettingsState {
   setLocale: (locale: Locale) => void;
   // 自动判定结果应用（仅在 localeSource==="auto" 时由初始化器调用，不改变 source）
   applyAutoLocale: (locale: Locale) => void;
-  setProvider: (name: string, setting: ProviderSetting) => void;
   setLLM: (llm: LLMSetting) => void;
   setTTS: (tts: TTSSetting) => void;
   setDefaultImageModel: (model: string) => void;
@@ -117,8 +117,6 @@ export interface SettingsState {
   setDefaultResolution: (resolution: "720p" | "1080p") => void;
   setSpendCapUsd: (usd: number) => void;
   setDefaultAspectRatio: (ratio: "9:16" | "16:9" | "1:1") => void;
-  addCustomModel: (model: CustomModel) => void;
-  removeCustomModel: (id: string) => void;
   setImageParams: (params: ImageGenParams) => void;
   setVideoParams: (params: VideoGenParams) => void;
   setMotionIntensity: (intensity: MotionIntensity) => void;
@@ -128,8 +126,8 @@ export interface SettingsState {
   setTheme: (theme: "dark" | "light") => void;
   setUiMode: (mode: "simple" | "pro") => void;
   applyProductionProfile: (profile: ProductionProfileId) => void;
-  /** 一个 Atlas Key 一键接入：脚本+看图+生图+生视频+配音全配好（不覆盖用户已选模型/已开的配音） */
-  applyAtlasOneKey: (apiKey: string) => void;
+  account: Account | null;
+  setAccount: (account: Account | null) => void;
 }
 
 /** Pollinations 的新端点（旧的 text.pollinations.ai 免 Key 接口已停用） */
@@ -154,12 +152,24 @@ export function migrateSettings(state: SettingsState): SettingsState {
   const llm = state?.llm;
   if (llm?.baseUrl) {
     const fixes: Array<{ hostRe: RegExp; from: string; to: string }> = [
-      { hostRe: /api\.deepseek\.com/i, from: "deepseek-v3.2", to: "deepseek-v4-flash" },
-      { hostRe: /volces\.com/i, from: "doubao-seed-2.0-pro", to: "doubao-seed-2-0-pro-260215" },
+      {
+        hostRe: /api\.deepseek\.com/i,
+        from: "deepseek-v3.2",
+        to: "deepseek-v4-flash",
+      },
+      {
+        hostRe: /volces\.com/i,
+        from: "doubao-seed-2.0-pro",
+        to: "doubao-seed-2-0-pro-260215",
+      },
       // Atlas one-key's old default: v3.2's thinking mode leaks reasoning text into JSON output
       // and breaks script generation (2026-08 field test) — move to the clean-JSON V4 flagship.
       // Only the exact old default is migrated; a model the user picked themselves stays put.
-      { hostRe: /api\.atlascloud\.ai/i, from: "deepseek-ai/deepseek-v3.2", to: "deepseek-ai/deepseek-v4-pro" },
+      {
+        hostRe: /api\.atlascloud\.ai/i,
+        from: "deepseek-ai/deepseek-v3.2",
+        to: "deepseek-ai/deepseek-v4-pro",
+      },
     ];
     for (const f of fixes) {
       if (!f.hostRe.test(llm.baseUrl)) continue;
@@ -178,13 +188,20 @@ export function migrateSettings(state: SettingsState): SettingsState {
       if (llm.apiKey === "pollinations") llm.apiKey = "";
     }
 
-    llm.baseUrl = llm.baseUrl.replace(/^(https?:\/\/)localhost(:11434\b)/i, "$1127.0.0.1$2");
+    llm.baseUrl = llm.baseUrl.replace(
+      /^(https?:\/\/)localhost(:11434\b)/i,
+      "$1127.0.0.1$2",
+    );
   }
   if (!isProductionProfileId(state?.activeProductionProfile)) {
     state.activeProductionProfile = "balanced";
   }
   if (state?.providers && !state.providers["local-video"]) {
-    state.providers["local-video"] = { enabled: false, apiKey: "", baseUrl: "" };
+    state.providers["local-video"] = {
+      enabled: false,
+      apiKey: "",
+      baseUrl: "",
+    };
   }
   return state;
 }
@@ -192,16 +209,46 @@ export function migrateSettings(state: SettingsState): SettingsState {
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set) => ({
-      providers: {
-        "atlas-cloud": { enabled: false, apiKey: "" },
-        "fal-ai": { enabled: false, apiKey: "" },
-        replicate: { enabled: false, apiKey: "" },
-        volcengine: { enabled: false, apiKey: "" },
-        alibaba: { enabled: false, apiKey: "" },
-        siliconflow: { enabled: false, apiKey: "" },
-        openai: { enabled: false, apiKey: "" },
-        "local-video": { enabled: false, apiKey: "", baseUrl: "" },
-      },
+      // Compatibility marker for legacy readiness checks. The API key stays on the server.
+      account: null,
+      setAccount: (account) =>
+        set((state) => {
+          const apiKey = account?.selected ? "session-" + account.selected : "";
+          const catalog = account?.selected ? account.catalog : null;
+          const pick = (list: string[] = [], value = "") =>
+            list.includes(value) ? value : list[0] || "";
+          return {
+            account,
+            providers: {
+              randian: { enabled: Boolean(apiKey), apiKey, baseUrl: BASE },
+            },
+            llm: {
+              provider: "燃点 AI",
+              baseUrl: BASE,
+              apiKey,
+              model: pick(catalog?.text, state.llm.model),
+              visionModel: pick(
+                catalog?.text,
+                state.llm.visionModel ||
+                  catalog?.text.find((id) =>
+                    /gpt|claude|vision|glm-.*v/i.test(id),
+                  ),
+              ),
+            },
+            tts: {
+              ...state.tts,
+              provider: "openai",
+              apiKey,
+              baseUrl: BASE,
+              model: pick(catalog?.audio, state.tts.model),
+              voice: state.tts.voice || "zh_female_vv_uranus_bigtts",
+            },
+            defaultImageModel: pick(catalog?.image, state.defaultImageModel),
+            defaultVideoModel: pick(catalog?.video, state.defaultVideoModel),
+            customModels: [],
+          };
+        }),
+      providers: {},
       llm: {
         provider: "",
         baseUrl: "",
@@ -242,21 +289,15 @@ export const useSettingsStore = create<SettingsState>()(
       setLocale: (locale) => set({ locale, localeSource: "user" }),
       // 自动判定应用：保持 source=auto，跟随系统语言
       applyAutoLocale: (locale) => set({ locale }),
-      setProvider: (name, setting) =>
-        set((state) => ({
-          providers: { ...state.providers, [name]: setting },
-        })),
       setLLM: (llm) => set({ llm }),
       setTTS: (tts) => set({ tts }),
       setDefaultImageModel: (model) => set({ defaultImageModel: model }),
       setDefaultVideoModel: (model) => set({ defaultVideoModel: model }),
-      setDefaultResolution: (resolution) => set({ defaultResolution: resolution }),
-      setSpendCapUsd: (usd) => set({ spendCapUsd: Number.isFinite(usd) && usd >= 0 ? usd : 0 }),
+      setDefaultResolution: (resolution) =>
+        set({ defaultResolution: resolution }),
+      setSpendCapUsd: (usd) =>
+        set({ spendCapUsd: Number.isFinite(usd) && usd >= 0 ? usd : 0 }),
       setDefaultAspectRatio: (ratio) => set({ defaultAspectRatio: ratio }),
-      addCustomModel: (model) =>
-        set((state) => ({ customModels: [...state.customModels, model] })),
-      removeCustomModel: (id) =>
-        set((state) => ({ customModels: state.customModels.filter((m) => m.id !== id) })),
       setImageParams: (params) => set({ imageParams: params }),
       setVideoParams: (params) => set({ videoParams: params }),
       setMotionIntensity: (intensity) => set({ motionIntensity: intensity }),
@@ -267,35 +308,6 @@ export const useSettingsStore = create<SettingsState>()(
       setUiMode: (mode) => set({ uiMode: mode }),
       applyProductionProfile: (profile) =>
         set((state) => productionProfilePatch(profile, state)),
-      // 一个 Atlas Key 一键接入全套：LLM 脚本 + Vision 看图 + 生图 + 生视频 + Atlas 配音
-      applyAtlasOneKey: (apiKey) =>
-        set((state) => {
-          const key = apiKey.trim();
-          const def = fillAtlasModelDefaults({
-            image: state.defaultImageModel,
-            video: state.defaultVideoModel,
-          });
-          return {
-            llm: {
-              provider: "Atlas Cloud",
-              // chat gateway, not ATLAS_BASE_URL — the media base 404s every chat call (issue #24)
-              baseUrl: ATLAS_LLM_BASE_URL,
-              apiKey: key,
-              model: ATLAS_ONEKEY_MODELS.llm,
-              visionModel: ATLAS_ONEKEY_MODELS.vision,
-            },
-            providers: {
-              ...state.providers,
-              "atlas-cloud": { ...state.providers["atlas-cloud"], enabled: true, apiKey: key },
-            },
-            defaultImageModel: def.image,
-            defaultVideoModel: def.video,
-            // 配音：之前没开过才默认接 Atlas TTS（复用同一个 Key），已配则保持不动
-            tts: state.tts.enabled
-              ? state.tts
-              : { ...state.tts, enabled: true, provider: "atlas", baseUrl: ATLAS_BASE_URL, model: "", voice: "" },
-          };
-        }),
     }),
     {
       storage: createPersistentStorage<SettingsState>(),
@@ -308,8 +320,52 @@ export const useSettingsStore = create<SettingsState>()(
       // v4：补充面向创作目标的生产方案；旧设置迁移到兼顾质量与成本的 balanced。
       // v5：Atlas 一键接入曾把「素材网关」/api/v1 写进 LLM 地址，导致写脚本必 404（issue #24），
       // 迁到 OpenAI 兼容的聊天网关 /v1。
-      version: 5,
+      version: 6,
+      merge: (saved, current) => {
+        const state = { ...current, ...(saved as Partial<SettingsState>) };
+        const trusted = state.llm?.baseUrl === BASE;
+        return {
+          ...state,
+          account: null,
+          providers: {},
+          customModels: [],
+          llm: {
+            ...current.llm,
+            baseUrl: BASE,
+            model: trusted ? state.llm.model : "",
+            visionModel: trusted ? state.llm.visionModel : "",
+          },
+          tts:
+            state.tts?.baseUrl === BASE
+              ? {
+                  ...current.tts,
+                  enabled: state.tts.enabled,
+                  voice: state.tts.voice,
+                  model: state.tts.model,
+                  speed: state.tts.speed,
+                  baseUrl: BASE,
+                }
+              : current.tts,
+          defaultImageModel: trusted ? state.defaultImageModel : "",
+          defaultVideoModel: trusted ? state.defaultVideoModel : "",
+        };
+      },
+      partialize: (state) => ({
+        ...state,
+        account: null,
+        providers: {},
+        llm: { ...state.llm, apiKey: "" },
+        tts: { ...state.tts, apiKey: "" },
+      }),
       migrate: (persisted) => migrateSettings(persisted as SettingsState),
-    }
-  )
+    },
+  ),
 );
+
+/** Explicit opt-in only. Never fall back to third-party speech services. */
+export function narrationSettings() {
+  const { tts } = useSettingsStore.getState();
+  return tts.enabled && tts.apiKey && tts.model && tts.voice
+    ? { ttsConfig: tts }
+    : {};
+}

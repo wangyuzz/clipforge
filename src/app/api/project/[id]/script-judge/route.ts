@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { scripts } from "@/lib/db/schema";
@@ -25,6 +26,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const { id } = await params;
     const body = await req.json();
+    const denied = authorize(req, body, "text");
+    if (denied) return denied;
     const { scriptId, llmConfig } = body as {
       scriptId?: string;
       llmConfig?: { baseUrl?: string; apiKey?: string; model?: string };

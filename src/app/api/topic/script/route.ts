@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { appendScriptVariants } from "@/lib/script-variants";
 import { NextRequest, NextResponse } from "next/server";
 import { generateTopicScript } from "@/lib/script-engine/generator";
@@ -33,6 +34,8 @@ export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
     body = await req.json();
+    const denied = authorize(req, body, "text");
+    if (denied) return denied;
   } catch {
     return apiError(req, "请求体不是合法 JSON", "Request body is not valid JSON");
   }

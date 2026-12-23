@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { NextRequest, NextResponse } from "next/server";
 import { generateSpeech, type TTSConfig } from "@/lib/tts";
 import { hasTTSConfig } from "@/lib/tts-presets";
@@ -7,6 +8,8 @@ import { apiError, errText } from "@/lib/api-error";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    const denied = authorize(req, body, "audio");
+    if (denied) return denied;
     const { text, ttsConfig } = body as { text?: string; ttsConfig?: TTSConfig };
 
     if (!text) {

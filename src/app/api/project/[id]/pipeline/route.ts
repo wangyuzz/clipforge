@@ -1,3 +1,4 @@
+import { COOKIE,active,unauthorized } from "@/lib/randian-session";
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
@@ -26,6 +27,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!id || !SAFE_ID.test(id)) return apiError(req, "无效的项目ID", "Invalid project ID");
     const body = (await req.json().catch(() => ({}))) as {
       scriptId?: unknown;
+      ttsConfig?: unknown;
       llmConfig?: { baseUrl?: unknown; apiKey?: unknown; model?: unknown };
       resume?: unknown;
     };
@@ -59,10 +61,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     // resume: pick up from the failed run's recorded stage (and script, unless overridden)
     const resuming = body.resume === true && latest?.status === "failed" && isPipelineStage(latest.stage);
+    if ((llmConfig || body.ttsConfig) && !active(req)) return unauthorized();
     const runId = await startPipelineRun({
+      sessionId:req.cookies.get(COOKIE)?.value,
+      ttsConfig:body.ttsConfig,
       projectId: id,
       scriptId: scriptId ?? (resuming ? latest?.scriptId ?? undefined : undefined),
-      origin: req.nextUrl.origin,
+      origin: "http://127.0.0.1:" + (process.env.PORT || req.nextUrl.port || "3000"),
       llmConfig,
       ...(resuming ? { fromStage: latest.stage } : {}),
     });

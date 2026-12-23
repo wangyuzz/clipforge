@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { extname, join } from "path";
@@ -44,6 +45,8 @@ export async function POST(req: NextRequest) {
   }
   const file = form.get("file");
   const config = parseConfig(form.get("llmConfig"));
+  const denied = authorize(req, {llmConfig:config}, "text");
+  if (denied) return denied;
   if (!(file instanceof File)) return apiError(req, "请选择图片或视频", "Choose an image or video", 400);
   if (!config) return apiError(req, "请先配置可看图的视觉模型", "Configure a vision-capable model first", 400);
 

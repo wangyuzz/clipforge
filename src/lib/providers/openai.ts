@@ -42,8 +42,8 @@ interface OpenAIImageResponse {
 // ==================== Provider 实现 ====================
 
 export class OpenAIProvider extends BaseProvider {
-  readonly name = 'openai'
-  readonly displayName = 'OpenAI'
+  readonly name: string = 'openai'
+  readonly displayName: string = 'OpenAI'
 
   private readonly videoEndpoint: '/videos' | '/video/generations'
 
@@ -252,7 +252,7 @@ export class OpenAIProvider extends BaseProvider {
   /**
    * 把参考图（data URI 或 http(s) URL）取成 Blob，供 multipart 上传
    */
-  private async fetchReferenceImage(ref: string): Promise<{ blob: Blob; filename: string }> {
+  protected async fetchReferenceImage(ref: string): Promise<{ blob: Blob; filename: string }> {
     if (ref.startsWith('data:')) {
       const comma = ref.indexOf(',')
       if (comma === -1) throw new ProviderError('参考图 data URI 解析失败', 'BAD_REFERENCE', this.name)
@@ -268,7 +268,7 @@ export class OpenAIProvider extends BaseProvider {
   }
 
   /** multipart POST：不手动设 Content-Type，让 fetch 自动带 boundary */
-  private async postMultipart<T>(path: string, form: FormData, timeoutMs = 120000): Promise<T> {
+  protected async postMultipart<T>(path: string, form: FormData, timeoutMs = 120000): Promise<T> {
     const url = `${this.config.baseUrl}${path}`
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)

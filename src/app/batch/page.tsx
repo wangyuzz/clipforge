@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { useProductLibraryStore } from "@/lib/stores/product-library-store";
-import { useSettingsStore } from "@/lib/stores/settings-store";
+import { narrationSettings, useSettingsStore } from "@/lib/stores/settings-store";
 import { getExampleProducts } from "@/lib/examples";
 import { buildVariationPlan, describeSlot } from "@/lib/variation-plan";
 import { useT, useLocale } from "@/lib/i18n";
@@ -270,7 +270,7 @@ export default function BatchPage() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        scriptId, freeTts: { enabled: true, ...(slot?.voice ? { voice: slot.voice } : {}) },
+        scriptId, ...narrationSettings(),
         ...(ctx.productCard && { productCard: true }),
         // variation slot: BGM mood / karaoke captions rotate per item (undefined without the plan)
         ...(slot?.bgm ? { freeBgm: true, ...(slot.bgmMood ? { bgmMood: slot.bgmMood } : {}) } : {}),

@@ -16,7 +16,7 @@ import { Input } from "@/components/ui/input";
 import type { Shot } from "@/lib/db/schema";
 import { JUDGE_META, type JudgeReport, autoApplicableRewrites, autoApplicableDescriptionRewrites } from "@/lib/script-judge";
 import { useTemplateStore } from "@/lib/stores/template-store";
-import { useSettingsStore } from "@/lib/stores/settings-store";
+import { narrationSettings, useSettingsStore } from "@/lib/stores/settings-store";
 import { useCharacterStore } from "@/lib/stores/project-store";
 import { resolveDefaultModelTarget, buildImageOptions, filmVideoRequest, toEditVariant } from "@/lib/gen-params";
 import type { FilmPreview } from "@/lib/storyboard-film";
@@ -450,6 +450,7 @@ export default function ScriptPage() {
       const res = await fetch(`/api/project/${id}/pipeline`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...narrationSettings(),
           ...(resume ? { resume: true } : { scriptId: currentScript!.id }),
           // LLM config opt-in: enables the judge quality pass + semantic footage rerank
           ...(llm.baseUrl && llm.model ? { llmConfig: { baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model } } : {}),

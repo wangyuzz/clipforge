@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { writableShot } from "@/lib/shot-ownership";
 import { existsSync } from "fs";
 import { mkdtemp, readFile, rm } from "fs/promises";
@@ -213,6 +214,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   let body: RepairRequest;
   try {
     body = await req.json();
+    const denied = authorize(req, body, "video");
+    if (denied) return denied;
   } catch {
     return apiError(req, "无效的修复参数", "Invalid repair payload", 400);
   }

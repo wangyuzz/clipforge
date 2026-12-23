@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { appendScriptVariants } from "@/lib/script-variants";
 import { NextRequest, NextResponse } from "next/server";
 import { getDataDir } from "@/lib/paths";
@@ -131,6 +132,8 @@ async function loadInsights(category: string): Promise<{ hint: string; topStyle:
 // Generate commerce script
 export async function POST(req: NextRequest) {
   const body = await req.json();
+  const denied = authorize(req, body, "text");
+  if (denied) return denied;
   const {
     productImages,
     productName,

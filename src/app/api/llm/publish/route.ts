@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { NextRequest, NextResponse } from "next/server";
 import { extractJSON } from "@/lib/script-engine/generator";
 import { buildPublishPrompt, buildCommentKit, type CommentKit } from "@/lib/publish-pack";
@@ -12,6 +13,8 @@ import { createLLMClient, llmErrorPair, withLLMErrors } from "@/lib/llm-error";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    const denied = authorize(req, body, "text");
+    if (denied) return denied;
     const { productName, productDescription, category, platform, llmConfig, locale } = body;
 
     if (!productName) {

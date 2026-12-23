@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { getDb } from "@/lib/db";
 import { aiTasks } from "@/lib/db/schema";
 import { and, eq } from "drizzle-orm";
@@ -16,6 +17,8 @@ import type { TaskStatusEnum } from "@/lib/providers/types";
 //   wait=true: block until the task reaches a terminal state (resume flow)
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
+  const denied = authorize(req, body, "task");
+  if (denied) return denied;
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return apiError(req, "请求体必须是 JSON 对象", "Request body must be a JSON object", 400);
   }

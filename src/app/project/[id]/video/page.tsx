@@ -1,12 +1,11 @@
 "use client";
 
-import { DEFAULT_FREE_VOICE, FREE_TTS_VOICES, defaultVoiceForLang } from "@/lib/tts-voices";
 import { formatVersion } from "@/lib/script-version-label";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useParams } from "next/navigation";
 import { LuArrowLeft, LuPlay, LuChevronDown, LuArrowRight, LuLoaderCircle } from "react-icons/lu";
 import { useSettingsStore } from "@/lib/stores/settings-store";
-import { resolveTTSConfig, isPaidTTSReady, getTTSProviderMeta } from "@/lib/tts-presets";
+import { resolveTTSConfig, isPaidTTSReady } from "@/lib/tts-presets";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -44,7 +43,6 @@ interface ComposeConfig {
   ttsEnabled: boolean;
   ttsVoice: string;
   /** 免费 TTS 音色（未配置付费 TTS 时使用） */
-  freeVoice: string;
   bgm: string;
   subtitleSize: number;
   subtitlePosition: "bottom" | "center" | "top";
@@ -128,7 +126,6 @@ export default function VideoPage() {
   const [config, setConfig] = useState<ComposeConfig>({
     ttsEnabled: true,
     ttsVoice: "female-gentle",
-    freeVoice: DEFAULT_FREE_VOICE,
     bgm: "upbeat",
     subtitleSize: 24,
     subtitlePosition: "bottom",
@@ -156,42 +153,8 @@ export default function VideoPage() {
   const [bgm, setBgm] = useState<{ path: string; name: string } | null>(null);
   const [bgmUploading, setBgmUploading] = useState(false);
   // 是否已配置付费 TTS（否则配音走免费 Edge keyless TTS）
-  const [dubLanguage, setDubLanguage] = useState("");
-  const dubVoice = defaultVoiceForLang(dubLanguage);
   const hasPaidVoice = isPaidTTSReady(tts, providers);
-  const [useConfiguredDubVoice, setUseConfiguredDubVoice] = useState(true);
-  const paidTtsReady = hasPaidVoice && (!dubVoice || useConfiguredDubVoice);
-  const freeVoiceOptions = dubVoice
-    ? FREE_TTS_VOICES.filter((voice) => voice.lang.split("-")[0] === dubLanguage.toLowerCase().split("-")[0])
-    : FREE_TTS_VOICES;
-  // 免费配音试听状态
-  const [previewingVoice, setPreviewingVoice] = useState(false);
-  const [freePreviewFailed, setFreePreviewFailed] = useState(false);
-
-  // 试听免费音色：合成一小段并播放
-  const previewFreeVoice = async () => {
-    if (previewingVoice) return;
-    setPreviewingVoice(true);
-    setFreePreviewFailed(false);
-    try {
-      const dubSample = dubLanguage && clips.find((clip) => clip.voiceover)?.voiceover?.slice(0, 120);
-      const res = await fetch("/api/tts/free", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ voice: config.freeVoice, text: dubSample || t("ttsPreviewText") }),
-      });
-      if (!res.ok) throw new Error(t("errorPreviewFailed"));
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
-      await audio.play();
-    } catch {
-      setFreePreviewFailed(true);
-    } finally {
-      setPreviewingVoice(false);
-    }
-  };
+  const paidTtsReady=hasPaidVoice;
   const uploadBgm = async (file: File) => {
     setBgmUploading(true);
     try {
@@ -247,10 +210,6 @@ export default function VideoPage() {
           if (!thumbMap[shot.shotId] && shot.referenceCut?.productImage) thumbMap[shot.shotId] = shot.referenceCut.productImage;
         }
         setThumbs(thumbMap);
-        const language = selected?.shots?.[0]?.dubLanguage ?? "";
-        setDubLanguage(language);
-        setUseConfiguredDubVoice(true);
-        setConfig((current) => ({ ...current, freeVoice: defaultVoiceForLang(language) ?? DEFAULT_FREE_VOICE }));
         if (!selected || !Array.isArray(selected.shots) || selected.shots.length === 0) {
           setLoadError(t("errorNoScript"));
           setClips([]);
@@ -475,7 +434,6 @@ export default function VideoPage() {
             // uploaded BGM stays fixed across combos; otherwise the mood dimension picks the free track
             ...(bgm?.path ? { bgmPath: bgm.path } : { freeBgm: true, bgmMood: combo.bgm }),
             ...(config.ttsEnabled && paidTtsReady && { ttsConfig: resolveTTSConfig(tts, providers) }),
-            ...(config.ttsEnabled && !paidTtsReady && { freeTts: { enabled: true, voice: config.freeVoice } }),
           }),
         });
         const data = await res.json();
@@ -545,13 +503,9 @@ export default function VideoPage() {
           ...(!config.voiceGround && { voiceGround: false }),
           // 没上传 BGM 且选了非 none 的配乐情绪 → 自动取一条该情绪的免费 CC 配乐（之前这里漏发，下拉形同虚设）
           ...(!bgm?.path && config.bgm !== "none" && { freeBgm: true, bgmMood: config.bgm }),
-          // 开启配音时：已配付费 TTS 走付费；否则走免费 Edge keyless TTS（无需 Key），合成为每镜生成口播音轨
           ...(config.ttsEnabled && paidTtsReady && {
             // 解析后的完整配置（含平台、复用的 Key、默认 baseUrl/模型/音色、可选 GroupId）
             ttsConfig: resolveTTSConfig(tts, providers),
-          }),
-          ...(config.ttsEnabled && !paidTtsReady && {
-            freeTts: { enabled: true, voice: config.freeVoice },
           }),
         }),
       });
@@ -770,61 +724,19 @@ export default function VideoPage() {
               <CardContent className="p-4 space-y-4">
                 <div className="flex items-center justify-between">
                   <Label className="text-sm font-medium">{t("ttsLabel")}</Label>
-                  {!paidTtsReady && (
-                    <span className="rounded-full bg-violet-500/10 px-2 py-0.5 text-[10px] font-medium text-violet-500">{t("ttsFreeBadge")}</span>
-                  )}
+                  {!paidTtsReady && <a className="text-sm text-primary" href="/settings?tab=tts">前往燃点 AI 启用配音 →</a>}
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-muted-foreground">{t("ttsEnableLabel")}</span>
                   <button
-                    role="switch" aria-checked={config.ttsEnabled} aria-label={t("ttsEnableLabel")}
+                    disabled={!paidTtsReady} role="switch" aria-checked={paidTtsReady && config.ttsEnabled} aria-label={t("ttsEnableLabel")}
                     onClick={() => setConfig((c) => ({ ...c, ttsEnabled: !c.ttsEnabled }))}
-                    className={`relative w-10 h-5 rounded-full transition-colors ${config.ttsEnabled ? "bg-primary" : "bg-muted"}`}
+                    className={`relative w-10 h-5 rounded-full transition-colors ${paidTtsReady && config.ttsEnabled ? "bg-primary" : "bg-muted"}`}
                   >
-                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.ttsEnabled ? "translate-x-5" : "translate-x-0.5"}`} />
+                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${paidTtsReady && config.ttsEnabled ? "translate-x-5" : "translate-x-0.5"}`} />
                   </button>
                 </div>
-                {config.ttsEnabled && dubVoice && hasPaidVoice && (
-                  <label className="flex items-center gap-2 text-xs">
-                    <input type="checkbox" checked={useConfiguredDubVoice} onChange={(event) => setUseConfiguredDubVoice(event.target.checked)} />
-                    {t("useConfiguredDubVoice", { provider: getTTSProviderMeta(tts.provider).label })}
-                  </label>
-                )}
-                {config.ttsEnabled && paidTtsReady && !dubVoice && (
-                  <p className="text-[11px] text-muted-foreground">
-                    {tts.provider === "kitten" ? t("kittenVoiceHint", { voice: tts.voice }) : t("ttsPaidHint", { provider: getTTSProviderMeta(tts.provider).label })}
-                  </p>
-                )}
-                {config.ttsEnabled && !paidTtsReady && (
-                  <div className="space-y-2">
-                    <Select value={config.freeVoice} onValueChange={(v) => setConfig((c) => ({ ...c, freeVoice: v ?? c.freeVoice }))}>
-                      <SelectTrigger className="bg-muted/30 border-border/50 text-xs">
-                        {/* Base UI 的 Select.Value 默认显示原始 value，用函数子节点映射为中文标签 */}
-                        <SelectValue>
-                          {(value: string) => {
-                            const o = freeVoiceOptions.find((o) => o.value === value);
-                            return o?.labelKey ? t(o.labelKey) : o?.label ?? value;
-                          }}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        {freeVoiceOptions.map((o) => (
-                          <SelectItem key={o.value} value={o.value}>
-                            {o.labelKey ? t(o.labelKey) : o.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <button
-                      onClick={previewFreeVoice}
-                      disabled={previewingVoice}
-                      className="text-[11px] text-primary hover:underline disabled:opacity-50"
-                    >
-                      {previewingVoice ? t("ttsPreviewing") : t("ttsPreviewCta")}
-                    </button>
-                    {freePreviewFailed && <p role="alert" className="text-xs text-destructive">{t("freePreviewUnavailable")}</p>}
-                  </div>
-                )}
+                {config.ttsEnabled && paidTtsReady && <p className="text-xs text-muted-foreground">燃点 AI · {tts.model} · {tts.voice}</p>}
               </CardContent>
             </Card>
 

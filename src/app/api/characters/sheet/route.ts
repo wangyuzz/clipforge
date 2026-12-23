@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { NextRequest, NextResponse } from "next/server";
 import { writeFile, mkdir } from "fs/promises";
 import { join } from "path";
@@ -18,6 +19,8 @@ import { apiError, errText } from "@/lib/api-error";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    const denied = authorize(req, body, "image");
+    if (denied) return denied;
     const { appearance, name, provider: providerName, model, apiKey, baseUrl, options } = body as {
       appearance?: string;
       name?: string;

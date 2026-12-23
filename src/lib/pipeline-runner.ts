@@ -1,3 +1,4 @@
+import { COOKIE } from "@/lib/randian-session";
 /**
  * Server-side executor for the free hands-off chain (judge → stock-fill → compose).
  *
@@ -12,7 +13,7 @@
  * - judge: best-effort quality pass, tier-gated auto-apply (invariant/default only);
  *   missing LLM config or a failed pass skips silently.
  * - stock_fill: best-effort free footage matching; failure is non-fatal.
- * - compose: the only fatal stage — free Edge TTS render, polled to completion.
+ * - compose: the only fatal stage — optional Randian narration, polled to completion.
  *
  * Stages are re-invoked through the existing HTTP routes (self-fetch against this
  * server's own origin) instead of duplicating their internals — identical behavior,
@@ -41,6 +42,8 @@ export interface StartPipelineInput {
   scriptId?: string;
   /** this server's own origin (from the incoming request) — target of stage self-fetches */
   origin: string;
+  sessionId?: string;
+  ttsConfig?: unknown;
   /** optional LLM config: enables the judge pass + semantic footage rerank */
   llmConfig?: PipelineLlmConfig;
   /** resume breakpoint; defaults to the full chain */
@@ -72,7 +75,7 @@ async function runJudgeStage(input: StartPipelineInput): Promise<void> {
   try {
     const res = await fetch(`${input.origin}/api/project/${input.projectId}/script-judge`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      redirect:"error", headers: { "Content-Type": "application/json", ...(input.sessionId && {cookie: COOKIE+"="+input.sessionId}) },
       body: JSON.stringify({ scriptId: input.scriptId, llmConfig: input.llmConfig }),
     });
     if (!res.ok) return;
@@ -85,7 +88,7 @@ async function runJudgeStage(input: StartPipelineInput): Promise<void> {
     if (patchByShot.size === 0) return;
     await fetch(`${input.origin}/api/project/${input.projectId}/scripts`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      redirect:"error", headers: { "Content-Type": "application/json", ...(input.sessionId && {cookie: COOKIE+"="+input.sessionId}) },
       body: JSON.stringify({ scriptId: input.scriptId, shotTexts: Array.from(patchByShot.values()) }),
     });
   } catch {
@@ -98,7 +101,7 @@ async function runStockFillStage(input: StartPipelineInput): Promise<void> {
   try {
     await fetch(`${input.origin}/api/project/${input.projectId}/stock-fill`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      redirect:"error", headers: { "Content-Type": "application/json", ...(input.sessionId && {cookie: COOKIE+"="+input.sessionId}) },
       body: JSON.stringify({
         scriptId: input.scriptId,
         source: "all",
@@ -115,8 +118,8 @@ async function runStockFillStage(input: StartPipelineInput): Promise<void> {
 async function runComposeStage(input: StartPipelineInput, runId: string): Promise<void> {
   const res = await fetch(`${input.origin}/api/project/${input.projectId}/compose`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scriptId: input.scriptId, freeTts: { enabled: true } }),
+    redirect:"error", headers: { "Content-Type": "application/json", ...(input.sessionId && {cookie: COOKIE+"="+input.sessionId}) },
+    body: JSON.stringify({ scriptId: input.scriptId, ttsConfig:input.ttsConfig }),
   });
   const data = (await res.json().catch(() => ({}))) as { compositionId?: string; error?: string };
   if (!res.ok) throw new Error(data.error || "合成启动失败 / compose failed to start");
@@ -155,7 +158,7 @@ export async function startPipelineRun(input: StartPipelineInput): Promise<strin
       if (input.scriptId) {
         await fetch(`${input.origin}/api/project/${input.projectId}/scripts`, {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          redirect:"error", headers: { "Content-Type": "application/json", ...(input.sessionId && {cookie: COOKIE+"="+input.sessionId}) },
           body: JSON.stringify({ selectedScriptId: input.scriptId }),
         }).catch(() => {});
       }

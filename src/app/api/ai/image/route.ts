@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { writableShot, ShotConflict } from "@/lib/shot-ownership";
 import { NextRequest, NextResponse } from "next/server";
 import { createProvider } from "@/lib/providers";
@@ -7,6 +8,8 @@ import { apiError, errText } from "@/lib/api-error";
 // AI image generation
 export async function POST(req: NextRequest) {
   const body = await req.json();
+  const denied = authorize(req, body, "image");
+  if (denied) return denied;
   const { provider: providerName, model, prompt, imageUrl, imageUrls, mode, apiKey, baseUrl, options } = body;
 
   if (!providerName || !model || !prompt) {

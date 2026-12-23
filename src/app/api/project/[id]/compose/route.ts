@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { errText } from "@/lib/api-error";
 import { NextRequest, NextResponse } from "next/server";
 import { getDataDir, fileNameOf } from "@/lib/paths";
@@ -10,8 +11,7 @@ import { hasTTSConfig } from "@/lib/tts-presets";
 import { generateSpeech, estimateSpeechSeconds, type TTSConfig } from "@/lib/tts";
 import { stripPauseMarks } from "@/lib/voice-markup";
 import { shotEmotion, EMOTION_TTS } from "@/lib/emotion-acting";
-import { defaultVoiceForLang } from "@/lib/tts-voices";
-import { generateSpeechFreeDetailed, DEFAULT_FREE_VOICE, type TTSWord } from "@/lib/edge-tts";
+import type { TTSWord } from "@/lib/edge-tts";
 import { resolveRenderProfile, isRenderPreset } from "@/lib/compose-presets";
 import { isCaptionPreset, captionPresetOverrides, CAPTION_PRESETS } from "@/lib/caption-presets";
 import { getDb } from "@/lib/db";
@@ -147,6 +147,10 @@ export async function POST(
     const body: ComposeRequestBody = parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)
       ? parsedBody as ComposeRequestBody
       : {};
+    if (body.ttsConfig) {
+      const denied = authorize(req, body, "audio");
+    if (denied) return denied;
+    }
     const exportAudioStems = body.exportAudioStems === true;
     const db = getDb();
 
@@ -202,21 +206,8 @@ export async function POST(
       hasTTSConfig(body.ttsConfig)
         ? body.ttsConfig
         : undefined;
-    if (body.ttsConfig?.provider === "kitten" && !ttsConfig) {
-      return apiError(req, "请在设置中选择本机 KittenTTS 及法语或德语音色。", "Select local KittenTTS and a French or German voice in Settings.");
-    }
-    if (ttsConfig?.provider === "kitten" && shots.some((shot) =>
-      shot.dubLanguage && shot.dubLanguage.toLowerCase().split("-")[0] !== ttsConfig.voice
-    )) {
-      return apiError(req, "请在设置中选择与译制脚本相同语言的 KittenTTS 音色（法语或德语）。", "Select a KittenTTS voice matching the dubbed script in Settings (French or German).");
-    }
-    // 免费配音兜底（微软 Edge keyless TTS，无需 Key）：未配付费 TTS 时让「一句话主题成片」也能出声
-    const freeTts = body.freeTts as { enabled?: boolean; voice?: string; rate?: string } | undefined;
-    const useFreeTts = !ttsConfig && freeTts?.enabled === true;
-    const freeVoice = freeTts?.voice || defaultVoiceForLang(shots[0].dubLanguage ?? "") || DEFAULT_FREE_VOICE;
-    const freeRate = typeof freeTts?.rate === "string" ? freeTts.rate : undefined;
     const ttsDir = join(getDataDir(), "uploads", id, "tts", shots[0].dubLanguage ? selected.id : "");
-    if (ttsConfig || useFreeTts) await mkdir(ttsDir, { recursive: true });
+    if (ttsConfig) await mkdir(ttsDir, { recursive: true });
 
     /** 探测视频文件是否带「可听见」的音轨（自带语音/音效）；仅静音/空轨不算，让免费 TTS 旁白照常生效 */
     async function videoHasAudio(filePath: string): Promise<boolean> {
@@ -272,36 +263,17 @@ export async function POST(
       characterVoice?: string,
       shotType?: string
     ): Promise<{ file: string; words?: TTSWord[] } | undefined> {
-      if (!text || (!ttsConfig && !useFreeTts)) return undefined;
-      const freeOpts = { voice: characterVoice || freeVoice, rate: freeRate };
+      if (!text || !ttsConfig) return undefined;
       // per-shot expressive delivery for paid engines that support it (hook → eager,
       // pain_point → troubled, cta → confident); providers without the capability
       // silently ignore these fields inside generateSpeech
       const emo = shotType ? shotEmotion(shotType) : undefined;
       const expressive = emo ? { emotion: EMOTION_TTS[emo].minimax, instruction: EMOTION_TTS[emo].instruction } : {};
       try {
-        // 付费 TTS 优先；否则走免费 Edge keyless TTS（速度映射：speed 倍率 → SSML 带符号百分比）
-        let audio: Buffer;
-        let words: TTSWord[] | undefined;
-        if (ttsConfig) {
-          try {
-            audio = await generateSpeech(text, { ...ttsConfig, ...expressive });
-          } catch (e) {
-            if (ttsConfig.provider === "kitten") throw e;
-            console.warn(`分镜 ${shotId} 付费配音失败，回退免费 Edge 配音:`, e);
-            composeWarnings.push({ code: "tts_fallback_free", shotId });
-            const d = await generateSpeechFreeDetailed(text, freeOpts);
-            audio = d.audio;
-            words = d.words.length > 0 ? d.words : undefined;
-          }
-        } else {
-          const d = await generateSpeechFreeDetailed(text, freeOpts);
-          audio = d.audio;
-          words = d.words.length > 0 ? d.words : undefined;
-        }
+        const audio = await generateSpeech(text, { ...ttsConfig, ...expressive });
         const file = join(ttsDir, `shot-${shotId}.mp3`);
         await writeFile(file, audio);
-        return { file, words };
+        return { file };
       } catch (e) {
         if (ttsConfig?.provider === "kitten") throw e;
         console.warn(`分镜 ${shotId} 配音生成失败（已跳过）:`, e);
@@ -389,7 +361,7 @@ export async function POST(
           continue;
         }
       }
-      const redub = Boolean(shot.dubLanguage && shot.voiceover && (ttsConfig || useFreeTts));
+      const redub = Boolean(shot.dubLanguage && shot.voiceover && (ttsConfig));
       const nativeAudio = isVideo && !redub ? await videoHasAudio(local) : false;
       const vo =
         shot.voiceover && !nativeAudio

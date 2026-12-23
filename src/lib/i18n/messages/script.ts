@@ -19,7 +19,7 @@ export const script: NamespaceMessages = {
     defaultProjectName: "带货项目",
     untitledScript: "未命名脚本",
     // 生成相关错误
-    errorNoLlm: "尚未配置 LLM，请先到「设置」填写 API Key",
+    errorNoLlm: "尚未配置 LLM，请先到「设置」登录燃点 AI",
     errorGenFailedCheckLlm: "脚本生成失败，请检查 LLM 设置",
     errorGenFailed: "脚本生成失败",
     goToSettings: "前往设置 →",
@@ -91,8 +91,8 @@ export const script: NamespaceMessages = {
     editSaveFailed: "保存失败，请重试",
     selectionSaved: "已选用该方案",
     // 一键成片
-    autoFinish: "免费快剪成片",
-    autoFinishHint: "免费快剪：真实素材配画面 → 免费配音合成 → 直达成片，全程 ¥0",
+    autoFinish: "素材快剪成片",
+    autoFinishHint: "自动匹配素材并合成视频。启用燃点配音后按用量计费。",
     autoFinishSelecting: "确认脚本…",
     autoJudging: "判官团过台词中（弱句自动重写）…",
     autoJudgeNote: "出片前判官团（节奏/口语/创意/结构四位判官）会自动把台词过一遍，弱句直接重写——审词本身不产生生成费",
@@ -138,8 +138,8 @@ export const script: NamespaceMessages = {
     aiFilmPromptToggle: "查看将提交的整片 prompt 全文",
     aiFilmConfirm: "确认无误，开始生成（此步计费）",
     aiFilmBackToEdit: "回脚本页改词",
-    aiFilmFailed: "AI 成片失败，可重试或转免费快剪",
-    aiFilmNeedModels: "还没配好生图/视频模型——到设置里的「生图模型」和「视频模型」各选一个（推荐 Atlas 一个 Key 全搞定）",
+    aiFilmFailed: "AI 成片失败，可重试或转素材快剪",
+    aiFilmNeedModels: "还没配好生图/视频模型——到设置里的「生图模型」和「视频模型」各选一个（使用燃点 AI 账号）",
     // 保存模板弹窗
     saveTemplateTitle: "保存为模板",
     saveTemplateDesc: "保存当前脚本结构为模板，下次可直接套用到其他商品",
@@ -162,7 +162,7 @@ export const script: NamespaceMessages = {
     defaultProjectName: "Commerce project",
     untitledScript: "Untitled script",
     // 生成相关错误
-    errorNoLlm: "No LLM configured — add your API key in Settings first",
+    errorNoLlm: "No LLM configured — sign in to Randian AI in Settings first",
     errorGenFailedCheckLlm: "Script generation failed — check your LLM settings",
     errorGenFailed: "Script generation failed",
     goToSettings: "Go to Settings →",
@@ -234,8 +234,8 @@ export const script: NamespaceMessages = {
     editSaveFailed: "Save failed, please retry",
     selectionSaved: "Variant selected",
     // one-click auto-finish
-    autoFinish: "Free quick cut",
-    autoFinishHint: "Free quick cut: real stock footage → free voice-over & compose → straight to the finished video, $0 end to end",
+    autoFinish: "Quick cut",
+    autoFinishHint: "Compose with stock footage. Optional Randian narration is billed by usage.",
     autoFinishSelecting: "Confirming script…",
     autoFinishAssets: "Matching footage…",
     autoFinishComposing: "Composing…",
@@ -272,8 +272,8 @@ export const script: NamespaceMessages = {
     aiFilmPromptToggle: "View the full film prompt to be submitted",
     aiFilmConfirm: "Looks right — generate (billed step)",
     aiFilmBackToEdit: "Back to edit the script",
-    aiFilmFailed: "AI film failed — retry, or fall back to the free quick cut",
-    aiFilmNeedModels: "No image/video model configured yet — pick one under Settings → Image model and Video model (Atlas covers both with one key)",
+    aiFilmFailed: "AI film failed — retry, or fall back to quick cut",
+    aiFilmNeedModels: "No image/video model configured yet — pick one under Settings → Image model and Video model via Randian AI",
     simpleGoPro: "Open Director mode \u2192",
     autoFinishFailed: "Auto-finish failed — use “Next” to complete the steps manually",
     // Server-side pipeline: resume from breakpoint (closing the tab no longer kills the chain)

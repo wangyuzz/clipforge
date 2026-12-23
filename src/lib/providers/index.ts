@@ -1,3 +1,4 @@
+import { RandianProvider } from "./randian"
 /**
  * AI Provider 工厂和注册中心
  * 统一管理所有已注册的 AI 平台 Provider
@@ -115,6 +116,7 @@ registerProvider({
  * ```
  */
 export function createProvider(config: ProviderConfig): AIProvider {
+  if (config.name === 'randian') return new RandianProvider(config)
   const registration = providerRegistry.get(config.name)
 
   if (!registration) {

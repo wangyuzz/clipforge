@@ -294,13 +294,14 @@ export async function POST(
         ...(typeof body.aigcBadge === "boolean" ? { aigcBadge: body.aigcBadge } : {}),
         ...(body.ttsConfig && typeof body.ttsConfig === "object"
           ? { ttsConfig: body.ttsConfig }
-          : { freeTts: { enabled: true, ...(voiceId ? { voice: voiceId } : {}) } }),
+          : {}),
       };
 
       const composeReq = new NextRequest(new URL(`/api/project/${encodeURIComponent(id)}/compose`, req.url), {
         method: "POST",
         headers: {
           "content-type": "application/json",
+          cookie: req.headers.get("cookie") || "",
           ...(acceptLanguage ? { "accept-language": acceptLanguage } : {}),
         },
         body: JSON.stringify(composePayload),

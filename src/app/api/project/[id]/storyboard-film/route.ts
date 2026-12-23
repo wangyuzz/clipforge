@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { NextRequest, NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import { writeFile, mkdir } from "fs/promises";
@@ -91,6 +92,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return apiError(req, "无效的项目ID", "Invalid project id", 400);
     }
     const body = await req.json();
+    const denied = authorize(req, body, "video");
+    if (denied) return denied;
     const {
       scriptId,
       provider: providerName,
@@ -187,8 +190,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     // the model that will actually be billed — resolved identically on both branches, so the
     // preview names the same model the paid submit uses (issue #28, #59)
-    const allowCustomPassthrough = await resolveRelayPassthrough(db, allowCustomModel);
+    const allowCustomPassthrough = providerName === "randian" || await resolveRelayPassthrough(db, allowCustomModel);
     const choice = resolveFilmModel(model, { allowCustomPassthrough });
+    if(choice.model !== model) return apiError(req,"请选择支持分镜的燃点视频模型","Unsupported Randian video model",400);
     const fit = filmDurationFit(shots, choice.model);
 
     if (providerName === "openai") {
@@ -550,6 +554,7 @@ async function handleHeroShotFilm(req: NextRequest, p: HeroShotRouteParams): Pro
     soundDesign: heroCfg.soundDesign,
   });
 
+  if(plan.preset.modelId !== p.model) return apiError(req,"当前燃点模型不支持该预设","Unsupported Randian preset",400);
   const platform = p.providerName || "atlas-cloud";
   const configuredEndpoint = p.baseUrl?.trim() || (platform === "atlas-cloud" ? ATLAS_BASE_URL : "");
   const url = URL.canParse(configuredEndpoint) ? new URL(configuredEndpoint) : undefined;

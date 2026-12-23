@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { referenceLocked } from "@/lib/shot-ownership";
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, inArray } from "drizzle-orm";
@@ -49,6 +50,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   let body: Record<string, unknown> = {};
   try {
     body = await req.json();
+    if (body.llmConfig) {
+    const denied = authorize(req, body, "text");
+    if (denied) return denied;
+    }
   } catch {
     /* empty body is allowed */
   }
@@ -60,7 +65,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     body.mediaType === "image" || body.mediaType === "audio" ? (body.mediaType as StockMediaType) : "video";
   const orientation: StockOrientation =
     body.orientation === "landscape" || body.orientation === "square" ? (body.orientation as StockOrientation) : "portrait";
-  const apiKeys = (body.apiKeys as Record<string, string>) ?? {};
+  const apiKeys = {};
   const force = body.force === true;
   const llmRaw = body.llmConfig as { baseUrl?: unknown; apiKey?: unknown; model?: unknown } | undefined;
   const llm: SemanticLLMConfig | null =

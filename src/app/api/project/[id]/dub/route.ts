@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { appendScriptVariants } from "@/lib/script-variants";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
@@ -42,6 +43,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   let body: Record<string, unknown> = {};
   try {
     body = await req.json();
+    const denied = authorize(req, body, "text");
+    if (denied) return denied;
   } catch {
     /* allow empty body; validated below */
   }

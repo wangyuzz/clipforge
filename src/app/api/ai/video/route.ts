@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { writableShot, ShotConflict } from "@/lib/shot-ownership";
 import { recoverReplica, replicaForProject, submitReplica } from "@/lib/replicate-job";
 import { NextRequest, NextResponse } from "next/server";
@@ -16,6 +17,8 @@ import { sanitizeGenerationControlSummary } from "@/lib/video-repair-plan";
 // so the client can resume via /api/ai/video/task instead of paying again.
 export async function POST(req: NextRequest) {
   const body = await req.json();
+  const denied = authorize(req, body, "video");
+  if (denied) return denied;
   const { provider: providerName, model, prompt, imageUrl, lastImageUrl, mode, apiKey, baseUrl, options, projectId, shotId, referenceVideoUrls, referenceImageUrls, referenceAudioUrls } = body;
   const controlPlan = sanitizeGenerationControlSummary(body.controlPlan);
 

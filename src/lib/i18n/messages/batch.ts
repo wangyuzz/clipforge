@@ -40,7 +40,7 @@ export const batch: NamespaceMessages = {
     taskFailed: "失败",
     // 错误/接口提示
     errorNoLlm: "尚未配置 LLM，无法生成脚本",
-    errorNoLlmCta: "前往设置填 Key →",
+    errorNoLlmCta: "前往设置登录燃点 AI →",
     errorProjectCreate: "项目创建失败",
     errorScriptFailed: "脚本生成失败",
     errorComposeFailed: "合成失败",
@@ -65,7 +65,7 @@ export const batch: NamespaceMessages = {
     livePresenterHint: "「真人出镜」不渲染数字人：需在合成步骤自备真人素材，或只用 AI 生成中远景人物场景。没有真人素材时，建议改用「产品特写」或「场景演示」。",
     scriptStyleLabel: "脚本风格",
     durationLabel: "目标时长",
-    autoComposeLabel: "生成脚本后自动配画面 + 合成成片（免费，全程 0 Key）",
+    autoComposeLabel: "生成脚本后自动配画面 + 合成成片（如开启燃点配音将按量计费）",
     productCardLabel: "左下角叠商品卡贴片（商品图+名+价+购买引导）",
     variationLabel: "防同质化变体：每条自动换钩子/风格/音色/BGM/字幕样式（平台会限流模板化批量内容，推荐开启）",
     // 生成进度

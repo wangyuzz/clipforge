@@ -83,12 +83,7 @@ export async function POST(req: NextRequest) {
   const minSec = body.minSec != null ? Number(body.minSec) : undefined;
   const maxSec = body.maxSec != null ? Number(body.maxSec) : undefined;
 
-  // build per-source key map: apiKeys object takes priority; fall back to legacy apiKey for single-source requests
-  const apiKeys: Partial<Record<StockSourceId, string>> =
-    (body.apiKeys as Partial<Record<StockSourceId, string>>) ?? {};
-  if (body.apiKey && source !== "all" && !apiKeys[source]) {
-    apiKeys[source] = String(body.apiKey);
-  }
+  const apiKeys: Partial<Record<StockSourceId,string>> = {};
 
   if (!query) {
     return apiError(req, "请填写检索词（建议英文，召回更好）", "Please enter a search query (English recommended for better recall)");

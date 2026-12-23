@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { referenceLocked, writableShot, sameShot, ShotConflict } from "@/lib/shot-ownership";
 import { NextRequest, NextResponse } from "next/server";
 import { execFile } from "child_process";
@@ -66,6 +67,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return apiError(req, "无效的项目ID", "Invalid project id", 400);
     }
     const body = await req.json();
+    const denied = authorize(req, body, "image");
+    if (denied) return denied;
     const { scriptId, provider: providerName, model, apiKey, baseUrl, options, characterSheetUrl, productImageUrl } = body as {
       scriptId?: string;
       provider?: string;

@@ -12,7 +12,7 @@ export const start: NamespaceMessages = {
     eyebrow: "AI 带货短视频工作台",
     h1Lead: "丢张商品图，",
     h1Highlight: "直接出片",
-    sub: "上传商品图，或说一句话主题。AI 自动写脚本、配画面、配音，合成竖屏成片——先开跑，要用到 AI 时再配 Key。",
+    sub: "上传商品图，或说一句话主题。AI 自动写脚本、配画面、配音，合成竖屏成片。使用 AI 前请登录燃点账号。",
     // 模式切换
     tabUpload: "商品图片",
     tabLink: "商品链接",
@@ -32,7 +32,7 @@ export const start: NamespaceMessages = {
     topicPlaceholder: "说个主题，如：3 个让租房变高级的小物 / 冬天必囤的护手霜",
     // 出片方式（免费/付费分水岭，费用与 Key 要求写在选项上）
     genFree: "素材混剪",
-    genFreeDesc: "素材库画面与免费配音",
+    genFreeDesc: "素材库画面，可选燃点配音",
     genAi: "模型生成",
     genAiDesc: "图像与视频按模型用量计费",
     // 带货形式（仅 AI 档出现）
@@ -194,7 +194,7 @@ export const start: NamespaceMessages = {
     eyebrow: "AI Short-Video Studio",
     h1Lead: "Drop a product photo, ",
     h1Highlight: "ship the video",
-    sub: "Upload a product photo or just type a topic. AI writes the script, fills the visuals, adds voiceover, and renders a vertical short — start now, add a key only when AI kicks in.",
+    sub: "Upload a product photo or just type a topic. AI writes the script, fills the visuals, adds voiceover, and renders a vertical short — sign in to Randian AI to use generation tools.",
     // 模式切换
     tabUpload: "Product images",
     tabLink: "Product link",
@@ -214,7 +214,7 @@ export const start: NamespaceMessages = {
     topicPlaceholder: "Type a topic, e.g. 3 small things that make a rental feel upscale / must-stock hand creams for winter",
     // 出片方式（免费/付费分水岭，费用与 Key 要求写在选项上）
     genFree: "Stock edit",
-    genFreeDesc: "Stock footage and free narration",
+    genFreeDesc: "Stock footage and optional Randian narration",
     genAi: "Model generation",
     genAiDesc: "Images and video billed by model usage",
     // 带货形式（仅 AI 档出现）

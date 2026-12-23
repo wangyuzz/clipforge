@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { scriptForProject, sameShot, writableShot } from "@/lib/shot-ownership";
 import { isNull } from "drizzle-orm";
 import { existsSync } from "fs";
@@ -122,6 +123,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   let body: Record<string, unknown>;
   try {
     body = await req.json();
+    const denied = authorize(req, body, "text");
+    if (denied) return denied;
   } catch {
     return apiError(req, "无效的评估参数", "Invalid evaluation payload", 400);
   }

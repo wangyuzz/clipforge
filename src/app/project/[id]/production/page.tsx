@@ -53,7 +53,7 @@ import {
   type WorkflowStagePlan,
 } from "@/lib/production-system";
 import type { Model } from "@/lib/providers/types";
-import { useSettingsStore, isProviderReady } from "@/lib/stores/settings-store";
+import { narrationSettings, useSettingsStore, isProviderReady } from "@/lib/stores/settings-store";
 import type { QcReport } from "@/lib/video-composer/qc";
 import type { GenerationControlSummary } from "@/lib/video-repair-plan";
 import {
@@ -323,7 +323,7 @@ export default function ProductionPage() {
         body: JSON.stringify({
           resolution: composition.resolution || "1080p",
           aspectRatio: composition.aspectRatio || "9:16",
-          freeTts: { enabled: true },
+          ...narrationSettings(),
           bgmDuck: repairs.some((repair) => repair.action === "remix-audio"),
           label: t("repairVersionLabel"),
         }),

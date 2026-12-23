@@ -1,0 +1,45 @@
+name: Windows ZIP
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/windows-zip.yml
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run src/lib/__tests__/randian.test.ts
+      - run: pnpm pack:dir
+      - name: Check packaged app and SQLite
+        shell: pwsh
+        run: |
+          $env:HEADLESS_SMOKE = '1'
+          $app = Start-Process -FilePath ./release/win-unpacked/ClipForge.exe -PassThru -WindowStyle Hidden -RedirectStandardOutput smoke.log -RedirectStandardError smoke.err
+          if (!$app.WaitForExit(120000)) { throw "ClipForge startup timed out" }
+          Get-Content smoke.log, smoke.err
+          if ($app.ExitCode -ne 0 -or !(Select-String -Path smoke.log -Pattern 'DB_ROUTE status=200' -Quiet)) { throw "SQLite smoke test failed" }
+      - name: Create Windows x64 ZIP
+        working-directory: release/win-unpacked
+        run: 7z a -tzip -mx=5 ../ClipForge-Windows-x64.zip .\*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClipForge-Windows-x64
+          path: release/ClipForge-Windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

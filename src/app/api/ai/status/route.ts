@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { NextRequest, NextResponse } from "next/server";
 import { createProvider } from "@/lib/providers";
 import { apiError, errText } from "@/lib/api-error";
@@ -5,6 +6,8 @@ import { apiError, errText } from "@/lib/api-error";
 // Query AI task status (image/video generation is asynchronous)
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
+  const denied = authorize(req, body, "task");
+  if (denied) return denied;
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return apiError(req, "请求体必须是 JSON 对象", "Request body must be a JSON object", 400);
   }

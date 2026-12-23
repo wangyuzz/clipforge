@@ -10,7 +10,7 @@ export const topic: NamespaceMessages = {
       "输入一句话主题，AI 自动写旁白脚本，并从免费素材库自动配齐画面，下一步「素材」「合成」即可一键产出竖屏短视频。任何主题都能做，不局限于带货。",
     // 未配置 LLM 引导
     llmBannerTitle: "先配置 LLM 才能生成脚本",
-    llmBannerDesc: "需要在「设置」里填写用于写脚本的 LLM（baseUrl / API Key / 模型）。",
+    llmBannerDesc: "需要在「设置」里登录燃点 AI 并选择脚本模型。",
     llmBannerCta: "点击前往设置 →",
     // 主题输入
     topicLabel: "一句话主题",
@@ -43,7 +43,7 @@ export const topic: NamespaceMessages = {
     flowStep2: "2 自动配画面",
     flowStep3: "3 合成成片",
     // 错误提示
-    errorNoLlm: "尚未配置 LLM，请先到「设置」填写 API Key",
+    errorNoLlm: "尚未配置 LLM，请先到「设置」登录燃点 AI",
     errorGenerateCheckLlm: "脚本生成失败，请检查 LLM 设置",
     errorGenerate: "脚本生成失败",
   },
@@ -55,7 +55,7 @@ export const topic: NamespaceMessages = {
       "Type one topic and AI writes a voiceover script, then auto-fills footage from free stock libraries — just hit Assets and Compose next to render a vertical short in one click. Works for any topic, not just commerce.",
     // 未配置 LLM 引导
     llmBannerTitle: "Set up an LLM to generate scripts",
-    llmBannerDesc: "Add the script-writing LLM (base URL / API key / model) in Settings.",
+    llmBannerDesc: "Sign in to Randian AI and choose a script model in Settings.",
     llmBannerCta: "Go to Settings →",
     // 主题输入
     topicLabel: "Your topic in one sentence",
@@ -88,7 +88,7 @@ export const topic: NamespaceMessages = {
     flowStep2: "2 Auto-fill footage",
     flowStep3: "3 Render video",
     // 错误提示
-    errorNoLlm: "No LLM configured yet — add your API key in Settings first",
+    errorNoLlm: "No LLM configured yet — sign in to Randian AI in Settings first",
     errorGenerateCheckLlm: "Script generation failed. Check your LLM settings",
     errorGenerate: "Script generation failed",
   },

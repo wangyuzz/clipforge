@@ -1,3 +1,4 @@
+import { authorize } from "@/lib/randian-session";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "@/lib/api-error";
 import { createLLMClient, llmErrorPair, withLLMErrors } from "@/lib/llm-error";
@@ -68,6 +69,8 @@ function buildPrompt(productName: string, category: string, sellingPoints: strin
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
+  const denied = authorize(req, body, "text");
+  if (denied) return denied;
   const productName = typeof body.productName === "string" ? body.productName.trim() : "";
   const category = typeof body.category === "string" ? body.category : "";
   const sellingPoints = typeof body.sellingPoints === "string" ? body.sellingPoints.slice(0, 500) : "";

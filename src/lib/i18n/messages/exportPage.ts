@@ -89,7 +89,7 @@ export const exportPage: NamespaceMessages = {
     moreNeedShopUrl: "需先在上方「带追踪的商品链接」处设置商品链接（或在项目里填 shopUrl）",
     moreDub: "多语言译制版",
     moreDubHint: "把当前脚本翻成目标语种并存为新脚本版本，回到「视频」步骤用推荐音色重新合成即可出海外版（需配置 LLM Key）。",
-    moreDubNeedLlm: "译制需要 LLM，请先在设置里配置 Key",
+    moreDubNeedLlm: "译制需要 LLM，请先在设置里登录燃点 AI",
     moreDubDone: "已生成译制脚本，推荐音色：{voice}，去「视频」重新合成",
     // 发布门禁
     gateTitle: "发布门禁",

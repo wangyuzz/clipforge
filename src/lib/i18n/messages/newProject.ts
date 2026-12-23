@@ -49,7 +49,7 @@ export const newProject: NamespaceMessages = {
     pageSubtitle: "上传商品图片并填写信息，AI 将为你生成专业的带货脚本",
     // LLM 未配置警告
     llmWarnTitle: "请先配置 LLM 服务",
-    llmWarnDesc: "脚本生成需要 LLM（如 GPT-4o），请先在设置中配置 API Key。",
+    llmWarnDesc: "请先在设置中登录燃点 AI，再选择脚本模型。",
     llmWarnCta: "前往设置 →",
     // 快速开始
     // 第 1 步「商品来源」合卡后的引导词
@@ -195,7 +195,7 @@ export const newProject: NamespaceMessages = {
     // 提交
     submitProcessing: "处理中...",
     submitGenerate: "开始生成脚本",
-    hintNeedLlm: "请先在设置中配置 LLM API Key",
+    hintNeedLlm: "请先在设置中登录燃点 AI 并选择脚本模型",
     hintNeedInput: "请上传至少一张商品图并填写商品名称",
     hintReady: "AI 将分析商品图片和卖点，生成多套专业带货脚本供你选择",
   },
@@ -246,7 +246,7 @@ export const newProject: NamespaceMessages = {
     pageSubtitle: "Upload product images and fill in the details — AI will write a professional sales script for you",
     // LLM 未配置警告
     llmWarnTitle: "Set up your LLM service first",
-    llmWarnDesc: "Script generation needs an LLM (such as GPT-4o). Add your API key in Settings first.",
+    llmWarnDesc: "Sign in to Randian AI and choose a script model in Settings.",
     llmWarnCta: "Go to Settings →",
     // 快速开始
     // 第 1 步「商品来源」合卡后的引导词
@@ -392,7 +392,7 @@ export const newProject: NamespaceMessages = {
     // 提交
     submitProcessing: "Processing...",
     submitGenerate: "Generate script",
-    hintNeedLlm: "Add your LLM API key in Settings first",
+    hintNeedLlm: "Sign in to Randian AI in Settings first",
     hintNeedInput: "Upload at least one product image and enter a product name",
     hintReady: "AI will analyze your product images and selling points to generate several professional sales scripts to choose from",
   },

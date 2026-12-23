@@ -9,7 +9,7 @@ import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { useSettingsStore } from "@/lib/stores/settings-store";
+import { narrationSettings, useSettingsStore } from "@/lib/stores/settings-store";
 import { buildPublishPack, buildAiDeclaration, type CommentKit } from "@/lib/publish-pack";
 import { buildShopLink } from "@/lib/shop-link";
 import { useT, useLocale } from "@/lib/i18n";
@@ -99,7 +99,7 @@ export default function ExportPage() {
           body: JSON.stringify({
             resolution: composition?.resolution === "720p" ? "720p" : "1080p",
             aspectRatio: composition?.aspectRatio || "9:16",
-            freeTts: { enabled: true },
+            ...narrationSettings(),
             freeBgm: true,
             ...p.compose,
           }),
