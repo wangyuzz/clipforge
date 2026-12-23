@@ -10,14 +10,34 @@ import { useT } from "@/lib/i18n";
 import { useBrandStore } from "@/lib/stores/brand-store";
 import { GenerationSettings } from "@/components/generation-settings";
 import { PresenterManager } from "@/components/presenter-manager";
+import {
+  LuAudioLines,
+  LuCheck,
+  LuChevronDown,
+  LuChevronRight,
+  LuClapperboard,
+  LuFileText,
+  LuImage,
+  LuPalette,
+  LuSettings2,
+  LuShieldCheck,
+  LuStethoscope,
+  LuUpload,
+  LuUserRound,
+  LuUsersRound,
+} from "react-icons/lu";
+import { RandianAccount, selectClass } from "@/components/randian-account";
+import { useSettingsStore } from "@/lib/stores/settings-store";
+import styles from "./settings.module.css";
+
 const SETTINGS_SECTIONS = [
-  { id: "providers", labelKey: "tabProviders" },
-  { id: "llm", labelKey: "tabLlm" },
-  { id: "image", labelKey: "tabImage" },
-  { id: "video", labelKey: "tabVideo" },
-  { id: "tts", labelKey: "tabTts" },
-  { id: "characters", labelKey: "tabCharacters" },
-  { id: "brand", labelKey: "tabBrand" },
+  { id: "providers", labelKey: "tabProviders", icon: LuUserRound },
+  { id: "llm", labelKey: "tabLlm", icon: LuFileText },
+  { id: "image", labelKey: "tabImage", icon: LuImage },
+  { id: "video", labelKey: "tabVideo", icon: LuClapperboard },
+  { id: "tts", labelKey: "tabTts", icon: LuAudioLines },
+  { id: "characters", labelKey: "tabCharacters", icon: LuUsersRound },
+  { id: "brand", labelKey: "tabBrand", icon: LuPalette },
 ];
 const SETTINGS_TABS: string[] = SETTINGS_SECTIONS.map((s) => s.id);
 function Toggle({
@@ -46,9 +66,6 @@ function Toggle({
   );
 }
 
-import { LuUpload, LuPalette } from "react-icons/lu";
-import { RandianAccount, selectClass } from "@/components/randian-account";
-import { useSettingsStore } from "@/lib/stores/settings-store";
 function currentTab() {
   const q = new URLSearchParams(window.location.search).get("tab");
   return q && SETTINGS_TABS.includes(q) ? q : "providers";
@@ -68,6 +85,9 @@ export default function SettingsPage() {
   const catalog = account?.catalog;
   // Active tab, synced with ?tab= so "go to settings" links can deep-link a section
   const tab = useSyncExternalStore(subscribeTab, currentTab, () => "providers");
+  const section =
+    SETTINGS_SECTIONS.find((item) => item.id === tab) ?? SETTINGS_SECTIONS[0];
+  const sectionName = tab === "providers" ? "燃点账号" : t(section.labelKey);
   const switchTab = (v: string) => {
     const url = new URL(window.location.href);
     url.searchParams.set("tab", v);
@@ -112,188 +132,230 @@ export default function SettingsPage() {
     );
   }
   return (
-    <div className="min-h-screen grid-bg">
-      <main className="mx-auto max-w-4xl px-6 py-10">
-        <h1 className="text-2xl font-bold">设置</h1>
-        <p className="mt-2 mb-8 text-sm text-muted-foreground">
-          使用燃点 AI 账号统一管理脚本、图片、视频和配音模型。
-        </p>
-        <div className="flex flex-col gap-6 md:flex-row">
-          <nav className="flex flex-wrap gap-1 md:w-44 md:flex-col">
-            {SETTINGS_SECTIONS.map((item) => (
-              <button
+    <div className={styles.workspace}>
+      <main className={styles.page}>
+        <header className={styles.pageHeader}>
+          <div className={styles.titleGroup}>
+            <span className={styles.titleIcon}>
+              <LuSettings2 aria-hidden="true" />
+            </span>
+            <div>
+              <h1>设置</h1>
+              <p>管理燃点账号、创作模型和工作台偏好。</p>
+            </div>
+          </div>
+          <div className={styles.saved}>
+            <LuCheck aria-hidden="true" />
+            自动保存
+          </div>
+        </header>
+        <div className={styles.layout}>
+          <nav className={styles.navigation} aria-label="设置分区">
+            {SETTINGS_SECTIONS.map((item, index) => (
+              <div
                 key={item.id}
-                onClick={() => switchTab(item.id)}
-                className={
-                  "rounded-lg px-4 py-2.5 text-left text-sm " +
-                  (tab === item.id
-                    ? "bg-primary/10 text-primary font-semibold"
-                    : "text-muted-foreground hover:bg-muted")
-                }
+                className={index === 5 ? styles.navDivider : undefined}
               >
-                {item.id === "providers" ? "燃点账号" : t(item.labelKey)}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => switchTab(item.id)}
+                  aria-current={tab === item.id ? "page" : undefined}
+                >
+                  <item.icon aria-hidden="true" />
+                  <span>
+                    {item.id === "providers" ? "燃点账号" : t(item.labelKey)}
+                  </span>
+                  <LuChevronRight
+                    className={styles.navArrow}
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
             ))}
           </nav>
-          <section className="min-w-0 flex-1">
+          <section className={styles.section} aria-label={sectionName}>
             {tab === "characters" ? (
               <PresenterManager />
             ) : tab === "brand" ? (
               <BrandSettings />
+            ) : tab === "providers" || !account?.selected || !catalog ? (
+              <>
+                {tab !== "providers" && (
+                  <p className={styles.connectionHint}>
+                    连接燃点账号后即可选择{sectionName}。
+                  </p>
+                )}
+                <RandianAccount featured />
+              </>
             ) : (
-              <div className="space-y-5 rounded-2xl border bg-card p-6">
-                {tab === "providers" || !account?.selected || !catalog ? (
-                  <RandianAccount />
-                ) : (
-                  <>
-                    <p className="text-sm text-muted-foreground">
-                      燃点 AI · {account.name} ·{" "}
+              <div className={styles.modelCard}>
+                <header className={styles.modelHeader}>
+                  <span className={styles.titleIcon}>
+                    <section.icon aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2>{sectionName}</h2>
+                    <p>
                       {account.fallback
-                        ? "内置预设，实际权限以账号为准"
-                        : "当前令牌可用模型"}
+                        ? "使用内置预设，模型权限以当前令牌为准。"
+                        : "从当前燃点令牌可用的模型中选择。"}
                     </p>
-                    {tab === "llm" && (
-                      <>
-                        {picker("脚本模型", catalog.text, llm.model, (model) =>
-                          s.setLLM({ ...llm, model }),
-                        )}
-                        {picker(
-                          "视觉分析模型",
-                          catalog.text,
-                          llm.visionModel || "",
-                          (visionModel) => s.setLLM({ ...llm, visionModel }),
-                        )}
-                      </>
+                  </div>
+                </header>
+                <div className={styles.modelAccount}>
+                  <LuShieldCheck aria-hidden="true" />
+                  {account.name}
+                </div>
+                {tab === "llm" && (
+                  <>
+                    {picker("脚本模型", catalog.text, llm.model, (model) =>
+                      s.setLLM({ ...llm, model }),
                     )}
-                    {tab === "image" &&
-                      picker(
-                        "生图模型",
-                        catalog.image,
-                        s.defaultImageModel,
-                        s.setDefaultImageModel,
-                      )}
-                    {tab === "video" &&
-                      picker(
-                        "视频模型",
-                        catalog.video,
-                        s.defaultVideoModel,
-                        s.setDefaultVideoModel,
-                      )}
-                    {tab === "tts" && (
-                      <>
-                        <div className="flex justify-between">
-                          启用配音
-                          <Toggle
-                            checked={tts.enabled}
-                            onChange={(enabled) =>
-                              s.setTTS({ ...tts, enabled })
-                            }
-                          />
-                        </div>
-                        {picker("配音模型", catalog.audio, tts.model, (model) =>
-                          s.setTTS({ ...tts, model }),
-                        )}
-                        <label className="grid gap-2 text-sm">
-                          音色 ID
-                          <Input
-                            value={tts.voice}
-                            onChange={(e) =>
-                              s.setTTS({ ...tts, voice: e.target.value })
-                            }
-                          />
-                        </label>
-                        <label className="grid gap-2 text-sm">
-                          语速 · {tts.speed}×
-                          <input
-                            type="range"
-                            min="0.5"
-                            max="2"
-                            step="0.1"
-                            value={tts.speed ?? 1}
-                            onChange={(e) =>
-                              s.setTTS({
-                                ...tts,
-                                speed: Number(e.target.value),
-                              })
-                            }
-                          />
-                        </label>
-                      </>
+                    {picker(
+                      "视觉分析模型",
+                      catalog.text,
+                      llm.visionModel || "",
+                      (visionModel) => s.setLLM({ ...llm, visionModel }),
                     )}
+                  </>
+                )}
+                {tab === "image" &&
+                  picker(
+                    "生图模型",
+                    catalog.image,
+                    s.defaultImageModel,
+                    s.setDefaultImageModel,
+                  )}
+                {tab === "video" &&
+                  picker(
+                    "视频模型",
+                    catalog.video,
+                    s.defaultVideoModel,
+                    s.setDefaultVideoModel,
+                  )}
+                {tab === "tts" && (
+                  <>
+                    <div className="flex justify-between">
+                      启用配音
+                      <Toggle
+                        checked={tts.enabled}
+                        onChange={(enabled) => s.setTTS({ ...tts, enabled })}
+                      />
+                    </div>
+                    {picker("配音模型", catalog.audio, tts.model, (model) =>
+                      s.setTTS({ ...tts, model }),
+                    )}
+                    <label className="grid gap-2 text-sm">
+                      音色 ID
+                      <Input
+                        value={tts.voice}
+                        onChange={(e) =>
+                          s.setTTS({ ...tts, voice: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="grid gap-2 text-sm">
+                      语速 · {tts.speed}×
+                      <input
+                        type="range"
+                        min="0.5"
+                        max="2"
+                        step="0.1"
+                        value={tts.speed ?? 1}
+                        onChange={(e) =>
+                          s.setTTS({
+                            ...tts,
+                            speed: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
                   </>
                 )}
               </div>
             )}
+            <div className={styles.tools}>
+              <details className={styles.detail}>
+                <summary>
+                  <LuSettings2 aria-hidden="true" />
+                  生成参数
+                  <LuChevronDown aria-hidden="true" />
+                </summary>
+                <div className={styles.detailBody}>
+                  <div className="mb-5 grid gap-4 sm:grid-cols-3">
+                    {picker(
+                      "默认分辨率",
+                      ["720p", "1080p"],
+                      s.defaultResolution,
+                      (v) =>
+                        s.setDefaultResolution(v as typeof s.defaultResolution),
+                    )}
+                    {picker(
+                      "画面比例",
+                      ["9:16", "16:9", "1:1"],
+                      s.defaultAspectRatio,
+                      (v) =>
+                        s.setDefaultAspectRatio(
+                          v as typeof s.defaultAspectRatio,
+                        ),
+                    )}
+                    <label className="grid gap-2 text-sm">
+                      单次预算（美元，0 不限）
+                      <Input
+                        type="number"
+                        min={0}
+                        value={s.spendCapUsd}
+                        onChange={(e) =>
+                          s.setSpendCapUsd(Number(e.target.value))
+                        }
+                      />
+                    </label>
+                  </div>
+                  <GenerationSettings />
+                </div>
+              </details>
+              <details className={styles.detail}>
+                <summary>
+                  <LuStethoscope aria-hidden="true" />
+                  {t("diagnosticsTitle")}
+                  <LuChevronDown aria-hidden="true" />
+                </summary>
+                <div className={styles.detailBody}>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={loadDiagnostics}
+                    >
+                      {diagnostics
+                        ? t("diagnosticsRefresh")
+                        : t("diagnosticsShow")}
+                    </Button>
+                    {diagnostics && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          navigator.clipboard.writeText(diagnostics)
+                        }
+                      >
+                        {t("diagnosticsCopy")}
+                      </Button>
+                    )}
+                  </div>
+                  {diagnostics && (
+                    <pre className="mt-3 max-h-64 overflow-auto rounded bg-muted/30 p-3 text-xs leading-relaxed whitespace-pre-wrap break-all">
+                      {diagnostics}
+                    </pre>
+                  )}
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {t("diagnosticsHint")}
+                  </p>
+                </div>
+              </details>
+            </div>
           </section>
         </div>
-        <details className="mt-6 rounded-xl border bg-card p-5">
-          <summary className="cursor-pointer font-medium">生成参数</summary>
-          <div className="my-5 grid gap-4 sm:grid-cols-3">
-            {picker("默认分辨率", ["720p", "1080p"], s.defaultResolution, (v) =>
-              s.setDefaultResolution(v as typeof s.defaultResolution),
-            )}
-            {picker(
-              "画面比例",
-              ["9:16", "16:9", "1:1"],
-              s.defaultAspectRatio,
-              (v) => s.setDefaultAspectRatio(v as typeof s.defaultAspectRatio),
-            )}
-            <label className="grid gap-2 text-sm">
-              单次预算（美元，0 不限）
-              <Input
-                type="number"
-                min={0}
-                value={s.spendCapUsd}
-                onChange={(e) => s.setSpendCapUsd(Number(e.target.value))}
-              />
-            </label>
-          </div>
-          <GenerationSettings />
-        </details>
-        {/* zustand persists every change instantly — say so instead of showing a fake save button */}
-        <p className="mt-8 text-xs text-muted-foreground">
-          {t("autoSaveHint")}
-        </p>
-
-        {/* 系统诊断：报障时让用户点开截图/复制，一次拿到版本、数据库、迁移、ffmpeg 状态（折叠，不与设置项抢注意力） */}
-        <details className="group mt-4 rounded-lg border border-border/40">
-          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium text-muted-foreground hover:text-foreground">
-            <span>{t("diagnosticsTitle")}</span>
-            <svg
-              className="size-4 transition-transform group-open:rotate-180"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </summary>
-          <div className="px-4 pb-4">
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={loadDiagnostics}>
-                {diagnostics ? t("diagnosticsRefresh") : t("diagnosticsShow")}
-              </Button>
-              {diagnostics && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => navigator.clipboard.writeText(diagnostics)}
-                >
-                  {t("diagnosticsCopy")}
-                </Button>
-              )}
-            </div>
-            {diagnostics && (
-              <pre className="mt-3 max-h-64 overflow-auto rounded bg-muted/30 p-3 text-xs leading-relaxed whitespace-pre-wrap break-all">
-                {diagnostics}
-              </pre>
-            )}
-            <p className="mt-2 text-xs text-muted-foreground">
-              {t("diagnosticsHint")}
-            </p>
-          </div>
-        </details>
       </main>
     </div>
   );

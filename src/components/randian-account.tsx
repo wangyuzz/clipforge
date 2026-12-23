@@ -1,4 +1,14 @@
 "use client";
+import Image from "next/image";
+import {
+  LuArrowRight,
+  LuCircleAlert,
+  LuExternalLink,
+  LuLoaderCircle,
+  LuLockKeyhole,
+  LuRefreshCw,
+} from "react-icons/lu";
+import styles from "./randian-account.module.css";
 import { useEffect, useState } from "react";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import { Button } from "@/components/ui/button";
@@ -39,7 +49,9 @@ export function RandianSession() {
 
 export const selectClass =
   "h-10 w-full rounded-lg border border-border bg-background px-3 text-sm";
-export function RandianAccount() {
+export function RandianAccount({
+  featured = false,
+}: { featured?: boolean } = {}) {
   const { account, setAccount } = useSettingsStore();
   const [sms, setSms] = useState(false);
   const [flow, setFlow] = useState("");
@@ -47,9 +59,11 @@ export function RandianAccount() {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   async function run(action: string, fields: object = {}) {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const res = await fetch("/api/randian", {
         method: "POST",
@@ -63,9 +77,12 @@ export function RandianAccount() {
       }
       if (data.flow) setFlow(data.flow);
       else if (data.image) setCaptcha(data);
-      else if (data.sent) setSent(true);
-      else {
+      else if (data.sent) {
+        setSent(true);
+        setNotice("短信验证码已发送");
+      } else {
         setAccount(data.account);
+        if (action === "refresh") setNotice("令牌与模型已更新");
         setFlow("");
         setSms(false);
         setSent(false);
@@ -77,184 +94,283 @@ export function RandianAccount() {
       setBusy(false);
     }
   }
+  function switchMethod(nextSms: boolean) {
+    setFlow("");
+    setSent(false);
+    setError("");
+    setNotice("");
+    setSms(nextSms);
+    if (nextSms) void run("captcha");
+  }
+
   return (
-    <div className="space-y-5">
-      <div className="flex items-center gap-3">
-        <div className="grid size-11 place-items-center rounded-xl bg-primary text-lg font-bold text-primary-foreground">
-          燃
-        </div>
-        <div>
-          <h2 className="font-semibold">燃点 AI</h2>
-          <a
-            className="text-sm text-muted-foreground hover:underline"
-            href={ORIGIN}
-            target="_blank"
-            rel="noreferrer"
-          >
-            airandian.com ↗
-          </a>
-        </div>
-      </div>
-      {account ? (
-        <>
-          <div className="flex items-center justify-between gap-3 border-t pt-4">
-            <strong>{account.name}</strong>
+    <div className={featured ? styles.featured : styles.compact}>
+      {featured && (
+        <aside className={styles.brand}>
+          <div className={styles.brandName}>燃点 TV</div>
+          <div className={styles.artwork}>
+            <div className={styles.halo} aria-hidden="true" />
+            <div className={styles.emblem}>
+              <Image
+                src="/randian-logo.png"
+                width={108}
+                height={108}
+                alt=""
+                priority
+              />
+            </div>
+          </div>
+          <div className={styles.brandCopy}>
+            <p>账号与创作模型</p>
+            <span>使用燃点账号管理脚本、生图、视频和配音。</span>
+          </div>
+        </aside>
+      )}
+      <div className={styles.content}>
+        <header className={styles.header}>
+          <Image
+            src="/randian-logo.png"
+            width={38}
+            height={38}
+            alt=""
+            className={styles.mark}
+          />
+          <div>
+            <h2>{account ? "燃点 AI 账号" : "登录燃点 AI"}</h2>
+            <a href={ORIGIN} target="_blank" rel="noreferrer">
+              airandian.com <LuExternalLink aria-hidden="true" />
+            </a>
+          </div>
+        </header>
+        {account ? (
+          <>
+            <div className={styles.profile}>
+              <div className="min-w-0">
+                <p className={styles.status}>
+                  <span />
+                  已登录
+                </p>
+                <strong className="block break-all">{account.name}</strong>
+              </div>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => run("logout")}
+              >
+                退出登录
+              </Button>
+            </div>
+            {account.selected ? (
+              <label className="grid gap-2 text-sm">
+                平台令牌
+                <select
+                  className={selectClass}
+                  disabled={busy}
+                  value={account.selected}
+                  onChange={(e) => run("select", { id: e.target.value })}
+                >
+                  {account.tokens.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} · #{t.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p>暂无可用令牌，请前往燃点 AI 创建或充值后刷新。</p>
+            )}
             <Button
               variant="outline"
               disabled={busy}
-              onClick={() => run("logout")}
+              onClick={() => run("refresh")}
             >
-              退出登录
+              <LuRefreshCw aria-hidden="true" />
+              {busy ? "更新中…" : "刷新令牌与模型"}
             </Button>
-          </div>
-          {account.selected ? (
-            <label className="grid gap-2 text-sm">
-              平台令牌
-              <select
-                className={selectClass}
-                disabled={busy}
-                value={account.selected}
-                onChange={(e) => run("select", { id: e.target.value })}
-              >
-                {account.tokens.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} · #{t.id}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <p>暂无可用令牌，请前往燃点 AI 创建或充值后刷新。</p>
-          )}
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => run("refresh")}
+          </>
+        ) : (
+          <form
+            className={styles.form}
+            aria-busy={busy}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const fields = Object.fromEntries(new FormData(e.currentTarget));
+              void run(flow ? "2fa" : sms ? (sent ? "sms" : "send") : "login", {
+                ...fields,
+                flow_token: flow,
+                captcha_token: captcha.token,
+              });
+            }}
           >
-            {busy ? "更新中…" : "刷新令牌与模型"}
-          </Button>
-        </>
-      ) : (
-        <form
-          className="grid gap-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const fields = Object.fromEntries(new FormData(e.currentTarget));
-            void run(flow ? "2fa" : sms ? (sent ? "sms" : "send") : "login", {
-              ...fields,
-              flow_token: flow,
-              captcha_token: captcha.token,
-            });
-          }}
-        >
-          {flow ? (
-            <Input
-              key="2fa"
-              name="code"
-              autoComplete="one-time-code"
-              required
-              placeholder="输入二次验证码"
-            />
-          ) : sms ? (
-            <>
-              <Input
-                name="phone"
-                type="tel"
-                placeholder="手机号"
-                required
-                readOnly={sent}
-              />
-              {sent ? (
+            {!flow && (
+              <div
+                className={styles.methods}
+                role="group"
+                aria-label="登录方式"
+              >
+                <button
+                  type="button"
+                  aria-pressed={!sms}
+                  disabled={busy}
+                  onClick={() => {
+                    if (sms) switchMethod(false);
+                  }}
+                >
+                  账号密码
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={sms}
+                  disabled={busy}
+                  onClick={() => {
+                    if (!sms) switchMethod(true);
+                  }}
+                >
+                  短信登录
+                </button>
+              </div>
+            )}
+            {flow ? (
+              <label className={styles.field}>
+                二次验证
                 <Input
-                  key="code"
+                  key="2fa"
                   name="code"
-                  placeholder="短信验证码"
+                  autoComplete="one-time-code"
                   required
+                  placeholder="输入二次验证码"
                 />
-              ) : (
-                <div className="flex gap-3">
+              </label>
+            ) : sms ? (
+              <>
+                <label className={styles.field}>
+                  手机号
                   <Input
-                    name="captcha_code"
-                    placeholder="图形验证码"
+                    name="phone"
+                    type="tel"
+                    placeholder="手机号"
                     required
+                    readOnly={sent}
+                    autoComplete="tel"
                   />
-                  <button
-                    type="button"
-                    onClick={() => run("captcha")}
-                    disabled={busy}
-                  >
-                    {captcha.image ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        alt="刷新验证码"
-                        className="h-10 min-w-24"
-                        src={
-                          captcha.image.startsWith("data:")
-                            ? captcha.image
-                            : "data:image/png;base64," + captcha.image
-                        }
+                </label>
+                {sent ? (
+                  <label className={styles.field}>
+                    短信验证码
+                    <Input
+                      key="code"
+                      name="code"
+                      placeholder="输入短信验证码"
+                      autoComplete="one-time-code"
+                      required
+                    />
+                  </label>
+                ) : (
+                  <div className={styles.captcha}>
+                    <label className={styles.field}>
+                      图形验证码
+                      <Input
+                        name="captcha_code"
+                        placeholder="输入图形验证码"
+                        required
                       />
-                    ) : (
-                      "刷新"
-                    )}
-                  </button>
-                </div>
+                    </label>
+                    <button
+                      type="button"
+                      aria-label="刷新图形验证码"
+                      onClick={() => run("captcha")}
+                      disabled={busy}
+                    >
+                      {captcha.image ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          alt="刷新验证码"
+                          className="h-10 min-w-24"
+                          src={
+                            captcha.image.startsWith("data:")
+                              ? captcha.image
+                              : "data:image/png;base64," + captcha.image
+                          }
+                        />
+                      ) : (
+                        "刷新"
+                      )}
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <label className={styles.field}>
+                  燃点账号
+                  <Input
+                    key="user"
+                    name="username"
+                    autoComplete="username"
+                    required
+                    placeholder="输入燃点账号"
+                  />
+                </label>
+                <label className={styles.field}>
+                  密码
+                  <Input
+                    name="password"
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                    placeholder="输入密码"
+                  />
+                </label>
+              </>
+            )}
+            <Button className={styles.submit} type="submit" disabled={busy}>
+              {busy
+                ? "请稍候…"
+                : !flow && sms && !sent
+                  ? "发送短信验证码"
+                  : "登录燃点 AI"}
+              {busy ? (
+                <LuLoaderCircle className={styles.spinner} aria-hidden="true" />
+              ) : (
+                <LuArrowRight aria-hidden="true" />
               )}
-            </>
-          ) : (
-            <>
-              <Input
-                key="user"
-                name="username"
-                autoComplete="username"
-                required
-                placeholder="燃点账号"
-              />
-              <Input
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-                placeholder="密码"
-              />
-            </>
-          )}
-          <p className="text-xs leading-5 text-muted-foreground">
-            首次登录若账号下没有令牌，将自动创建 ClipForge
-            通用令牌，额度由燃点账号统一管理。
+            </Button>
+            <div className={styles.formLinks}>
+              {flow || sent ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => switchMethod(false)}
+                >
+                  返回账号登录
+                </button>
+              ) : (
+                <span />
+              )}
+              <a href={ORIGIN} target="_blank" rel="noreferrer">
+                注册或管理账号 <LuExternalLink aria-hidden="true" />
+              </a>
+            </div>
+          </form>
+        )}
+        {error && (
+          <p role="alert" className={styles.error}>
+            <LuCircleAlert aria-hidden="true" />
+            {error}
           </p>
-          <Button type="submit" disabled={busy}>
-            {busy
-              ? "请稍候…"
-              : !flow && sms && !sent
-                ? "发送短信验证码"
-                : "登录燃点 AI"}
-          </Button>
-          <div className="flex justify-between text-sm text-primary">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setFlow("");
-                setSent(false);
-                setError("");
-                setSms(!sms && !flow);
-                if (!sms && !flow) void run("captcha");
-              }}
-            >
-              {flow || sms ? "返回账号登录" : "短信登录"}
-            </button>
-            <a href={ORIGIN} target="_blank" rel="noreferrer">
-              注册或管理账号 ↗
-            </a>
-          </div>
-        </form>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+        )}
+        {notice && (
+          <p role="status" className={styles.notice}>
+            {notice}
+          </p>
+        )}
+        {!account && (
+          <p className={styles.hint}>
+            <LuLockKeyhole aria-hidden="true" />
+            首次登录时，若账号没有令牌，将自动创建 ClipForge 通用令牌。
+          </p>
+        )}
+      </div>
     </div>
   );
 }
