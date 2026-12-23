@@ -1,3 +1,6 @@
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { readFileSync, writeFileSync, renameSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import type { NextRequest } from "next/server";
 import { BASE, ORIGIN, catalogFor, models, type Account } from "./randian";
 
@@ -12,24 +15,83 @@ type Session = {
   expires: number;
   tokenExpires: number;
 };
-// Only the random session handle crosses the browser boundary.
+// Desktop only. Chromium holds the random 256-bit secret in its protected
+// HttpOnly cookie store. The single desktop profile file contains only
+// [nonce, authentication tag, ciphertext], never the password or cookie.
+const sessionFile =
+  process.versions.electron && process.env.APP_DATA_DIR
+    ? join(process.env.APP_DATA_DIR, "randian-session.bin")
+    : undefined;
+
+function save(id: string, s: Session) {
+  if (!sessionFile) return;
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(id, "hex"), nonce);
+  const data = Buffer.concat([
+    cipher.update(JSON.stringify(s)),
+    cipher.final(),
+  ]);
+  try {
+    writeFileSync(
+      sessionFile + ".tmp",
+      Buffer.concat([nonce, cipher.getAuthTag(), data]),
+      { mode: 0o600 },
+    );
+    renameSync(sessionFile + ".tmp", sessionFile);
+  } catch {
+    console.warn("Unable to persist desktop session");
+  }
+}
+
+function restore(id: string): Session | undefined {
+  if (!sessionFile || !/^[a-f0-9]{64}$/.test(id)) return;
+  try {
+    const bytes = readFileSync(sessionFile);
+    const decipher = createDecipheriv(
+      "aes-256-gcm",
+      Buffer.from(id, "hex"),
+      bytes.subarray(0, 12),
+    );
+    decipher.setAuthTag(bytes.subarray(12, 28));
+    const s: Session = JSON.parse(
+      Buffer.concat([
+        decipher.update(bytes.subarray(28)),
+        decipher.final(),
+      ]).toString(),
+    );
+    // JSON encodes Infinity (a token without a deadline) as null.
+    if (s.tokenExpires === null) s.tokenExpires = Infinity;
+    if (s.expires > Date.now()) {
+      sessions.set(id, s);
+      return s;
+    }
+    rmSync(sessionFile, { force: true });
+  } catch {
+    // Missing file, wrong cookie or failed authentication: stay signed out.
+    return;
+  }
+}
+
 const shared = globalThis as typeof globalThis & {
   randianSessions?: Map<string, Session>;
 };
 const sessions = (shared.randianSessions ??= new Map<string, Session>());
 export function session(req: NextRequest) {
   const id = req.cookies.get(COOKIE)?.value ?? "";
-  const s = sessions.get(id);
+  const s = sessions.get(id) ?? restore(id);
   if (s && s.expires > Date.now()) return s;
   sessions.delete(id);
 }
 export function forget(req: NextRequest) {
-  sessions.delete(req.cookies.get(COOKIE)?.value ?? "");
+  const id = req.cookies.get(COOKIE)?.value ?? "";
+  if (sessions.delete(id) && sessionFile) rmSync(sessionFile, { force: true });
 }
 export function remember(s: Session) {
   for (const [id, entry] of sessions)
     if (entry.expires <= Date.now()) sessions.delete(id);
-  const id = crypto.randomUUID();
+  const id = randomBytes(32).toString("hex");
+  if (sessionFile) sessions.clear();
+  save(id, s);
   sessions.set(id, s);
   return id;
 }
@@ -168,8 +230,11 @@ export async function bind(s: Session, requested?: number, firstLogin = false) {
     }
   }
   if (!firstLogin || s.account.quota == null) {
-    const self = await upstream("user/self", undefined, s.access).catch(() => null);
-    if (typeof self?.data?.quota === "number") s.account.quota = self.data.quota;
+    const self = await upstream("user/self", undefined, s.access).catch(
+      () => null,
+    );
+    if (typeof self?.data?.quota === "number")
+      s.account.quota = self.data.quota;
   }
   const tokens = usable(items);
   const token = requested
@@ -213,6 +278,10 @@ export async function bind(s: Session, requested?: number, firstLogin = false) {
     catalog,
     fallback,
   };
+  // A refresh may rotate credentials. Never resurrect a logged-out session.
+  for (const [id, current] of sessions) {
+    if (current === s) save(id, s);
+  }
   return s.account;
 }
 export async function login(

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ProjectListContext, useProjectList, stepFor, stageKeyFor } from "./recent-projects";
 import Link from "next/link";
 import { Sun, Moon, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
@@ -97,7 +98,25 @@ function NavIcon({ name }: { name: string }) {
  *   mode reveals the pro tooling (director panel, per-shot camera etc.);
  * - collapse — icon-only rail, persisted per device.
  */
+function RecentProjects({ recent }: Pick<ReturnType<typeof useProjectList>, "recent">) {
+  const pathname = usePathname();
+  const t = useT("start");
+  if (!recent.length) return null;
+  return (
+        <div className="rc-history">
+          <div className="cf-shell-section">{t("recentLabel")}</div>
+          {recent.map(project => (
+            <Link key={project.id} aria-current={pathname.startsWith(`/project/${project.id}/`) ? "page" : undefined} href={`/project/${project.id}/${stepFor(project.status)}`}>
+              <span>{project.name || project.productName || t("untitledProject")}</span>
+              {project.status !== "done" && <i aria-label={t(stageKeyFor(project.status))} />}
+            </Link>
+          ))}
+        </div>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const projects = useProjectList();
   const t = useT("common");
   const pathname = usePathname();
   const router = useRouter();
@@ -189,7 +208,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {section.items.map(navLink)}
             </div>
           ))}
-          <div id="rc-sidebar-projects" hidden={collapsed} />
+          {!collapsed && <RecentProjects recent={projects.recent} />}
         </nav>
         <div className={`space-y-1 border-t border-border/50 py-3 ${collapsed ? "px-2" : "px-3"}`}>
           {/* UI mode: beginner ⇄ director (hidden when collapsed — expand to switch) */}
@@ -275,7 +294,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </DropdownMenu>
           </div>
         </header>
-        <div className="min-w-0 flex-1">{children}</div>
+        <div className="min-w-0 flex-1"><ProjectListContext.Provider value={projects}>{children}</ProjectListContext.Provider></div>
       </div>
     </div>
   );

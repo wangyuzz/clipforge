@@ -188,6 +188,7 @@
   border-radius: 9px;
   color: var(--secondary-foreground);
 }
+.rc-history a[aria-current="page"] { color: var(--foreground); background: var(--muted); }
 .rc-history a:hover { background: var(--muted); }
 .rc-history span { flex: 1; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .rc-history i { width: 6px; height: 6px; border-radius: 50%; background: #2fb787; }

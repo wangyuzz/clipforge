@@ -10,7 +10,7 @@ import "./workstation.css";
 import { CanvasAssistantLaunchpadWave } from "./launchpad-wave";
 import { formatQuotaYuan } from "@/lib/randian";
 import { ArrowUp, Plus, ChevronDown, ArrowRight, Clapperboard, FileVideo, FolderOpen, Play, BookOpen } from "lucide-react";
-import { createPortal } from "react-dom";
+import { useRecentProjects, stepFor, stageKeyFor } from "@/components/recent-projects";
 import { randomUUID } from "@/lib/uuid";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
@@ -55,15 +55,6 @@ interface PickedImage {
   url: string;
   file: File;
 }
-interface RecentProject {
-  id: string;
-  name: string;
-  productName: string | null;
-  productImages?: string[] | null;
-  status: string;
-  updatedAt: string | null;
-}
-
 export default function StartPage() {
   const router = useRouter();
   const t = useT("start");
@@ -94,10 +85,7 @@ export default function StartPage() {
   const [stageIdx, setStageIdx] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [needKey, setNeedKey] = useState(false);
-  const [projectRail, setProjectRail] = useState<HTMLElement | null>(null);
-  const [inProgress, setInProgress] = useState(0);
-  const [recent, setRecent] = useState<RecentProject[]>([]);
-  const [recentStatus, setRecentStatus] = useState<"loading" | "ready" | "error">("loading");
+  const { recent, recentStatus, inProgress } = useRecentProjects();
   const [trends, setTrends] = useState<TrendTopic[]>([]);
   const [trendsSource, setTrendsSource] = useState<string>("");
   const [trendsPage, setTrendsPage] = useState(0);
@@ -167,34 +155,6 @@ export default function StartPage() {
       }
     })();
   }, [libraryProducts]);
-
-  // fetch recent projects to give returning users a "continue" entry point (replaces the old homepage project list so they are not left stranded)
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/project");
-        if (!res.ok) throw new Error("Project list unavailable");
-        const data = await res.json();
-        const list: RecentProject[] = Array.isArray(data) ? data : [];
-        // sort by updatedAt desc so "recent" truly reflects last-edited order (null/invalid timestamps sink to the end)
-        const ts = (p: RecentProject) => {
-          if (!p.updatedAt) return 0;
-          const time = new Date(p.updatedAt).getTime();
-          return Number.isFinite(time) ? time : 0;
-        };
-        if (!cancelled) {
-          setProjectRail(document.getElementById("rc-sidebar-projects"));
-          setInProgress(list.filter(project => ["scripting", "assets", "composing", "video"].includes(project.status)).length);
-          setRecent([...list].sort((a, b) => ts(b) - ts(a)).slice(0, 4));
-          setRecentStatus("ready");
-        }
-      } catch {
-        if (!cancelled) setRecentStatus("error");
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
 
   // trend radar ("what to post today"): Chinese UI reads domestic boards, English UI reads Google Trends.
   // Failure or an empty board silently hides the section — the landing page must never block on it.
@@ -287,14 +247,6 @@ export default function StartPage() {
       /* ignore */
     }
   };
-
-  // navigate to the appropriate step based on project status
-  const stepFor = (status: string) =>
-    status === "done" || status === "composing" || status === "video" ? "video" : status === "assets" ? "assets" : "script";
-
-  // map project status to the short stage-label i18n key shown on recent-project cards
-  const stageKeyFor = (status: string) =>
-    status === "done" ? "pjStageDone" : status === "video" || status === "composing" ? "pjStageVideo" : status === "assets" ? "pjStageAssets" : "pjStageScript";
 
   const addFiles = useCallback((files: FileList | null) => {
     if (!files) return;
@@ -505,16 +457,6 @@ export default function StartPage() {
 
   return (
     <main className="cf-root">
-      {projectRail && recent.length > 0 && createPortal(
-        <div className="rc-history">
-          <div className="cf-shell-section">{t("recentLabel")}</div>
-          {recent.map(project => (
-            <Link key={project.id} href={`/project/${project.id}/${stepFor(project.status)}`}>
-              <span>{project.name || project.productName || t("untitledProject")}</span>
-              {project.status !== "done" && <i aria-label={t(stageKeyFor(project.status))} />}
-            </Link>
-          ))}
-        </div>, projectRail)}
       <CanvasAssistantLaunchpadWave />
       <div className="cf-wrap">
         <header className="cf-pagehead">

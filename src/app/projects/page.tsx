@@ -1,5 +1,6 @@
 "use client";
 
+import { useRecentProjects } from "@/components/recent-projects";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
@@ -117,12 +118,14 @@ export default function ProjectsPage() {
     );
   }, [rows, query]);
 
+  const { refreshProjects } = useRecentProjects();
   // delete = destructive: text-level confirm first; the row disappears only after the API succeeds
   const handleDelete = async (p: ProjectRow) => {
     if (!window.confirm(t("deleteConfirm", { name: p.name || p.productName || t("untitled") }))) return;
     try {
       const res = await fetch(`/api/project/${p.id}`, { method: "DELETE" });
       if (!res.ok) throw new Error(String(res.status));
+      refreshProjects();
       setRows((prev) => prev.filter((r) => r.id !== p.id));
       setWorks((prev) => prev.filter((w) => w.projectId !== p.id));
     } catch {
