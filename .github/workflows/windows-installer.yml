@@ -1,0 +1,79 @@
+name: Windows EXE installer
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Verify release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:TAG -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid release tag' }
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json url
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run src/lib/__tests__/randian.test.ts src/lib/__tests__/randian-login.test.ts
+      - name: Build Windows x64 NSIS installer
+        run: |
+          if ("v$((Get-Content package.json -Raw | ConvertFrom-Json).version)" -ne $env:TAG) { throw 'Version mismatch' }
+          pnpm dist
+      - name: Install and verify the installed app and SQLite
+        run: |
+          $files = @(Get-ChildItem release -File -Filter '*.exe')
+          if ($files.Count -ne 1) { throw 'Expected one installer' }
+          $name = "randianClip-Setup-$env:TAG-x64.exe"
+          Rename-Item -LiteralPath $files[0].FullName -NewName $name
+          $dir = Join-Path $env:RUNNER_TEMP 'randianClip-test'
+          $setup = Start-Process -FilePath "release/$name" -ArgumentList "/S /D=$dir" -PassThru -WindowStyle Hidden
+          if (!$setup.WaitForExit(180000) -or $setup.ExitCode -ne 0) { throw 'Install failed' }
+          $env:HEADLESS_SMOKE = '1'
+          $app = Start-Process -FilePath "$dir/randianClip.exe" -PassThru -WindowStyle Hidden -RedirectStandardOutput smoke.log -RedirectStandardError smoke.err
+          if (!$app.WaitForExit(120000)) { throw 'Startup timeout' }
+          Get-Content smoke.log, smoke.err
+          if ($app.ExitCode -ne 0 -or !(Select-String -Path smoke.log -Pattern 'DB_ROUTE status=200' -Quiet)) { throw 'SQLite test failed' }
+          Get-FileHash "release/$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: release/randianClip-Setup-*-x64.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer
+      - name: Add installer to existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" "randianClip-Setup-$TAG-x64.exe"
