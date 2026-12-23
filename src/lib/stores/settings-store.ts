@@ -279,7 +279,7 @@ export const useSettingsStore = create<SettingsState>()(
       motionRealism: "auto",
       chainMode: "pin",
       visualLook: "none",
-      theme: "dark",
+      theme: "light",
       uiMode: "simple",
       activeProductionProfile: "balanced",
       locale: DEFAULT_LOCALE,
@@ -320,7 +320,7 @@ export const useSettingsStore = create<SettingsState>()(
       // v4：补充面向创作目标的生产方案；旧设置迁移到兼顾质量与成本的 balanced。
       // v5：Atlas 一键接入曾把「素材网关」/api/v1 写进 LLM 地址，导致写脚本必 404（issue #24），
       // 迁到 OpenAI 兼容的聊天网关 /v1。
-      version: 7,
+      version: 8,
       merge: (saved, current) => {
         const state = { ...current, ...(saved as Partial<SettingsState>) };
         const trusted = state.llm?.baseUrl === BASE;
@@ -357,11 +357,13 @@ export const useSettingsStore = create<SettingsState>()(
         llm: { ...state.llm, apiKey: "" },
         tts: { ...state.tts, apiKey: "" },
       }),
-      migrate: (persisted) => {
+      migrate: (persisted, version) => {
+        // v7 saved dark even when the user never picked a theme. Switch once.
+        if (version === 7) return { ...(persisted as SettingsState), theme: "light" as const };
         const previous = migrateSettings(persisted as SettingsState) as SettingsState & { spendCapUsd?: number };
         // Preserve an explicit opt-out. Start old dollar budgets at the new yuan default.
         previous.spendCapCny = previous.spendCapUsd === 0 ? 0 : 5;
-        previous.theme = "dark";
+        previous.theme = "light";
         delete previous.spendCapUsd;
         return previous;
       },

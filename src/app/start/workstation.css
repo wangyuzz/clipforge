@@ -139,6 +139,9 @@
 .cf-root {
   position: relative;
   isolation: isolate;
+  background: var(--background);
+}
+.dark .cf-root {
   background: radial-gradient(ellipse 70% 440px at 50% 120px, var(--muted), transparent), var(--background);
 }
 .canvas-assistant-launchpad-wave {

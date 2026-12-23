@@ -260,7 +260,7 @@ function createWindow(url) {
     title: "randianClip",
     icon: path.join(__dirname, "icon.png"),
     autoHideMenuBar: true,
-    backgroundColor: "#101010",
+    backgroundColor: "#ffffff",
     webPreferences: { contextIsolation: true, preload: path.join(__dirname, "preload.cjs") },
   });
   if (process.platform === "win32") {

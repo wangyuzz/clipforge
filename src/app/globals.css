@@ -80,7 +80,7 @@
 
 :root {
   color-scheme: light;
-  --background: #f8f8fa;
+  --background: #ffffff;
   --foreground: #1d1d21;
   --card: #fff;
   --card-foreground: var(--foreground);
