@@ -83,8 +83,16 @@ describe("referenceModelFor 模型映射", () => {
     expect(referenceModelFor("minimax/h3/image-to-video")).toBe("minimax/h3/reference-to-video");
     expect(referenceModelFor("minimax/h3/text-to-video")).toBe("minimax/h3/reference-to-video");
     expect(referenceModelFor("alibaba/wan-2.7/image-to-video")).toBe("alibaba/wan-2.7/reference-to-video");
+    expect(referenceModelFor("alibaba/wan-3.0/image-to-video")).toBe("alibaba/wan-3.0/reference-to-video");
+    expect(referenceModelFor("bytedance/seedance-2.5/image-to-video")).toBe("bytedance/seedance-2.5/reference-to-video");
     expect(referenceModelFor("kwaivgi/kling-video-o3-std/text-to-video")).toBe("kwaivgi/kling-video-o3-std/reference-to-video");
     expect(referenceModelFor("minimax/h3/reference-to-video")).toBe("minimax/h3/reference-to-video");
+  });
+
+  it("燃点原生多参考模型（doubao-seedance-2-* / happyhorse-1.1-r2v）直接透传", () => {
+    expect(referenceModelFor("doubao-seedance-2-5")).toBe("doubao-seedance-2-5");
+    expect(referenceModelFor("doubao-seedance-2-0-fast")).toBe("doubao-seedance-2-0-fast");
+    expect(referenceModelFor("happyhorse-1.1-r2v")).toBe("happyhorse-1.1-r2v");
   });
 
   it("无 reference 变体的家族 → undefined（UI 据此禁用按钮）", () => {

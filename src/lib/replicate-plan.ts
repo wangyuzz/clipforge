@@ -138,10 +138,14 @@ export function buildReplicatePrompt(input: { productName: string; sellingPoints
  * disables the model-tier button with a hint.
  */
 const REFERENCE_FAMILY_PATTERN =
-  /^(bytedance\/seedance-2\.0(?:-fast|-mini)?|minimax\/h3|alibaba\/wan-2\.7|kwaivgi\/kling-video-o3-(?:std|pro))\//;
+  /^(bytedance\/seedance-2\.[05](?:-fast|-mini)?|minimax\/h3|alibaba\/wan-(?:2\.7|3\.0(?:-prime)?)|kwaivgi\/kling-video-o3-(?:std|pro))\//;
+
+const DIRECT_REFERENCE_MODEL_PATTERN =
+  /^(?:doubao-seedance-2(?:-[056])?(?:-fast|-mini|-flash)?|happyhorse-1\.1-r2v)$/i;
 
 export function referenceModelFor(modelId: string | undefined): string | undefined {
   if (!modelId) return undefined;
+  if (DIRECT_REFERENCE_MODEL_PATTERN.test(modelId)) return modelId;
   const family = modelId.match(REFERENCE_FAMILY_PATTERN)?.[1];
   if (!family) return undefined;
   if (modelId === `${family}/reference-to-video`) return modelId;

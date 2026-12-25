@@ -33,6 +33,7 @@ const NAV_SECTIONS: { labelKey: string; items: NavItem[] }[] = [
     labelKey: "navSectionCreate",
     items: [
       { key: "navHome", href: "/start", icon: "plus" },
+      { key: "navTemplates", href: "/templates", icon: "spark" },
       { key: "navNew", href: "/project/new", icon: "plus", proOnly: true },
       { key: "navClone", href: "/project/clone", icon: "film" },
       { key: "navMediaLab", href: "/media-lab", icon: "scan", proOnly: true },
@@ -61,6 +62,9 @@ function NavIcon({ name }: { name: string }) {
         <circle cx="12" cy="12" r="9" />
         <path d="M12 8v8M8 12h8" />
       </>
+    ),
+    spark: (
+      <path d="m12 3 1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3ZM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" />
     ),
     film: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M8 4v16M16 4v16M3 9h5m8 0h5M3 15h5m8 0h5"/></>,
     scan: <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8" />,
