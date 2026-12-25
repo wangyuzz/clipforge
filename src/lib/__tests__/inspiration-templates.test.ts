@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   BUILTIN_INSPIRATION_TEMPLATES,
@@ -11,7 +13,8 @@ import {
 } from "@/lib/inspiration-templates";
 
 describe("BUILTIN_INSPIRATION_TEMPLATES catalog integrity", () => {
-  it("populates every category with unique IDs and at least one product slot", () => {
+  it("populates every category with unique IDs and bundled local visual assets", () => {
+    const publicDir = join(process.cwd(), "public");
     const ids = new Set<string>();
     for (const tpl of BUILTIN_INSPIRATION_TEMPLATES) {
       expect(ids.has(tpl.id)).toBe(false);
@@ -20,6 +23,30 @@ describe("BUILTIN_INSPIRATION_TEMPLATES catalog integrity", () => {
       expect(tpl.promptTemplate.trim().length).toBeGreaterThan(20);
       expect(tpl.durationSec).toBeGreaterThanOrEqual(4);
       expect(tpl.durationSec).toBeLessThanOrEqual(30);
+
+      // Every built-in template must bundle a real cover image on disk
+      expect(tpl.coverUrl, `missing coverUrl for ${tpl.id}`).toBeTruthy();
+      expect(
+        existsSync(join(publicDir, tpl.coverUrl!.replace(/^\//, ""))),
+        `cover file not found on disk: ${tpl.coverUrl}`,
+      ).toBe(true);
+
+      // Every bundled preview video must exist on disk
+      if (tpl.previewVideoUrl?.startsWith("/")) {
+        expect(
+          existsSync(join(publicDir, tpl.previewVideoUrl.replace(/^\//, ""))),
+          `video file not found on disk: ${tpl.previewVideoUrl}`,
+        ).toBe(true);
+      }
+
+      // Every slot default image must exist on disk
+      for (const slot of tpl.slots) {
+        expect(slot.defaultImageUrl, `missing defaultImageUrl for ${tpl.id}.${slot.key}`).toBeTruthy();
+        expect(
+          existsSync(join(publicDir, slot.defaultImageUrl!.replace(/^\//, ""))),
+          `slot image not found on disk: ${slot.defaultImageUrl}`,
+        ).toBe(true);
+      }
     }
     for (const cat of INSPIRATION_CATEGORIES) {
       const count = BUILTIN_INSPIRATION_TEMPLATES.filter((t) => t.category === cat.id).length;

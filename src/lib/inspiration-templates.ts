@@ -113,7 +113,7 @@ export const INSPIRATION_CATEGORY_IDS = new Set<string>(
   INSPIRATION_CATEGORIES.map((c) => c.id),
 );
 
-export const BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
+const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
   // ── 1. 🔥 爆款带货视频 (hot) ──────────────────────────────────────────────
   {
     id: "hot-fresh-apple",
@@ -1708,6 +1708,198 @@ export const BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
   },
 ];
 
+/**
+ * Local bundled visual assets (covers, playable reference MP4s, and default slot images)
+ * for all 36 built-in templates. Stored under `public/templates/` and `public/examples/`
+ * so every card renders instantly offline with zero broken external links.
+ */
+const BUILTIN_TEMPLATE_MEDIA: Record<
+  string,
+  {
+    coverUrl: string;
+    previewVideoUrl?: string;
+    slotDefaults?: Record<string, string>;
+  }
+> = {
+  "hot-fresh-apple": {
+    coverUrl: "/templates/covers/hot-fresh-apple.webp",
+    slotDefaults: { host: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-biscuit.webp" },
+  },
+  "hot-color-palette": {
+    coverUrl: "/templates/covers/hot-color-palette.webp",
+    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1012-input.webp" },
+  },
+  "hot-wardrobe-carry": {
+    coverUrl: "/templates/covers/hot-wardrobe-carry.jpg",
+    slotDefaults: { hero: "/templates/slots/slot-male-turnaround.jpg", product: "/examples/tissue.png" },
+  },
+  "hot-street-encounter": {
+    coverUrl: "/templates/covers/hot-street-encounter.webp",
+    previewVideoUrl: "/templates/videos/seedance-promo.mp4",
+    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1005-input.webp" },
+  },
+  "remix-super-absorbent": {
+    coverUrl: "/templates/covers/remix-super-absorbent.jpg",
+    previewVideoUrl: "/templates/videos/seedance-promo.mp4",
+    slotDefaults: {
+      male_lead: "/templates/slots/slot-male-turnaround.jpg",
+      female_lead: "/templates/slots/slot-female-lead.webp",
+      product: "/examples/tissue.png",
+    },
+  },
+  "remix-tsunami-coming": {
+    coverUrl: "/templates/covers/remix-tsunami-coming.jpg",
+    slotDefaults: {
+      actor_a: "/templates/slots/slot-female-lead.webp",
+      actor_b: "/templates/slots/slot-male-turnaround.jpg",
+      product: "/templates/slots/slot-case1006-input.webp",
+    },
+  },
+  "remix-turn-the-tide": {
+    coverUrl: "/templates/covers/remix-turn-the-tide.webp",
+    slotDefaults: { lead: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1005-input.webp" },
+  },
+  "remix-louvre-down-jacket": {
+    coverUrl: "/templates/covers/remix-louvre-down-jacket.jpg",
+    slotDefaults: { product: "/templates/slots/slot-case1012-input.webp" },
+  },
+  "drama-palace-bird-nest": {
+    coverUrl: "/templates/covers/drama-palace-bird-nest.jpg",
+    slotDefaults: { lead: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+  },
+  "drama-inlaw-tissue": {
+    coverUrl: "/templates/covers/drama-inlaw-tissue.jpg",
+    previewVideoUrl: "/examples/sample-tissue.mp4",
+    slotDefaults: {
+      elder: "/templates/slots/slot-elder-ref.webp",
+      young: "/templates/slots/slot-female-lead.webp",
+      product: "/examples/tissue.png",
+    },
+  },
+  "drama-family-approval": {
+    coverUrl: "/templates/covers/drama-family-approval.jpg",
+    slotDefaults: { elder: "/templates/slots/slot-elder-ref.webp", product: "/examples/coffee.png" },
+  },
+  "drama-campus-comeback": {
+    coverUrl: "/templates/covers/drama-campus-comeback.webp",
+    previewVideoUrl: "/templates/videos/seedance-campus.mp4",
+    slotDefaults: { student: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+  },
+  "commerce-elevator-pose": {
+    coverUrl: "/templates/covers/commerce-elevator-pose.jpg",
+    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1012-input.webp" },
+  },
+  "commerce-daily-chemical": {
+    coverUrl: "/templates/covers/commerce-daily-chemical.webp",
+    slotDefaults: { host: "/templates/slots/slot-female-lead.webp", product: "/examples/tissue.png" },
+  },
+  "commerce-scented-candle": {
+    coverUrl: "/templates/covers/commerce-scented-candle.webp",
+    slotDefaults: { product: "/examples/coffee.png" },
+  },
+  "commerce-fresh-juicer": {
+    coverUrl: "/templates/covers/commerce-fresh-juicer.webp",
+    slotDefaults: { product: "/examples/juicer.png" },
+  },
+  "womenswear-mirror-selfie": {
+    coverUrl: "/templates/covers/womenswear-mirror-selfie.jpg",
+    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", outfit: "/templates/slots/slot-case1012-input.webp" },
+  },
+  "womenswear-road-high-angle": {
+    coverUrl: "/templates/covers/womenswear-road-high-angle.jpg",
+    previewVideoUrl: "/templates/videos/seedance-fashion.mp4",
+    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", outfit: "/templates/slots/slot-case1012-input.webp" },
+  },
+  "womenswear-travel-vibe": {
+    coverUrl: "/templates/covers/womenswear-travel-vibe.webp",
+    previewVideoUrl: "/templates/videos/seedance-travel.mp4",
+    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", outfit: "/templates/slots/slot-case1012-input.webp" },
+  },
+  "womenswear-walk-in": {
+    coverUrl: "/templates/covers/womenswear-walk-in.webp",
+    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", outfit: "/templates/slots/slot-case1012-input.webp" },
+  },
+  "menswear-street-wall": {
+    coverUrl: "/templates/covers/menswear-street-wall.webp",
+    slotDefaults: { model: "/templates/slots/slot-male-turnaround.jpg", outfit: "/templates/slots/slot-case1012-input.webp" },
+  },
+  "menswear-dorm-room": {
+    coverUrl: "/templates/covers/menswear-dorm-room.jpg",
+    slotDefaults: { model: "/templates/slots/slot-male-turnaround.jpg", outfit: "/templates/slots/slot-case1012-input.webp" },
+  },
+  "menswear-car-follow": {
+    coverUrl: "/templates/covers/menswear-car-follow.webp",
+    slotDefaults: { model: "/templates/slots/slot-male-turnaround.jpg", outfit: "/templates/slots/slot-case1012-input.webp" },
+  },
+  "menswear-subway-look": {
+    coverUrl: "/templates/covers/menswear-subway-look.jpg",
+    slotDefaults: { model: "/templates/slots/slot-male-turnaround.jpg", outfit: "/templates/slots/slot-case1012-input.webp" },
+  },
+  "beauty-skincare-ugc": {
+    coverUrl: "/templates/covers/beauty-skincare-ugc.webp",
+    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+  },
+  "beauty-body-butter": {
+    coverUrl: "/templates/covers/beauty-body-butter.jpg",
+    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+  },
+  "beauty-night-cream": {
+    coverUrl: "/templates/covers/beauty-night-cream.webp",
+    slotDefaults: { product: "/templates/slots/slot-case1007-input.webp" },
+  },
+  "beauty-body-lotion": {
+    coverUrl: "/templates/covers/beauty-body-lotion.jpg",
+    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+  },
+  "store-fantasy-dessert": {
+    coverUrl: "/templates/covers/store-fantasy-dessert.webp",
+    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", dish: "/templates/slots/slot-biscuit.webp" },
+  },
+  "store-sichuan-bistro": {
+    coverUrl: "/templates/covers/store-sichuan-bistro.webp",
+    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", dish: "/templates/slots/slot-cafe-dog.webp" },
+  },
+  "store-hotpot-tour": {
+    coverUrl: "/templates/covers/store-hotpot-tour.jpg",
+    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", dish: "/templates/slots/slot-case1006-input.webp" },
+  },
+  "store-teahouse-story": {
+    coverUrl: "/templates/covers/store-teahouse-story.webp",
+    slotDefaults: { staff: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1006-input.webp" },
+  },
+  "crossborder-cleaner-demo": {
+    coverUrl: "/templates/covers/crossborder-cleaner-demo.webp",
+    slotDefaults: { creator: "/templates/slots/slot-male-turnaround.jpg", product: "/templates/slots/slot-case1006-input.webp" },
+  },
+  "crossborder-foundation-ugc": {
+    coverUrl: "/templates/covers/crossborder-foundation-ugc.jpg",
+    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+  },
+  "crossborder-skincare-review": {
+    coverUrl: "/templates/covers/crossborder-skincare-review.webp",
+    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+  },
+  "crossborder-luxury-candle": {
+    coverUrl: "/templates/covers/crossborder-luxury-candle.webp",
+    slotDefaults: { product: "/examples/coffee.png" },
+  },
+};
+
+export const BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] =
+  RAW_BUILTIN_INSPIRATION_TEMPLATES.map((tpl) => {
+    const media = BUILTIN_TEMPLATE_MEDIA[tpl.id];
+    if (!media) return tpl;
+    return {
+      ...tpl,
+      coverUrl: media.coverUrl,
+      ...(media.previewVideoUrl ? { previewVideoUrl: media.previewVideoUrl } : {}),
+      slots: tpl.slots.map((slot) => {
+        const def = media.slotDefaults?.[slot.key];
+        return def ? { ...slot, defaultImageUrl: def } : slot;
+      }),
+    };
+  });
+
 /** Cost estimate per second in CNY (used to show transparent cost preview before submit). */
 const RESOLUTION_CNY_PER_SEC: Record<TemplateResolution, number> = {
   "480p": 0.45,
@@ -1955,7 +2147,7 @@ export function normalizeCustomTemplate(raw: unknown): InspirationTemplate | nul
     if (typeof u !== "string") return undefined;
     const trimmed = u.trim();
     if (!trimmed) return undefined;
-    if (/^(https?:\/\/|\/api\/files\/|\/examples\/)/i.test(trimmed)) return trimmed;
+    if (/^(https?:\/\/|\/api\/files\/|\/examples\/|\/templates\/)/i.test(trimmed)) return trimmed;
     return undefined;
   };
 
