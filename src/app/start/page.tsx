@@ -5,7 +5,8 @@ import { useMobileStudio } from "./use-mobile-studio";
 import { LaunchpadWave } from "./launchpad-wave";
 import { TemplatesPlaza } from "@/components/templates/templates-plaza";
 import { TemplateRemixStudio } from "@/components/templates/template-remix-studio";
-import type { InspirationTemplate } from "@/lib/inspiration-templates";
+import { BUILTIN_INSPIRATION_TEMPLATES, type InspirationTemplate } from "@/lib/inspiration-templates";
+import { useDraftStore } from "@/lib/stores/draft-store";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { formatQuotaYuan } from "@/lib/randian";
 import { Settings2, ChevronLeft, Sparkles, ImagePlus, ChevronDown, ArrowRight, FileVideo, FolderOpen, BookOpen, Link2, Type, ImageIcon, Layers } from "lucide-react";
@@ -51,18 +52,24 @@ type FormId = keyof typeof FORM_PRESETS;
 
 interface PickedImage {
   id: string;
-  file: File;
+  file?: File;
+  persistedUrl?: string;
 }
 
-function ProductThumbnail({ file, alt }: { file: File; alt: string }) {
+function ProductThumbnail({ image, alt }: { image: PickedImage; alt: string }) {
   const ref = useRef<HTMLImageElement>(null);
   useEffect(() => {
-    const url = URL.createObjectURL(file);
+    if (image.persistedUrl) {
+      if (ref.current) ref.current.src = image.persistedUrl;
+      return;
+    }
+    if (!image.file) return;
+    const url = URL.createObjectURL(image.file);
     if (ref.current) ref.current.src = url;
     return () => URL.revokeObjectURL(url);
-  }, [file]);
-  // eslint-disable-next-line @next/next/no-img-element -- ephemeral local file
-  return <img ref={ref} alt={alt} />;
+  }, [image.file, image.persistedUrl]);
+  // eslint-disable-next-line @next/next/no-img-element -- ephemeral or persisted local file
+  return <img ref={ref} src={image.persistedUrl} alt={alt} />;
 }
 
 export default function StartPage() {
@@ -74,22 +81,99 @@ export default function StartPage() {
   const { llm, account } = useSettingsStore();
   const balance = formatQuotaYuan(account?.quota);
   const token = account?.tokens.find(item => item.id === account.selected);
+  const patchStartDraft = useDraftStore((s) => s.patchStartDraft);
+  const resetStartDraft = useDraftStore((s) => s.resetStartDraft);
+  const setActiveRemixTemplateId = useDraftStore((s) => s.setActiveRemixTemplateId);
   // example products follow the UI language
   const examples = getExampleProducts(locale);
 
-  const [mode, setMode] = useState<Mode>("topic");
+  const [mode, setModeState] = useState<Mode>("topic");
   // generation-task mode: the free/paid fork, explicit with cost up front
   // (open-source BYOK — AI charges go to the user's own model platform, never to us)
-  const [genMode, setGenMode] = useState<"free" | "ai">("free");
+  const [genMode, setGenModeState] = useState<"free" | "ai">("free");
   // commerce form (AI mode only): what the finished video looks like
-  const [form, setForm] = useState<FormId>("auto");
+  const [form, setFormState] = useState<FormId>("auto");
   const { characters } = useCharacterStore();
-  const [presenterId, setPresenterId] = useState("");
+  const [presenterId, setPresenterIdState] = useState("");
   const [images, setImages] = useState<PickedImage[]>([]);
-  const [productName, setProductName] = useState("");
-  const [sellingPoints, setSellingPoints] = useState("");
-  const [topic, setTopic] = useState("");
-  const [link, setLink] = useState("");
+  const [productName, setProductNameState] = useState("");
+  const [sellingPoints, setSellingPointsState] = useState("");
+  const [topic, setTopicState] = useState("");
+  const [link, setLinkState] = useState("");
+  const [remix, setRemix] = useState<InspirationTemplate | null>(null);
+
+  const setMode = (v: Mode) => {
+    setModeState(v);
+    patchStartDraft({ mode: v });
+  };
+  const setGenMode = (v: "free" | "ai") => {
+    setGenModeState(v);
+    patchStartDraft({ genMode: v });
+  };
+  const setForm = (v: FormId) => {
+    setFormState(v);
+    patchStartDraft({ form: v });
+  };
+  const setPresenterId = (v: string) => {
+    setPresenterIdState(v);
+    patchStartDraft({ presenterId: v });
+  };
+  const setProductName = (v: string) => {
+    setProductNameState(v);
+    patchStartDraft({ productName: v });
+  };
+  const setSellingPoints = (v: string) => {
+    setSellingPointsState(v);
+    patchStartDraft({ sellingPoints: v });
+  };
+  const setTopic = (v: string) => {
+    setTopicState(v);
+    patchStartDraft({ topic: v });
+  };
+  const setLink = (v: string) => {
+    setLinkState(v);
+    patchStartDraft({ link: v });
+  };
+
+  // Restore persisted start draft + active desktop remix template after mount (keeps SSR markup deterministic)
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const { startDraft, activeRemixTemplateId } = useDraftStore.getState();
+      if (!new URLSearchParams(window.location.search).has("productId")) {
+        setModeState(startDraft.mode);
+        setGenModeState(startDraft.genMode);
+        setFormState(startDraft.form);
+        setPresenterIdState(startDraft.presenterId);
+        setProductNameState(startDraft.productName);
+        setSellingPointsState(startDraft.sellingPoints);
+        setTopicState(startDraft.topic);
+        setLinkState(startDraft.link);
+        if (startDraft.imageUrls.length > 0) {
+          setImages(startDraft.imageUrls.map((url) => ({ id: randomUUID(), persistedUrl: url })));
+        }
+      }
+      if (activeRemixTemplateId && window.matchMedia("(width >= 48rem)").matches) {
+        const builtin = BUILTIN_INSPIRATION_TEMPLATES.find((tpl) => tpl.id === activeRemixTemplateId);
+        if (builtin) {
+          setRemix(builtin);
+        } else {
+          void fetch("/api/templates", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+              if (cancelled || !Array.isArray(data?.templates)) return;
+              const match = (data.templates as InspirationTemplate[]).find(
+                (tpl) => tpl.id === activeRemixTemplateId,
+              );
+              if (match) setRemix(match);
+            })
+            .catch(() => {});
+        }
+      }
+    });
+    return () => { cancelled = true; };
+  }, []);
   const [isDragging, setIsDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   // which step of the busy takeover is running (index into busySteps)
@@ -105,15 +189,16 @@ export default function StartPage() {
   const [dailyPersona, setDailyPersona] = useState("");
   const [dailyLast, setDailyLast] = useState<{ date: string; topic: string } | null>(null);
   const [dailyMsg, setDailyMsg] = useState<string>("");
-  const [remix, setRemix] = useState<InspirationTemplate | null>(null);
   const scrollBeforeRemix = useRef(0);
   const openRemix = (template: InspirationTemplate) => {
     scrollBeforeRemix.current = window.scrollY;
     setRemix(template);
+    setActiveRemixTemplateId(template.id);
     requestAnimationFrame(() => window.scrollTo(0, 0));
   };
   const closeRemix = () => {
     setRemix(null);
+    setActiveRemixTemplateId(null);
     requestAnimationFrame(() => window.scrollTo(0, scrollBeforeRemix.current));
   };
   const switchMode = (next: Mode) => {
@@ -138,9 +223,14 @@ export default function StartPage() {
     prefilledRef.current = true;
     const revision = ++imageRevision.current;
     queueMicrotask(() => {
-      setMode("upload");
-      setProductName(product.name);
-      if (product.description) setSellingPoints(product.description);
+      setModeState("upload");
+      setProductNameState(product.name);
+      if (product.description) setSellingPointsState(product.description);
+      useDraftStore.getState().patchStartDraft({
+        mode: "upload",
+        productName: product.name,
+        ...(product.description ? { sellingPoints: product.description } : {}),
+      });
     });
     // fetch library images into File objects; local blob URLs from other pages may be dead — text stays filled either way
     (async () => {
@@ -255,31 +345,49 @@ export default function StartPage() {
     }
   };
 
+  const persistImageList = (next: PickedImage[]) => {
+    patchStartDraft({
+      imageUrls: next.map((img) => img.persistedUrl).filter((u): u is string => Boolean(u)),
+    });
+  };
+
   const addFiles = (files: FileList | null) => {
     const picked = Array.from(files ?? [])
       .filter((file) => file.type.startsWith("image/"))
       .slice(0, 5)
       .map((file) => ({ id: randomUUID(), file }));
     if (!picked.length) return;
-    imageRevision.current++;
+    const revision = ++imageRevision.current;
     setImages((prev) => [...prev, ...picked].slice(0, 5));
+
+    // Persist uploaded product photos in background so leaving /start never loses them
+    for (const item of picked) {
+      if (!item.file) continue;
+      const fd = new FormData();
+      fd.append("file", item.file);
+      void fetch("/api/templates/upload", { method: "POST", body: fd })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (revision !== imageRevision.current || typeof data?.path !== "string") return;
+          setImages((prev) => {
+            const next = prev.map((img) =>
+              img.id === item.id ? { id: img.id, persistedUrl: data.path as string } : img,
+            );
+            persistImageList(next);
+            return next;
+          });
+        })
+        .catch(() => {});
+    }
   };
 
   const fillExample = async (ex: ExampleProduct) => {
-    const revision = ++imageRevision.current;
+    ++imageRevision.current;
     setProductName(ex.name);
     setSellingPoints(ex.sellingPoints);
-    setImages([]);
-    try {
-      const res = await fetch(ex.image);
-      if (!res.ok) return;
-      const blob = await res.blob();
-      if (revision !== imageRevision.current || !blob.type.startsWith("image/")) return;
-      const file = new File([blob], `${ex.id}.png`, { type: blob.type });
-      setImages([{ id: randomUUID(), file }]);
-    } catch {
-      // Keep the example text available even when the image cannot be loaded.
-    }
+    const next: PickedImage[] = [{ id: randomUUID(), persistedUrl: ex.image }];
+    setImages(next);
+    persistImageList(next);
   };
 
   const canStart =
@@ -328,6 +436,7 @@ export default function StartPage() {
     });
     const data = await res.json().catch(() => ({}));
     if (!data.projectId) throw new Error(data.error || t("errTopicScript"));
+    resetStartDraft();
     router.push(`/project/${data.projectId}/script?auto=1${genQuery()}`);
   };
 
@@ -345,12 +454,33 @@ export default function StartPage() {
     const project = await projectRes.json();
 
     setStageIdx(1);
-    const fd = new FormData();
-    images.forEach((i) => fd.append("files", i.file));
-    fd.append("projectId", project.id);
-    const uploadRes = await fetch("/api/upload", { method: "POST", body: fd });
-    if (!uploadRes.ok) throw new Error(t("errUpload"));
-    const { paths } = await uploadRes.json();
+    const filesToUpload: File[] = [];
+    const existingPaths: string[] = [];
+    for (const [idx, img] of images.entries()) {
+      if (img.file) {
+        filesToUpload.push(img.file);
+      } else if (img.persistedUrl) {
+        if (/^\/api\/files\//.test(img.persistedUrl)) {
+          existingPaths.push(img.persistedUrl);
+        } else {
+          const res = await fetch(img.persistedUrl);
+          if (!res.ok) throw new Error(t("errUpload"));
+          const blob = await res.blob();
+          filesToUpload.push(new File([blob], `product-${idx}.png`, { type: blob.type || "image/png" }));
+        }
+      }
+    }
+    let uploadedPaths: string[] = [];
+    if (filesToUpload.length > 0) {
+      const fd = new FormData();
+      filesToUpload.forEach((f) => fd.append("files", f));
+      fd.append("projectId", project.id);
+      const uploadRes = await fetch("/api/upload", { method: "POST", body: fd });
+      if (!uploadRes.ok) throw new Error(t("errUpload"));
+      const data = await uploadRes.json();
+      uploadedPaths = Array.isArray(data.paths) ? data.paths : [];
+    }
+    const paths = [...existingPaths, ...uploadedPaths];
     const updateRes = await fetch(`/api/project/${project.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -380,6 +510,7 @@ export default function StartPage() {
       const errData = await scriptRes.json().catch(() => ({}));
       throw new Error(errData.error ? `${t("errScript")}: ${errData.error}` : t("errScript"));
     }
+    resetStartDraft();
     router.push(`/project/${project.id}/script?auto=1${genQuery()}`);
   };
 
@@ -412,6 +543,7 @@ export default function StartPage() {
         ...(creationCharacter() && { character: creationCharacter() }),
       }),
     });
+    resetStartDraft();
     router.push(`/project/${data.projectId}/script?auto=1${genQuery()}`);
   };
 
@@ -536,8 +668,15 @@ export default function StartPage() {
                   <div className="cf-thumbs">
                     {images.map((i) => (
                       <div key={i.id} className="cf-thumb">
-                        <ProductThumbnail file={i.file} alt={t("imgAlt")} />
-                        <button onClick={(e) => { e.stopPropagation(); setImages((prev) => prev.filter((image) => image.id !== i.id)); }} aria-label={t("removeAria")}>×</button>
+                        <ProductThumbnail image={i} alt={t("imgAlt")} />
+                        <button onClick={(e) => {
+                          e.stopPropagation();
+                          setImages((prev) => {
+                            const next = prev.filter((image) => image.id !== i.id);
+                            persistImageList(next);
+                            return next;
+                          });
+                        }} aria-label={t("removeAria")}>×</button>
                       </div>
                     ))}
                   </div>

@@ -234,6 +234,26 @@ it("pins media to Randian and resumes each video protocol on its own path", asyn
     expect((await provider.getTaskStatus(taskId)).status).toBe("completed");
     expect(mock.mock.lastCall?.[0]).toBe(expectedUrl + "/123");
   }
+
+  // Local base64 data URI images must use multipart /v1/videos even for Seedance models,
+  // because Ark v3 rejects base64-encoded media with HTTP 400.
+  const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b8AAAAASUVORK5CYII=";
+  const localRefTask = await provider.submitVideoTask({
+    modelId: "doubao-seedance-2-0-s",
+    prompt: "test local ref",
+    mode: "image-to-video",
+    width: 480,
+    height: 853,
+    duration: 15,
+    referenceImageUrls: [tinyPng, tinyPng],
+  });
+  expect(localRefTask.taskId).toBe("video:123");
+  expect(mock.mock.lastCall?.[0]).toBe(BASE + "/videos");
+  const sentForm = mock.mock.lastCall?.[1]?.body as FormData;
+  expect(sentForm).toBeInstanceOf(FormData);
+  expect(sentForm.get("model")).toBe("doubao-seedance-2-0-s");
+  expect(sentForm.get("size")).toBe("480x854");
+  expect(sentForm.getAll("input_reference[]")).toHaveLength(2);
 });
 
 it("prefers Randian model capabilities over name guesses", () => {

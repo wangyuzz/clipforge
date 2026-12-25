@@ -37,6 +37,7 @@ import {
 import { ModelAccessDialog } from "@/components/creation-models";
 import { formatQuotaYuan } from "@/lib/randian";
 import { isProviderReady, useSettingsStore } from "@/lib/stores/settings-store";
+import { useDraftStore } from "@/lib/stores/draft-store";
 import { useProductLibraryStore } from "@/lib/stores/product-library-store";
 import { useCharacterStore } from "@/lib/stores/project-store";
 import { useLocale, useT } from "@/lib/i18n";
@@ -79,9 +80,11 @@ export function TemplateRemixStudio({
   const token = account?.tokens.find(item => item.id === account.selected);
   const { products } = useProductLibraryStore();
   const { characters } = useCharacterStore();
+  const savedDraft = useDraftStore((s) => s.remixDrafts[template.id]);
+  const patchRemixDraft = useDraftStore((s) => s.patchRemixDraft);
+  const resetRemixDraft = useDraftStore((s) => s.resetRemixDraft);
 
-  // Per-slot image state initialized from template defaults
-  const [slotStates, setSlotStates] = useState<Record<string, SlotState>>(() => {
+  const buildDefaultSlots = (): Record<string, SlotState> => {
     const init: Record<string, SlotState> = {};
     for (const slot of template.slots) {
       if (slot.defaultImageUrl) {
@@ -92,24 +95,61 @@ export function TemplateRemixStudio({
       }
     }
     return init;
+  };
+
+  // Per-slot image state initialized from saved draft (falling back to template defaults)
+  const [slotStates, setSlotStates] = useState<Record<string, SlotState>>(() => {
+    const init = buildDefaultSlots();
+    const persisted = useDraftStore.getState().remixDrafts[template.id];
+    if (persisted?.slotImages) {
+      for (const slot of template.slots) {
+        if (!(slot.key in persisted.slotImages)) continue;
+        const val = persisted.slotImages[slot.key];
+        if (val === null) {
+          delete init[slot.key];
+        } else if (typeof val === "string" && val.trim()) {
+          init[slot.key] = { previewUrl: val, remoteUrl: val };
+        }
+      }
+    }
+    return init;
   });
 
-  const [resolution, setResolution] = useState<TemplateResolution>(template.defaultResolution);
-  const [durationSec, setDurationSec] = useState<number>(template.durationSec);
-  const [productName, setProductName] = useState("");
-  const [sellingPoints, setSellingPoints] = useState("");
-  const [customPrompt, setCustomPrompt] = useState("");
-  const [customRefVideoUrl, setCustomRefVideoUrl] = useState(template.previewVideoUrl ?? "");
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [resolution, setResolution] = useState<TemplateResolution>(
+    () => useDraftStore.getState().remixDrafts[template.id]?.resolution ?? template.defaultResolution,
+  );
+  const [durationSec, setDurationSec] = useState<number>(
+    () => useDraftStore.getState().remixDrafts[template.id]?.durationSec ?? template.durationSec,
+  );
+  const [productName, setProductName] = useState(
+    () => useDraftStore.getState().remixDrafts[template.id]?.productName ?? "",
+  );
+  const [sellingPoints, setSellingPoints] = useState(
+    () => useDraftStore.getState().remixDrafts[template.id]?.sellingPoints ?? "",
+  );
+  const [customPrompt, setCustomPrompt] = useState(
+    () => useDraftStore.getState().remixDrafts[template.id]?.customPrompt ?? "",
+  );
+  const [customRefVideoUrl, setCustomRefVideoUrl] = useState(
+    () => useDraftStore.getState().remixDrafts[template.id]?.customRefVideoUrl ?? template.previewVideoUrl ?? "",
+  );
+  const [showAdvanced, setShowAdvanced] = useState(() => {
+    const d = useDraftStore.getState().remixDrafts[template.id];
+    return Boolean(d?.productName || d?.sellingPoints || d?.customPrompt);
+  });
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [error, setError] = useState("");
-  const [result, setResult] = useState<{ url: string; projectId: string } | null>(null);
+  const [result, setResult] = useState<{ url: string; projectId: string } | null>(
+    () => useDraftStore.getState().remixDrafts[template.id]?.result ?? null,
+  );
   const [uploadingRefVideo, setUploadingRefVideo] = useState(false);
 
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const refVideoInputRef = useRef<HTMLInputElement>(null);
+  const pendingSlotUploads = useRef<Record<string, Promise<string | undefined>>>({});
+  const slotUploadVersion = useRef<Record<string, number>>({});
 
   // /api/ai/video authorizes exact IDs against the selected Randian token.
   // Never synthesize a sibling endpoint or substitute a different paid model.
@@ -172,15 +212,46 @@ export function TemplateRemixStudio({
     releasePreview(slotKey);
     const url = URL.createObjectURL(file);
     previews.current.set(slotKey, url);
-    setSlotStates((prev) => {
-      return { ...prev, [slotKey]: { file, previewUrl: url } };
-    });
+    const version = (slotUploadVersion.current[slotKey] ?? 0) + 1;
+    slotUploadVersion.current[slotKey] = version;
+    setSlotStates((prev) => ({ ...prev, [slotKey]: { file, previewUrl: url } }));
+
+    // Upload immediately to durable template storage so leaving/re-entering never loses the photo.
+    const uploadPromise = (async () => {
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch("/api/templates/upload", { method: "POST", body: fd });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || typeof data.path !== "string") return undefined;
+        if (slotUploadVersion.current[slotKey] !== version) return undefined;
+        patchRemixDraft(template.id, { slotImages: { [slotKey]: data.path } });
+        setSlotStates((prev) => {
+          const cur = prev[slotKey];
+          if (!cur || cur.file !== file) return prev;
+          return { ...prev, [slotKey]: { previewUrl: data.path, remoteUrl: data.path } };
+        });
+        releasePreview(slotKey);
+        return data.path as string;
+      } catch {
+        return undefined;
+      } finally {
+        if (slotUploadVersion.current[slotKey] === version) {
+          delete pendingSlotUploads.current[slotKey];
+        }
+      }
+    })();
+    pendingSlotUploads.current[slotKey] = uploadPromise;
   };
 
   const setSlotPresetImage = (slotKey: string, url: string, autoName?: string) => {
+    slotUploadVersion.current[slotKey] = (slotUploadVersion.current[slotKey] ?? 0) + 1;
+    delete pendingSlotUploads.current[slotKey];
     releasePreview(slotKey);
-    setSlotStates((prev) => {
-      return { ...prev, [slotKey]: { previewUrl: url, remoteUrl: url } };
+    setSlotStates((prev) => ({ ...prev, [slotKey]: { previewUrl: url, remoteUrl: url } }));
+    patchRemixDraft(template.id, {
+      slotImages: { [slotKey]: url },
+      ...(autoName && !productName.trim() ? { productName: autoName } : {}),
     });
     if (autoName && !productName.trim()) {
       setProductName(autoName);
@@ -188,12 +259,33 @@ export function TemplateRemixStudio({
   };
 
   const clearSlot = (slotKey: string) => {
+    slotUploadVersion.current[slotKey] = (slotUploadVersion.current[slotKey] ?? 0) + 1;
+    delete pendingSlotUploads.current[slotKey];
     releasePreview(slotKey);
     setSlotStates((prev) => {
       const next = { ...prev };
       delete next[slotKey];
       return next;
     });
+    patchRemixDraft(template.id, { slotImages: { [slotKey]: null } });
+  };
+
+  const handleResetDraft = () => {
+    for (const slot of template.slots) {
+      slotUploadVersion.current[slot.key] = (slotUploadVersion.current[slot.key] ?? 0) + 1;
+      delete pendingSlotUploads.current[slot.key];
+      releasePreview(slot.key);
+    }
+    resetRemixDraft(template.id);
+    setSlotStates(buildDefaultSlots());
+    setResolution(template.defaultResolution);
+    setDurationSec(template.durationSec);
+    setProductName("");
+    setSellingPoints("");
+    setCustomPrompt("");
+    setCustomRefVideoUrl(template.previewVideoUrl ?? "");
+    setResult(null);
+    setError("");
   };
 
   const handleUploadCustomRefVideo = async (file: File) => {
@@ -206,6 +298,7 @@ export function TemplateRemixStudio({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || t("uploadFailed"));
       setCustomRefVideoUrl(data.path);
+      patchRemixDraft(template.id, { customRefVideoUrl: data.path });
     } catch (err) {
       setError(err instanceof Error ? err.message : t("uploadFailed"));
     } finally {
@@ -217,6 +310,14 @@ export function TemplateRemixStudio({
   const resolveSlotUploads = async (projectId: string): Promise<Record<string, string | undefined>> => {
     const resolved: Record<string, string | undefined> = {};
     for (const slot of template.slots) {
+      const pending = pendingSlotUploads.current[slot.key];
+      if (pending) {
+        const persistedPath = await pending;
+        if (persistedPath) {
+          resolved[slot.key] = persistedPath;
+          continue;
+        }
+      }
       const state = slotStates[slot.key];
       if (!state) continue;
 
@@ -357,7 +458,9 @@ export function TemplateRemixStudio({
       if (!finalUrl) {
         throw new Error(t("generateNoVideo"));
       }
-      setResult({ url: finalUrl, projectId: project.id });
+      const nextResult = { url: finalUrl, projectId: project.id };
+      setResult(nextResult);
+      patchRemixDraft(template.id, { result: nextResult });
     } catch (err) {
       setError(err instanceof Error ? err.message : t("generateFailed"));
     } finally {
@@ -428,10 +531,17 @@ export function TemplateRemixStudio({
             </p>
           </div>
         </div>
-        <Button type="button" variant="secondary" size="sm" onClick={onSwitchTemplate}>
-          <RefreshCw size={14} className="mr-1.5" />
-          {t("switchTemplate")}
-        </Button>
+        <div className="flex items-center gap-2">
+          {savedDraft && (
+            <Button type="button" variant="ghost" size="sm" disabled={isGenerating} onClick={handleResetDraft}>
+              {t("resetDraft")}
+            </Button>
+          )}
+          <Button type="button" variant="secondary" size="sm" onClick={onSwitchTemplate}>
+            <RefreshCw size={14} className="mr-1.5" />
+            {t("switchTemplate")}
+          </Button>
+        </div>
       </div>
       )}
       {help && <p className="mb-3 rounded-xl bg-muted p-3 text-sm">{t("remixHelp")}</p>}
@@ -539,7 +649,11 @@ export function TemplateRemixStudio({
                 </label>
                 <Input
                   value={productName}
-                  onChange={(e) => setProductName(e.target.value)}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setProductName(v);
+                    patchRemixDraft(template.id, { productName: v });
+                  }}
                   placeholder={t("productNamePlaceholder")}
                 />
               </div>
@@ -549,7 +663,11 @@ export function TemplateRemixStudio({
                 </label>
                 <Input
                   value={sellingPoints}
-                  onChange={(e) => setSellingPoints(e.target.value)}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSellingPoints(v);
+                    patchRemixDraft(template.id, { sellingPoints: v });
+                  }}
                   placeholder={t("sellingPointsPlaceholder")}
                 />
               </div>
@@ -563,7 +681,11 @@ export function TemplateRemixStudio({
                     <Textarea
                       rows={4}
                       value={customPrompt || template.promptTemplate}
-                      onChange={(e) => setCustomPrompt(e.target.value)}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setCustomPrompt(v);
+                        patchRemixDraft(template.id, { customPrompt: v });
+                      }}
                       className="text-xs leading-relaxed"
                     />
                   </div>
@@ -728,7 +850,11 @@ export function TemplateRemixStudio({
           {mobile && (
             <div className={styles.mobileOptions}>
               <label>{t("durationLabel")}
-                <select value={durationSec} onChange={e => setDurationSec(Number(e.target.value))}>
+                <select value={durationSec} onChange={e => {
+                  const v = Number(e.target.value);
+                  setDurationSec(v);
+                  patchRemixDraft(template.id, { durationSec: v });
+                }}>
                   {[...new Set([8, 10, 12, 15, template.durationSec])].sort((a, b) => a - b).map(sec => (
                     <option key={sec} value={sec}>{sec}s</option>
                   ))}
@@ -737,6 +863,11 @@ export function TemplateRemixStudio({
               <button onClick={() => refVideoInputRef.current?.click()} disabled={uploadingRefVideo}>
                 <Upload size={14} />{uploadingRefVideo ? t("uploading") : t("replaceRefVideo")}
               </button>
+              {savedDraft && (
+                <button type="button" disabled={isGenerating} onClick={handleResetDraft}>
+                  {t("resetDraft")}
+                </button>
+              )}
             </div>
           )}
           {error && (
@@ -795,7 +926,11 @@ export function TemplateRemixStudio({
             <select
               aria-label={t("resolutionLabel")}
               value={resolution}
-              onChange={(e) => setResolution(e.target.value as TemplateResolution)}
+              onChange={(e) => {
+                const v = e.target.value as TemplateResolution;
+                setResolution(v);
+                patchRemixDraft(template.id, { resolution: v });
+              }}
               className={styles.selectPill}
             >
               <option value="480p">480P</option>
@@ -806,7 +941,11 @@ export function TemplateRemixStudio({
             {!mobile && <select
               aria-label={t("durationLabel")}
               value={durationSec}
-              onChange={(e) => setDurationSec(Number(e.target.value))}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setDurationSec(v);
+                patchRemixDraft(template.id, { durationSec: v });
+              }}
               className={styles.selectPill}
             >
               {[8, 10, 12, 15].map((sec) => (

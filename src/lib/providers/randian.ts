@@ -1,5 +1,6 @@
 import { BASE, ORIGIN } from "../randian";
 import { OpenAIProvider } from "./openai";
+import { downloadProviderVideo } from "./video-download";
 import type {
   ImageOptions,
   ProviderConfig,
@@ -14,6 +15,7 @@ interface Job {
   progress?: number;
   data?: Job;
   content?: Job;
+  metadata?: { url?: string };
   video_url?: string;
   url?: string;
   result_url?: string;
@@ -30,10 +32,18 @@ export class RandianProvider extends OpenAIProvider {
     return super.generateImage({ ...options, extra: undefined });
   }
   async submitVideoTask(o: VideoOptions) {
-    const ark = /^doubao-seedance/i.test(o.modelId);
+    const isSeedance = /^doubao-seedance/i.test(o.modelId);
+    // Ark v3 JSON rejects data: base64 URIs ("base64-encoded media is not supported").
+    // Route local base64 reference images through multipart POST /v1/videos instead.
+    const hasDataUriMedia = [
+      o.firstFrameUrl,
+      o.lastFrameUrl,
+      ...(o.referenceImageUrls || []),
+    ].some((u) => typeof u === "string" && /^data:/i.test(u));
+    const ark = isSeedance && !hasDataUriMedia;
     const duration = Math.round(o.duration || 6);
-    const width = o.width || 720,
-      height = o.height || 1280;
+    const width = Math.max(2, Math.round((o.width || 720) / 2) * 2),
+      height = Math.max(2, Math.round((o.height || 1280) / 2) * 2);
     const ratio = width === height ? "1:1" : width > height ? "16:9" : "9:16";
     const shortSide = Math.min(width, height);
     const resolution =
@@ -61,7 +71,7 @@ export class RandianProvider extends OpenAIProvider {
       );
     } else {
       if (
-        o.lastFrameUrl ||
+        (!isSeedance && o.lastFrameUrl) ||
         o.referenceAudioUrls?.length ||
         o.referenceVideoUrls?.length
       )
@@ -110,7 +120,17 @@ export class RandianProvider extends OpenAIProvider {
       };
     if (["succeeded", "completed", "success", "done"].includes(state || "")) {
       const url =
-        job.content?.video_url || job.video_url || job.url || job.result_url;
+        job.content?.video_url ||
+        job.video_url ||
+        job.url ||
+        job.result_url ||
+        job.metadata?.url ||
+        (!ark
+          ? await downloadProviderVideo(
+              `${this.config.baseUrl}/videos/${encodeURIComponent(id)}/content`,
+              this.getAuthHeaders(),
+            )
+          : undefined);
       if (!url) throw new Error("燃点任务已完成，但未返回视频地址");
       return {
         taskId,

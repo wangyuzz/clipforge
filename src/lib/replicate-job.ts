@@ -1,5 +1,5 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, rename, rm, stat } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -8,6 +8,7 @@ import { getDb } from "@/lib/db";
 import { aiTasks, compositions, projects } from "@/lib/db/schema";
 import { getDataDir } from "@/lib/paths";
 import { probeMedia } from "@/lib/media-probe";
+import { resolveUploadFilePath } from "@/lib/remote-image";
 import type { AIProvider, VideoOptions } from "@/lib/providers/types";
 import { ProviderError } from "@/lib/providers/base";
 
@@ -51,19 +52,24 @@ async function deliver(job: Job, resultUrl: string) {
   const target = join(dir, `replicate-${job.id}.mp4`);
   // Rename only complete, probed files into place. An interrupted download can be retried.
   if (!(await stat(target).catch(() => null))?.isFile()) {
-    if (!/^https?:\/\//i.test(resultUrl)) throw new Error("复刻结果没有可下载的视频地址");
-    const response = await fetch(resultUrl, { signal: AbortSignal.timeout(120000) });
-    if (!response.ok || !response.body) throw new DownloadError(response.status);
     await mkdir(dir, { recursive: true });
     const tmp = `${target}.${crypto.randomUUID()}.part`;
-    let bytes = 0;
     try {
-      await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), new Transform({
-        transform(chunk, _, done) {
-          bytes += chunk.length;
-          done(bytes > MAX_VIDEO ? new Error("复刻视频超过 200MB") : null, chunk);
-        },
-      }), createWriteStream(tmp, { flags: "wx" }));
+      const localPath = resolveUploadFilePath(resultUrl);
+      if (localPath) {
+        await copyFile(localPath, tmp);
+      } else {
+        if (!/^https?:\/\//i.test(resultUrl)) throw new Error("复刻结果没有可下载的视频地址");
+        const response = await fetch(resultUrl, { signal: AbortSignal.timeout(120000) });
+        if (!response.ok || !response.body) throw new DownloadError(response.status);
+        let bytes = 0;
+        await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), new Transform({
+          transform(chunk, _, done) {
+            bytes += chunk.length;
+            done(bytes > MAX_VIDEO ? new Error("复刻视频超过 200MB") : null, chunk);
+          },
+        }), createWriteStream(tmp, { flags: "wx" }));
+      }
       const meta = await probeMedia(tmp);
       if (!meta.duration || !meta.width || !meta.height) throw new Error("复刻结果不是可播放视频");
       try {
