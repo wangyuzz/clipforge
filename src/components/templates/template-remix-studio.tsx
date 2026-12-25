@@ -871,7 +871,7 @@ export function TemplateRemixStudio({
                   setDurationSec(v);
                   patchRemixDraft(template.id, { durationSec: v });
                 }}>
-                  {[...new Set([8, 10, 12, 15, template.durationSec])].sort((a, b) => a - b).map(sec => (
+                  {[...new Set([5, 8, 10, 12, 15, template.durationSec])].sort((a, b) => a - b).map(sec => (
                     <option key={sec} value={sec}>{sec}s</option>
                   ))}
                 </select>
@@ -964,7 +964,7 @@ export function TemplateRemixStudio({
               }}
               className={styles.selectPill}
             >
-              {[8, 10, 12, 15].map((sec) => (
+              {[5, 8, 10, 12, 15].map((sec) => (
                 <option key={sec} value={sec}>
                   {sec}s
                 </option>

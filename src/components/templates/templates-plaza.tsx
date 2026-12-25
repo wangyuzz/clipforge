@@ -44,12 +44,12 @@ const categories = {
   crossborder: ["跨境电商", "Cross-border"],
 } satisfies Record<InspirationCategoryId, string[]>;
 
-// Mix subjects and styles in the first rows. User imports and remote items keep priority.
+// Lead with the 6 flagship templates bundled with real 720p vertical sample videos.
 const featured = [
-  "hot-color-palette", "remix-tsunami-coming", "crossborder-foundation-ugc",
+  "hot-color-palette", "remix-super-absorbent", "remix-tsunami-coming",
+  "commerce-elevator-pose", "store-hotpot-tour", "crossborder-foundation-ugc",
   "womenswear-road-high-angle", "hot-wardrobe-carry", "beauty-skincare-ugc",
   "store-sichuan-bistro", "menswear-subway-look", "remix-louvre-down-jacket",
-  "beauty-body-butter", "commerce-scented-candle", "store-hotpot-tour",
 ];
 const order = new Map(BUILTIN_INSPIRATION_TEMPLATES.map((item) => {
   const index = featured.indexOf(item.id);

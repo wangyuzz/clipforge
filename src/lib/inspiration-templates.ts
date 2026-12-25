@@ -164,8 +164,8 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
     category: "hot",
     title: "配色展示",
     titleEn: "Color Palette OOTD",
-    subtitle: "穿搭色卡弹出+多角度展示，高点击率女装/单品配色模板",
-    subtitleEn: "Outfit showcase with soft color-swatch styling cues",
+    subtitle: "穿搭展示+右侧三色卡依次浮现+转身秀版型，高点击率女装/针织单品爆款模板",
+    subtitleEn: "Outfit showcase with 3 floating color-swatch cards & turn-around fit reveal",
     tags: ["服饰穿搭", "配色展示", "爆款带货", "种草"],
     tagsEn: ["Fashion", "Color Swatch", "Viral", "Seeding"],
     durationSec: 10,
@@ -174,11 +174,11 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
     posterPalette: ["#4c3a4f", "#8e6c88", "#c8d9b8"],
     posterEmoji: "🎨",
     promptTemplate:
-      "柔和自然室内居家背景，固定中景竖屏实拍。{{model}} 穿着 {{product}} 站在干净房门前，先自然比耶微笑，随后轻轻转身展示正面、侧面与下摆垂感细节，面料纹理和配色与参考图高度一致，整体氛围清新治愈、韩系温柔光影。",
+      "柔和明亮现代室内客厅自然光，固定中景 9:16 竖屏实拍。{{model}} 穿着 {{product}} 面向镜头自然微笑展示穿搭上身效果，随后画面右侧依次轻盈浮现三张柔和同色系配色卡片（如浅粉、米白、浅绿，纯色无文字），接着 {{model}} 优雅慢转身展示背部剪裁、版型与面料垂坠纹理。服装配色与参考图高度一致，配轻快清新的时尚背景音乐，全程无字幕无水印。",
     beatOutline: [
-      "0-3s 甜美开场定格展示整体配色比例",
-      "3-7s 慢转身+轻拉衣摆展现版型与面料细节",
-      "7-10s 贴近镜头微笑展示领口与色彩质感",
+      "0-3s 温馨室内自然光开场，正面展示穿搭上身比例与配色",
+      "3-7s 右侧依次浮现三张同款配色色卡，轻整理衣领衣摆强化多色可选",
+      "7-10s 优雅慢转身 360° 秀出修身版型与针织/面料垂感",
     ],
     slots: [
       {
@@ -187,7 +187,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
         labelEn: "Model",
         role: "actor_identity",
         required: false,
-        hint: "上传模特正面全身或半身照",
+        hint: "上传模特正面半身或全身照（留空则沿用默认风格）",
         hintEn: "Upload a front photo of the model",
       },
       {
@@ -196,7 +196,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
         labelEn: "Apparel / Item",
         role: "product_hero",
         required: true,
-        hint: "上传需要展示配色的衣服或单品图",
+        hint: "上传需要展示配色的开衫、连衣裙或上衣单品图",
         hintEn: "Upload the garment or item image",
       },
     ],
@@ -298,21 +298,21 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
     category: "remix",
     title: "超吸水",
     titleEn: "Super Absorbent Twist",
-    subtitle: "爆款搞笑反转短剧：危机时刻靠超强吸水力神反转，适配卫生巾/纸巾/抹布",
-    subtitleEn: "Viral comedy twist showcasing ultra-fast absorption power",
+    subtitle: "湖边夸张惊讶开场+整杯水实测秒吸不滴漏+竖大拇指收尾，适配卫生巾/纸巾/抹布",
+    subtitleEn: "Viral lakeside surprise opener + full-glass instant zero-leak absorption proof",
     tags: ["产品展示", "短剧带货", "日用品", "通用", "搞笑反转"],
     tagsEn: ["Product Showcase", "Short Drama", "Daily Goods", "Universal", "Comedy Twist"],
     durationSec: 15,
     aspectRatio: "9:16",
-    defaultResolution: "480p",
+    defaultResolution: "720p",
     posterPalette: ["#0f4c75", "#1b6ca8", "#3fc1c9"],
     posterEmoji: "💧",
     promptTemplate:
-      "写实短剧搞笑反转风格，15秒紧凑三幕结构。开场晴朗湖畔悬崖或高空吊篮惊险画面，{{male_lead}} 满脸惊恐大喊拉住 {{female_lead}} 的手；中段水浪/液体倾泻而下的危机瞬间，{{female_lead}} 淡定掏出 {{product}} 丢入水中，夸张视觉特效展现瞬间疯狂吸水锁水的震撼一幕；结尾 {{male_lead}} 瞪大双眼惊呆，镜头切至 {{product}} 干爽轻薄的清晰近景特写。全程人物五官服装与参考图高度一致，商品外观严禁变形，搭配戏剧性水流与惊喜音效。",
+      "写实短剧搞笑反转实测风格，15秒紧凑三幕结构，阳光湖畔自然实拍光影。开场 {{male_lead}} 对着镜头瞪大双眼、张嘴夸张惊讶并说出悬念开场台词（如有搭档 {{female_lead}} 可在一旁自然配合出镜）；中段镜头切至桌面近景特写，一整杯透明清水直接倾倒在 {{product}} 表面，水流瞬间被牢牢吸收锁住、完全不渗不滴漏，展现肉眼可见的超强吸水实测效果；结尾切回 {{male_lead}} 瞪大眼睛满脸不可思议、冲镜头高高竖起大拇指赞叹并说出收尾种草台词。全程人物五官服装与参考图高度一致，商品外观严禁变形，无字幕无水印。",
     beatOutline: [
-      "0-4s 悬念开场：男主惊恐表情+拉手险情瞬间抓住注意力",
-      "4-10s 神反转：女主拿出吸水产品，夸张呈现秒吸锁水奇观",
-      "10-15s 男主目瞪口呆+产品干爽特写强势转化",
+      "0-4s 湖边夸张惊讶开场+悬念中文口播，前 3 秒瞬间拉住停留",
+      "4-10s 整杯清水实测倒在产品表面，秒吸锁水不滴漏强视觉证明",
+      "10-15s 男主瞪眼竖大拇指惊叹赞美+干爽特写强势转化",
     ],
     slots: [
       {
@@ -330,8 +330,8 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
         labelEn: "Female Lead",
         role: "actor_secondary",
         required: false,
-        hint: "上传女主正面照或三视图（留空则由 AI 生成）",
-        hintEn: "Upload female actor turnaround/portrait (optional)",
+        hint: "可选，上传搭档人物照（如单人出镜可点 × 移除）",
+        hintEn: "Optional co-host portrait (click × for solo lead)",
       },
       {
         key: "product",
@@ -351,21 +351,21 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
     category: "remix",
     title: "海啸来袭",
     titleEn: "Tsunami Incoming",
-    subtitle: "海边淡定对比巨浪来袭，超强吸睛脑洞模版，适配饮品/防晒/防水商品",
-    subtitleEn: "Calm beach chat vs giant wave — viral hook for drinks & SPF",
+    subtitle: "海滩淡定喝饮品对比遮天巨浪逼近，结尾化作水花笑着举杯，适配饮品/防晒/户外单品",
+    subtitleEn: "Calm beach sip vs giant wave turning into sparkling spray & joyful toast",
     tags: ["创意反转", "饮品防晒", "视觉奇观", "带货模版"],
     tagsEn: ["Visual Twist", "Drinks & SPF", "Spectacle", "Remix"],
     durationSec: 15,
     aspectRatio: "9:16",
-    defaultResolution: "480p",
+    defaultResolution: "720p",
     posterPalette: ["#164e63", "#0e7490", "#d97706"],
     posterEmoji: "🌊",
     promptTemplate:
-      "电影级写实海滩野餐场景。两位好友 {{actor_a}} 和 {{actor_b}} 惬意坐在沙滩野餐垫上聊天，手边摆放着 {{product}}；背景海平面突然掀起遮天蔽日的巨浪缓缓逼近，而两人完全沉迷于享用/体验 {{product}} 的清爽质感，镜头先拉远呈现强烈反差，最后切回商品清晰特写，清凉光影与海浪轰鸣音效形成幽默反差。",
+      "电影级阳光棕榈沙滩实拍，15秒震撼反转结构。两位好友 {{actor_a}} 和 {{actor_b}} 惬意坐在海滩野餐垫上笑着聊天、手里拿着 {{product}}；中段身后碧蓝海面突然掀起遮天蔽日的巨浪缓缓逼近，而两人依旧淡定享受 {{product}} 形成强烈幽默反差；结尾巨浪在两人身后轰然化作漫天晶莹清凉的水花洒落，阳光闪烁，两人开怀大笑高举 {{product}} 碰杯定格。人物表情自然、商品外观清晰保真，配海浪与轻快夏日音效，全程无字幕无水印。",
     beatOutline: [
-      "0-4s 阳光海滩野餐闲聊，自然带出商品",
-      "4-10s 背景巨浪袭来与主角淡定享受形成极致反差",
-      "10-15s 特写定格商品清爽质感与品牌包装",
+      "0-5s 阳光棕榈沙滩淡定野餐闲聊，自然露出手中饮品/单品",
+      "5-10s 身后遮天巨浪逼近与两人淡定自若形成极致视觉反差",
+      "10-15s 巨浪化作漫天清凉水花洒落，两人大笑举杯/展示商品定格",
     ],
     slots: [
       {
@@ -383,7 +383,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
         labelEn: "Lead B",
         role: "actor_secondary",
         required: false,
-        hint: "可选，上传人物参考图",
+        hint: "可选，上传第二位人物参考图",
         hintEn: "Optional second character photo",
       },
       {
@@ -392,7 +392,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
         labelEn: "Product",
         role: "product_hero",
         required: true,
-        hint: "上传饮料、防晒霜、冲锋衣等商品图",
+        hint: "上传饮料、果汁、防晒霜、户外单品图",
         hintEn: "Upload drink, sunscreen, or outdoor gear photo",
       },
     ],
@@ -675,8 +675,8 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
     category: "commerce",
     title: "电梯摆拍",
     titleEn: "Elevator Mirror Chic",
-    subtitle: "金属质感电梯自拍氛围，低成本拍出高级穿搭/手机壳/配饰带货片",
-    subtitleEn: "Brushed-steel elevator mirror vibes for outfits & phone cases",
+    subtitle: "电梯对镜自拍+门开走出秀垂感，10 秒拍出高级通勤穿搭/配饰大片",
+    subtitleEn: "Brushed-steel elevator mirror pose + step-out drape walk for chic apparel",
     tags: ["AI带货视频", "电梯摆拍", "氛围感", "服饰配饰"],
     tagsEn: ["AI Commerce", "Elevator Chic", "Vibe", "Apparel"],
     durationSec: 10,
@@ -685,11 +685,11 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
     posterPalette: ["#27272a", "#52525b", "#a1a1aa"],
     posterEmoji: "🪞",
     promptTemplate:
-      "拉丝不锈钢金属电梯轿厢内，顶光柔和高级。{{model}} 站在电梯镜前自然举起手机对镜摆拍，重点展示身上的 {{product}}，微调站姿、轻捋发丝与侧身展现剪裁与细节，画面真实手机拍摄质感，冷调都市时尚氛围。",
+      "拉丝不锈钢现代高级电梯轿厢，冷调都市柔和顶光，10秒时尚穿搭实拍。开场 {{model}} 身穿/搭配 {{product}} 站在电梯镜前自然举起手机对镜摆拍，轻调站姿展示利落上身剪裁；中段电梯门缓缓打开，{{model}} 收起手机从容迈步走出轿厢，镜头平滑侧跟拍出服装下摆随步伐摇曳的高级垂坠质感；结尾回眸自信微笑定格。配时尚轻快都市背景音乐，全程无字幕无水印。",
     beatOutline: [
-      "0-3s 电梯门合上瞬间对镜定格，都市感拉满",
-      "3-7s 换角度微侧身展示单品版型与细节",
-      "7-10s 贴近镜面展示质感与整体氛围",
+      "0-4s 金属电梯内对镜自拍定格，都市冷调氛围拉满",
+      "4-7s 电梯门缓缓开启，自然走出轿厢展示全身比例与面料垂感",
+      "7-10s 走廊迈步侧跟收尾，利落高级感种草",
     ],
     slots: [
       {
@@ -707,7 +707,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
         labelEn: "Featured Product",
         role: "product_hero",
         required: true,
-        hint: "上传核心带货商品图",
+        hint: "上传核心带货穿搭、包袋或配饰图",
         hintEn: "Upload product image",
       },
     ],
@@ -1452,8 +1452,8 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
     category: "store_visit",
     title: "火锅店",
     titleEn: "Steaming Hotpot Tour",
-    subtitle: "进店引导+滚烫翻腾锅底+嫩肉下锅，沉浸式餐饮探店必用模版",
-    subtitleEn: "Walk-in tour with bubbling broth & fresh slices drop",
+    subtitle: "女主进店挥手+鸳鸯锅沸腾蒸汽特写+涮毛肚满足竖大拇指，沉浸式餐饮探店模板",
+    subtitleEn: "Warm walk-in wave + steaming hotpot close-up + tripe dip & thumbs-up",
     tags: ["AI探店视频", "火锅烧烤", "沉浸体验", "团购引流"],
     tagsEn: ["Store Visit", "Hotpot", "Immersive", "Local"],
     durationSec: 12,
@@ -1462,11 +1462,11 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
     posterPalette: ["#991b1b", "#ea580c", "#fde047"],
     posterEmoji: "🍲",
     promptTemplate:
-      "热闹温馨的火锅店实拍，热气氤氲充满食欲感。{{creator}} 站在店门口挥手引导入店，镜头跟随推向翻滚沸腾的锅底与满满一桌 {{dish}}，特写夹起鲜嫩食材入锅涮煮并裹满蘸料，声音饱满真实。",
+      "热闹暖光红灯笼中式火锅店实拍，12秒沉浸式探店短片。开场 {{creator}} 站在温馨店堂里冲镜头灿烂微笑挥手招揽；中段切至翻滚沸腾的红油清汤鸳鸯锅特写，热气氤氲扑面而来，筷子夹起鲜嫩 {{dish}} 入锅涮煮；结尾 {{creator}} 满足吃下鲜嫩食材、惊喜点头竖起大拇指推荐。配真实热闹餐厅氛围声与一句自然中文探店口播，全程无字幕无水印。",
     beatOutline: [
-      "0-3s 店门挥手带路，第一视角走进热闹大堂",
-      "3-8s 沸腾锅底+下菜涮煮特写激发食欲",
-      "8-12s 满桌菜品全景+引导领券",
+      "0-3s 暖光火锅店门口/桌边挥手笑迎，第一视角代入感拉满",
+      "3-7s 沸腾鸳鸯锅底蒸汽特写+夹起招牌菜入锅涮煮激发食欲",
+      "7-12s 满足试吃竖大拇指+真实餐厅氛围声与自然探店口播",
     ],
     slots: [
       {
@@ -1475,16 +1475,16 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
         labelEn: "Host",
         role: "actor_identity",
         required: false,
-        hint: "可选，上传达人照片",
+        hint: "可选，上传探店达人照片",
         hintEn: "Optional host photo",
       },
       {
         key: "dish",
-        label: "火锅锅底/菜品图",
+        label: "火锅锅底/招牌菜品",
         labelEn: "Hotpot / Platter",
         role: "product_hero",
         required: true,
-        hint: "上传锅底或拼盘菜品图",
+        hint: "上传锅底、毛肚、肥牛或餐饮拼盘图",
         hintEn: "Upload hotpot or dish photo",
       },
     ],
@@ -1585,45 +1585,45 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
     id: "crossborder-foundation-ugc",
     category: "crossborder",
     title: "粉底",
-    titleEn: "Foundation Shade TikTok UGC",
-    subtitle: "欧美美妆达人举瓶开场+秒遮瑕服帖特写，海外美妆爆品原生广告风",
-    subtitleEn: "Native TikTok beauty creator holding bottle + seamless blend",
-    tags: ["AI跨境电商", "海外美妆", "粉底底妆", "原生UGC"],
-    tagsEn: ["Cross-Border", "Beauty UGC", "Foundation", "TikTok"],
+    titleEn: "Luxury Foundation Macro Film",
+    subtitle: "石榴樱桃微距环绕+手背推开水光质地+柔光高级定格，大牌美妆/精华/底妆通用大片",
+    subtitleEn: "Macro pomegranate & cherry orbit + satin hand swatch + soft-glow packshot",
+    tags: ["AI跨境电商", "大牌美妆", "微距大片", "粉底底妆"],
+    tagsEn: ["Cross-Border", "Luxury Beauty", "Macro Film", "Foundation"],
     durationSec: 12,
     aspectRatio: "9:16",
     defaultResolution: "720p",
     posterPalette: ["#44291d", "#8d5b4c", "#e6ccb2"],
     posterEmoji: "💄",
     promptTemplate:
-      "Native vertical TikTok beauty review in soft ring-light bedroom setting. {{creator}} holds {{product}} right in front of the lens so the glass bottle and typography stay crystal clear, applies a drop to her cheek, and blends smoothly into a flawless satin finish with a genuine amazed smile.",
+      "高端奢华美妆商业广告微距实拍，12秒电影级镜头语言。开场 {{product}} 瓶身/软管稳稳立在晶莹剔透的红石榴籽与暗红樱桃之间，表面点缀细腻水珠，镜头缓慢丝滑微距环绕展现质感与光泽；中段切至暖光手背微距特写，指尖蘸取细腻丝滑的底妆/精华质地轻轻推开，呈现水润服帖的自然缎光肌感（参考 {{swatch}} 质地光泽）；结尾镜头回到 {{product}} 柔光梦幻定格特写。全程商品外观与包装严格保真，配高级轻奢氛围配乐，无字幕无水印。",
     beatOutline: [
-      "0-3s 举瓶聚焦遮半脸经典 TikTok 爆款开场",
-      "3-8s 点涂上脸推开展现丝滑服帖妆效",
-      "8-12s 自信近景妆容+产品定格",
+      "0-4s 石榴与樱桃间水珠微距环绕，拉满大牌高定质感",
+      "4-8s 手背指尖推开质地特写，直观呈现水润丝滑与自然光泽",
+      "8-12s 柔光静物定格商品本体，高级收尾促转化",
     ],
     slots: [
       {
-        key: "creator",
-        label: "欧美美妆博主",
-        labelEn: "Beauty Creator",
-        role: "actor_identity",
-        required: false,
-        hint: "可选，上传海外博主参考图",
-        hintEn: "Optional beauty creator photo",
-      },
-      {
         key: "product",
-        label: "粉底液/彩妆瓶",
-        labelEn: "Foundation / Makeup",
+        label: "粉底管/美妆单品",
+        labelEn: "Foundation / Beauty Product",
         role: "product_hero",
         required: true,
-        hint: "上传彩妆瓶身清晰图",
-        hintEn: "Upload foundation or makeup photo",
+        hint: "上传粉底液、口红、面霜或精华瓶身清晰图",
+        hintEn: "Upload foundation, serum, or makeup product photo",
+      },
+      {
+        key: "swatch",
+        label: "质地/涂抹参考图（可选）",
+        labelEn: "Texture Swatch (Optional)",
+        role: "scene_anchor",
+        required: false,
+        hint: "可选，上传膏体/手背试色质地参考图",
+        hintEn: "Optional cream/swatch texture reference",
       },
     ],
-    fallbackStyleType: "talking_head",
-    sourceAttribution: "liangdabiao/make-prompt-seedance2",
+    fallbackStyleType: "scenario",
+    sourceAttribution: "randianClip",
   },
   {
     id: "crossborder-skincare-review",
@@ -1729,7 +1729,10 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   "hot-color-palette": {
     coverUrl: "/templates/covers/hot-color-palette-preview.jpg",
     previewVideoUrl: "/templates/videos/hot-color-palette.mp4",
-    slotDefaults: { model: "/templates/covers/womenswear-walk-in.webp", product: "/templates/slots/slot-case1012-input.webp" },
+    slotDefaults: {
+      model: "/templates/covers/hot-color-palette-preview.jpg",
+      product: "/templates/slots/slot-palette-cardigan.jpg",
+    },
   },
   "hot-wardrobe-carry": {
     coverUrl: "/templates/covers/hot-wardrobe-carry.jpg",
@@ -1744,18 +1747,18 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
     coverUrl: "/templates/covers/remix-super-absorbent.jpg",
     previewVideoUrl: "/templates/videos/remix-super-absorbent.mp4",
     slotDefaults: {
-      male_lead: "/templates/slots/slot-male-turnaround.jpg",
+      male_lead: "/templates/covers/remix-super-absorbent.jpg",
       female_lead: "/templates/covers/womenswear-walk-in.webp",
-      product: "/examples/tissue.png",
+      product: "/templates/slots/slot-absorbent-demo.jpg",
     },
   },
   "remix-tsunami-coming": {
     coverUrl: "/templates/covers/remix-tsunami-coming.jpg",
     previewVideoUrl: "/templates/videos/remix-tsunami-coming.mp4",
     slotDefaults: {
-      actor_a: FEMALE_PORTRAIT,
-      actor_b: "/templates/slots/slot-male-turnaround.jpg",
-      product: "/templates/slots/slot-case1006-input.webp",
+      actor_a: "/templates/covers/remix-tsunami-coming.jpg",
+      actor_b: "/templates/covers/womenswear-walk-in.webp",
+      product: "/templates/slots/slot-tsunami-drink.jpg",
     },
   },
   "remix-turn-the-tide": {
@@ -1791,7 +1794,10 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   "commerce-elevator-pose": {
     coverUrl: "/templates/covers/commerce-elevator-pose.jpg",
     previewVideoUrl: "/templates/videos/commerce-elevator-pose.mp4",
-    slotDefaults: { model: FEMALE_PORTRAIT, product: "/templates/slots/slot-case1012-input.webp" },
+    slotDefaults: {
+      model: "/templates/covers/commerce-elevator-pose.jpg",
+      product: "/templates/slots/slot-elevator-outfit.jpg",
+    },
   },
   "commerce-daily-chemical": {
     coverUrl: "/templates/covers/commerce-daily-chemical.webp",
@@ -1866,7 +1872,10 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   "store-hotpot-tour": {
     coverUrl: "/templates/covers/store-hotpot-tour.jpg",
     previewVideoUrl: "/templates/videos/store-hotpot-tour.mp4",
-    slotDefaults: { creator: FEMALE_PORTRAIT, dish: "/templates/covers/store-hotpot-tour.jpg" },
+    slotDefaults: {
+      creator: "/templates/covers/store-hotpot-tour.jpg",
+      dish: "/templates/slots/slot-hotpot-dish.jpg",
+    },
   },
   "store-teahouse-story": {
     coverUrl: "/templates/covers/store-teahouse-story.webp",
@@ -1879,7 +1888,10 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   "crossborder-foundation-ugc": {
     coverUrl: "/templates/covers/crossborder-foundation-ugc.jpg",
     previewVideoUrl: "/templates/videos/crossborder-foundation-ugc.mp4",
-    slotDefaults: { creator: FEMALE_PORTRAIT, product: "/templates/covers/crossborder-foundation-ugc.jpg" },
+    slotDefaults: {
+      product: "/templates/covers/crossborder-foundation-ugc.jpg",
+      swatch: "/templates/slots/slot-foundation-swatch.jpg",
+    },
   },
   "crossborder-skincare-review": {
     coverUrl: "/templates/covers/crossborder-skincare-review.webp",
@@ -2010,6 +2022,7 @@ export function compileTemplatePrompt(
   if (points) {
     parts.push(`重点突出卖点：${points.slice(0, 140)}`);
   }
+  parts.push("画面纯净无字幕、无水印、无乱码文字，保持电影级自然光影与流畅镜头运动");
 
   return {
     prompt: parts.join("。").replace(/。。+/g, "。"),

@@ -80,9 +80,9 @@ export function MobileLibrary({ mobile, openAccess, templates, recentProjects, b
       {isHome && (
         <>
         <section className={styles.launch}>
-          <button className={styles.art} aria-label={t("playSample")} onClick={() => go("home", "preview", "womenswear-travel-vibe")}>
+          <button className={styles.art} aria-label={t("playSample")} onClick={() => go("home", "preview", "remix-tsunami-coming")}>
+            <Image src="/templates/covers/hot-color-palette-preview.jpg" width={100} height={136} alt="" />
             <Image src="/templates/covers/remix-tsunami-coming.jpg" width={100} height={136} alt="" />
-            <Image src="/templates/covers/womenswear-travel-vibe.webp" width={100} height={136} alt="" />
             <span><Play size={15} fill="currentColor" /></span>
           </button>
           <h1>{start("mobileHeadline")}</h1>
