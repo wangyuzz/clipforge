@@ -1,7 +1,7 @@
-import { redirect } from "next/navigation";
+import { TemplatesPlaza } from "@/components/templates/templates-plaza";
 
-// Home page redirects directly to the new "create-first" landing page at /start.
-// Capabilities of the old home (project list + entry cards) have been merged into /start: upload/one-liner dual entry, resume recent projects, product library/batch/settings entry.
+// Home page directly renders the Commerce Inspiration Templates Plaza so users
+// see all vertical commerce templates and one-click "Make Same Style" right on entry.
 export default function HomePage() {
-  redirect("/start");
+  return <TemplatesPlaza />;
 }

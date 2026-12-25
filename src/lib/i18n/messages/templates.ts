@@ -5,6 +5,8 @@ export const templates: NamespaceMessages = {
   zh: {
     pageTitle: "带货灵感广场",
     pageSubtitle: "按带货垂类挑选爆款模版，替换商品图或人物参考图即可一键做同款",
+    startCreating: "开始创作",
+    signInRandian: "登录燃点 AI",
     searchPlaceholder: "搜索模版、商品类目或标签…",
     importCustomTemplate: "导入爆款模版",
     categoryFilter: "模版分类筛选",
@@ -100,6 +102,8 @@ export const templates: NamespaceMessages = {
   en: {
     pageTitle: "Commerce Inspiration Plaza",
     pageSubtitle: "Pick a viral e-commerce template by vertical, swap your product or actor slots, and generate in one click",
+    startCreating: "Start Creating",
+    signInRandian: "Sign in to Randian AI",
     searchPlaceholder: "Search templates, categories, or tags…",
     importCustomTemplate: "Import Template",
     categoryFilter: "Template category filter",
