@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Corner badges overlap the phone navigation and preview actions.
+  devIndicators: false,
   // standalone output: next build additionally emits .next/standalone (minimal server.js + nft-traced dependency subset),
   // used by the Electron main process to fork-start the server without requiring npm install on the user's machine. Does not affect next dev.
   output: "standalone",

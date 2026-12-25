@@ -1,13 +1,13 @@
 "use client";
 
 /* eslint-disable @next/next/no-img-element */
-import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
-  ChevronRight,
+  Flame,
   Heart,
   Play,
-  Plus,
+  Clock3,
   Search,
   Sparkles,
   Trash2,
@@ -16,8 +16,10 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import type { MobileStudio } from "@/app/start/use-mobile-studio";
+import { MobileLibrary } from "./mobile-library";
+import { MobilePreview } from "./mobile-preview";
 import { TemplatePoster } from "@/components/templates/template-poster";
-import { TemplateRemixStudio } from "@/components/templates/template-remix-studio";
 import { CustomTemplateModal } from "@/components/templates/custom-template-modal";
 import {
   BUILTIN_INSPIRATION_TEMPLATES,
@@ -25,31 +27,71 @@ import {
   type InspirationCategoryId,
   type InspirationTemplate,
 } from "@/lib/inspiration-templates";
-import { formatQuotaYuan } from "@/lib/randian";
-import { useSettingsStore } from "@/lib/stores/settings-store";
 import { useLocale, useT } from "@/lib/i18n";
 import styles from "@/app/templates/templates-plaza.module.css";
 
 const FAVORITES_KEY = "clipforge_inspiration_favorites_v1";
 
-type FilterKey = "all" | "favorites" | InspirationCategoryId;
+const categories = {
+  hot: ["热门", "Trending"],
+  remix: ["创意反转", "Remix"],
+  drama: ["剧情短片", "Drama"],
+  commerce: ["商品展示", "Products"],
+  womenswear: ["女装", "Womenswear"],
+  menswear: ["男装", "Menswear"],
+  beauty: ["美妆护肤", "Beauty"],
+  store_visit: ["探店", "Store visits"],
+  crossborder: ["跨境电商", "Cross-border"],
+} satisfies Record<InspirationCategoryId, string[]>;
 
-export function TemplatesPlaza() {
+// Mix subjects and styles in the first rows. User imports and remote items keep priority.
+const featured = [
+  "hot-color-palette", "remix-tsunami-coming", "crossborder-foundation-ugc",
+  "womenswear-road-high-angle", "hot-wardrobe-carry", "beauty-skincare-ugc",
+  "store-sichuan-bistro", "menswear-subway-look", "remix-louvre-down-jacket",
+  "beauty-body-butter", "commerce-scented-candle", "store-hotpot-tour",
+];
+const order = new Map(BUILTIN_INSPIRATION_TEMPLATES.map((item) => {
+  const index = featured.indexOf(item.id);
+  return [item.id, index < 0 ? featured.length : index];
+}));
+
+type GalleryTab = "templates" | "favorites" | "recent" | "trends";
+
+interface TemplatesPlazaProps {
+  mobile: MobileStudio | null;
+  openAccess: () => void;
+  onRemix: (template: InspirationTemplate) => void;
+  recentProjects: React.ReactNode;
+  trends: React.ReactNode;
+}
+
+export function TemplatesPlaza({ mobile, openAccess, onRemix, recentProjects, trends }: TemplatesPlazaProps) {
   const t = useT("templates");
+  const start = useT("start");
   const locale = useLocale();
-  const account = useSettingsStore((s) => s.account);
-  const balance = formatQuotaYuan(account?.quota);
-
+  const [tab, setTab] = useState<GalleryTab>("templates");
+  const currentTab = tab === "trends" && !trends ? "templates" : tab;
+  const showGallery = currentTab === "templates" || currentTab === "favorites";
+  const [deleteError, setDeleteError] = useState(false);
   const [templates, setTemplates] = useState<InspirationTemplate[]>([
     ...BUILTIN_INSPIRATION_TEMPLATES,
   ]);
-  const [activeFilter, setActiveFilter] = useState<FilterKey>("all");
+  const [activeFilter, setActiveFilter] = useState<"all" | InspirationCategoryId>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [favorites, setFavorites] = useState<string[]>([]);
 
+  const filterBar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bar = filterBar.current;
+    const active = bar?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!bar || !active || bar.scrollWidth <= bar.clientWidth) return;
+    const delta = active.getBoundingClientRect().left - bar.getBoundingClientRect().left;
+    bar.scrollLeft += delta - (bar.clientWidth - active.offsetWidth) / 2;
+  }, [activeFilter, mobile?.section, showGallery, locale]);
+
   // Modal & Remix navigation states
   const [previewTemplate, setPreviewTemplate] = useState<InspirationTemplate | null>(null);
-  const [remixTemplate, setRemixTemplate] = useState<InspirationTemplate | null>(null);
   const [customModalOpen, setCustomModalOpen] = useState(false);
 
   // Load favorites from localStorage after mount (microtask avoids sync setState in effect)
@@ -62,7 +104,7 @@ export function TemplatesPlaza() {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) {
-            setFavorites(parsed.filter((id): id is string => typeof id === "string"));
+            setFavorites([...new Set(parsed.filter((id): id is string => typeof id === "string"))]);
           }
         }
       } catch {
@@ -94,47 +136,48 @@ export function TemplatesPlaza() {
     };
   }, []);
 
-  const toggleFavorite = (id: string, e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    setFavorites((prev) => {
-      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
-      try {
-        localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
+  const toggleFavorite = (id: string) => {
+    const next = favorites.includes(id) ? favorites.filter((x) => x !== id) : [...favorites, id];
+    setFavorites(next);
+    try {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
+    } catch {
+      // Favorites remain usable in memory if storage is blocked.
+    }
   };
 
-  const handleDeleteCustom = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleDeleteCustom = async (id: string, title: string) => {
+    if (!window.confirm(t("deleteConfirm", { title }))) return;
+    setDeleteError(false);
     try {
       const res = await fetch(`/api/templates?id=${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error();
       setTemplates((prev) => prev.filter((item) => item.id !== id));
-      if (previewTemplate?.id === id) setPreviewTemplate(null);
-      if (remixTemplate?.id === id) setRemixTemplate(null);
+      if (favorites.includes(id)) toggleFavorite(id);
     } catch {
-      /* ignore */
+      setDeleteError(true);
     }
   };
 
+  const resetFilters = () => {
+    setTab("templates");
+    setActiveFilter("all");
+    setSearchQuery("");
+  };
+  const emptyFavorites = !templates.some((item) => favorites.includes(item.id));
   const filteredTemplates = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return templates.filter((item) => {
-      if (activeFilter === "favorites" && !favorites.includes(item.id)) return false;
-      if (
-        activeFilter !== "all" &&
-        activeFilter !== "favorites" &&
-        item.category !== activeFilter
-      ) {
-        return false;
-      }
+    const matches = templates.filter((item) => {
+      if (currentTab === "favorites" && !favorites.includes(item.id)) return false;
+      if (activeFilter !== "all" && item.category !== activeFilter) return false;
       if (!q) return true;
+      const category = INSPIRATION_CATEGORIES.find((cat) => cat.id === item.category);
       const haystack = [
+        category?.title,
+        category?.titleEn,
+        ...categories[item.category],
         item.title,
         item.titleEn,
         item.subtitle,
@@ -146,231 +189,134 @@ export function TemplatesPlaza() {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [templates, activeFilter, favorites, searchQuery]);
+    if (activeFilter === "all" && !q) {
+      matches.sort((a, b) => (order.get(a.id) ?? -1) - (order.get(b.id) ?? -1));
+    }
+    return matches;
+  }, [templates, activeFilter, currentTab, favorites, searchQuery]);
 
   const renderCard = (item: InspirationTemplate) => {
     const isFav = favorites.includes(item.id);
     const title = locale === "en" ? item.titleEn : item.title;
     return (
-      <div
-        key={item.id}
-        role="button"
-        tabIndex={0}
-        onClick={() => setPreviewTemplate(item)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            setPreviewTemplate(item);
-          }
-        }}
-        className={styles.card}
-      >
+      <article key={item.id} className={styles.card}>
         <TemplatePoster template={item} locale={locale} />
-
-        <div className={styles.cardTopBadges}>
-          <span className={styles.badgeDark}>
-            {item.previewVideoUrl && <Play size={10} fill="currentColor" />}
-            {item.durationSec}s · {t("slotCountBadge", { count: item.slots.length })}
+        <button className={styles.previewButton} onClick={() => mobile ? mobile.go("discover", "preview", item.id) : setPreviewTemplate(item)} aria-label={title}>
+          <span className={styles.cardTitle}>{title}</span>
+          <span className={styles.cardMeta}>
+            {item.previewVideoUrl ? <Play size={12} fill="currentColor" /> : <Clock3 size={12} />}
+            {item.durationSec}s
+            <span>·</span>
+            <span className="truncate">{(locale === "en" ? item.tagsEn : item.tags)[0] || item.aspectRatio}</span>
           </span>
-          <div className="flex items-center gap-1">
-            {item.custom && (
-              <button
-                type="button"
-                aria-label={t("deleteCustom")}
-                onClick={(e) => void handleDeleteCustom(item.id, e)}
-                className={styles.favBtn}
-              >
-                <Trash2 size={13} />
-              </button>
-            )}
-            <button
-              type="button"
-              aria-label={isFav ? t("unfavorite") : t("favorite")}
-              onClick={(e) => toggleFavorite(item.id, e)}
-              className={styles.favBtn}
-            >
-              <Heart
-                size={13}
-                className={isFav ? "fill-rose-500 text-rose-500" : ""}
-              />
+        </button>
+        <div className={styles.cardActions}>
+          {item.custom && (
+            <button aria-label={t("deleteCustom")} onClick={() => void handleDeleteCustom(item.id, title)}>
+              <Trash2 size={15} />
             </button>
-          </div>
+          )}
+          <button aria-label={isFav ? t("unfavorite") : t("favorite")}
+            aria-pressed={isFav} onClick={() => toggleFavorite(item.id)}>
+            <Heart size={16} fill={isFav ? "currentColor" : "none"} />
+          </button>
         </div>
-
-        <div className={styles.cardScrim}>
-          <h3 className={styles.cardTitle}>{title}</h3>
-          <div className={styles.cardMeta}>
-            <span className="truncate">
-              {(locale === "en" ? item.tagsEn[0] : item.tags[0]) ?? ""}
-            </span>
-            <span>{item.defaultResolution.toUpperCase()}</span>
-          </div>
-        </div>
-      </div>
+      </article>
     );
   };
 
-  // Switch cleanly into the "做同款" Remix Studio view
-  if (remixTemplate) {
-    return (
-      <div className={styles.page}>
-        <div className={styles.container}>
-          <TemplateRemixStudio
-            key={remixTemplate.id}
-            template={remixTemplate}
-            onBack={() => setRemixTemplate(null)}
-            onSwitchTemplate={() => setRemixTemplate(null)}
-          />
+  const noFavorites = currentTab === "favorites" && emptyFavorites;
+  const selected = mobile?.id && templates.find((template) => template.id === mobile.id);
+  const gallery = (!mobile || mobile.section === "discover") && (
+    <section id="templates" className={styles.gallery} aria-label={t("pageTitle")}>
+      <div className={styles.topBar}>
+        <div className={styles.tabs}>
+          <button aria-pressed={currentTab === "templates"} onClick={resetFilters}>{t("pageTitle")}</button>
+          <button aria-pressed={currentTab === "favorites"} onClick={() => {
+            resetFilters();
+            setTab("favorites");
+          }}>{t("filterFavorites")}</button>
+          {!mobile && <button aria-pressed={currentTab === "recent"} onClick={() => setTab("recent")}>{start("recentLabel")}</button>}
+          {trends && <button aria-pressed={currentTab === "trends"} onClick={() => setTab("trends")}>{start("trendsLabel")}</button>}
         </div>
-      </div>
-    );
-  }
-
-  const showShelves = activeFilter === "all" && !searchQuery.trim();
-
-  return (
-    <div className={styles.page}>
-      <div className={styles.container}>
-        {/* Top Bar */}
-        <div className={styles.topBar}>
-          <div className={styles.titleGroup}>
-            <div>
-              <h1 className={styles.title}>{t("pageTitle")}</h1>
-              <p className={styles.subtitle}>{t("pageSubtitle")}</p>
-            </div>
-            <Link href="/start" className={styles.startCreateBtn}>
-              <Plus size={15} />
-              {t("startCreating")}
-            </Link>
-          </div>
-
+        {showGallery && (
           <div className={styles.actions}>
-            <div className={styles.searchWrap}>
-              <Search size={15} className={styles.searchIcon} />
+            <label className={styles.search}>
+              <Search size={16} />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label={t("searchPlaceholder")}
                 placeholder={t("searchPlaceholder")}
-                className={styles.searchInput}
               />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setCustomModalOpen(true)}
-              className={styles.createBtn}
-            >
-              <Upload size={14} />
-              {t("importCustomTemplate")}
+            </label>
+            <button onClick={() => setCustomModalOpen(true)} className={styles.importButton}>
+              <Upload size={15} />{t("importCustomTemplate")}
             </button>
-
-            <Link href="/settings?tab=providers" className={styles.accountChip}>
-              <img src="/randian-logo.png" width={18} height={18} alt="" />
-              <span>{account?.name || t("signInRandian")}</span>
-              {balance && <strong>{balance}</strong>}
-            </Link>
-          </div>
-        </div>
-
-        {/* Category Pills */}
-        <div className={styles.pills} role="tablist" aria-label={t("categoryFilter")}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeFilter === "all"}
-            onClick={() => setActiveFilter("all")}
-            className={`${styles.pill} ${activeFilter === "all" ? styles.pillActive : ""}`}
-          >
-            {t("filterAll")} ({templates.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeFilter === "favorites"}
-            onClick={() => setActiveFilter("favorites")}
-            className={`${styles.pill} ${activeFilter === "favorites" ? styles.pillActive : ""}`}
-          >
-            <Heart size={12} />
-            {t("filterFavorites")} ({favorites.length})
-          </button>
-          {INSPIRATION_CATEGORIES.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              role="tab"
-              aria-selected={activeFilter === cat.id}
-              onClick={() => setActiveFilter(cat.id)}
-              className={`${styles.pill} ${activeFilter === cat.id ? styles.pillActive : ""}`}
-            >
-              {cat.badge && <span>{cat.badge}</span>}
-              {locale === "en" ? cat.titleEn : cat.title}
-            </button>
-          ))}
-        </div>
-
-        {/* Horizontal Category Shelves OR Filtered Grid */}
-        {showShelves ? (
-          <div className={styles.shelves}>
-            {INSPIRATION_CATEGORIES.map((cat) => {
-              const items = templates.filter((item) => item.category === cat.id);
-              if (items.length === 0) return null;
-              return (
-                <section key={cat.id}>
-                  <div className={styles.shelfHeader}>
-                    <h2 className={styles.shelfTitle}>
-                      {cat.badge && <span>{cat.badge}</span>}
-                      <span>{locale === "en" ? cat.titleEn : cat.title}</span>
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setActiveFilter(cat.id)}
-                      className={styles.shelfMore}
-                    >
-                      {t("viewAll")}
-                      <ChevronRight size={14} />
-                    </button>
-                  </div>
-                  <div className={styles.shelfRail}>{items.map(renderCard)}</div>
-                </section>
-              );
-            })}
-          </div>
-        ) : filteredTemplates.length > 0 ? (
-          <div className={styles.grid}>{filteredTemplates.map(renderCard)}</div>
-        ) : (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border py-16 text-center">
-            <Sparkles size={28} className="mb-3 text-muted-foreground" />
-            <p className="text-sm font-medium">{t("emptyResult")}</p>
-            <p className="mt-1 text-xs text-muted-foreground">{t("emptyResultHint")}</p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="mt-4"
-              onClick={() => {
-                setActiveFilter("all");
-                setSearchQuery("");
-              }}
-            >
-              {t("resetFilters")}
-            </Button>
           </div>
         )}
       </div>
 
-      {/* Template Preview Modal */}
-      {previewTemplate && (
-        <div
-          className={styles.modalBackdrop}
-          role="dialog"
-          aria-modal="true"
-          aria-label={locale === "en" ? previewTemplate.titleEn : previewTemplate.title}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPreviewTemplate(null);
+      {currentTab === "recent" && recentProjects}
+      {currentTab === "trends" && trends}
+      {showGallery && (
+        <>
+          <div ref={filterBar} className={styles.filters} role="group" aria-label={t("categoryFilter")}>
+            <button aria-pressed={activeFilter === "all"} onClick={() => setActiveFilter("all")}>
+              {t("filterAll")}
+            </button>
+            {INSPIRATION_CATEGORIES.map((cat) => (
+              <button key={cat.id} aria-pressed={activeFilter === cat.id} onClick={() => setActiveFilter(cat.id)}>
+                {cat.id === "hot" && <Flame size={15} fill="currentColor" />}
+                {categories[cat.id][locale === "zh" ? 0 : 1]}
+              </button>
+            ))}
+          </div>
+          {deleteError && <p role="alert" className="mb-3 text-sm text-destructive">{t("deleteFailed")}</p>}
+          {filteredTemplates.length ? (
+            <div className={styles.grid}>{filteredTemplates.map(renderCard)}</div>
+          ) : (
+            <div className="flex flex-col items-center py-16 text-center">
+              {noFavorites ? <Heart size={26} /> : <Search size={26} />}
+              <p className="mt-3 text-sm font-medium">{t(noFavorites ? "emptyFavorites" : "emptyResult")}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{t(noFavorites ? "emptyFavoritesHint" : "emptyResultHint")}</p>
+              <Button variant="outline" size="sm" className="mt-4" onClick={resetFilters}>
+                {noFavorites ? t("pageTitle") : t("resetFilters")}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+
+    </section>
+  );
+
+  return (
+    <>
+      {mobile ? (
+        <MobileLibrary
+          mobile={mobile}
+          openAccess={openAccess}
+          templates={templates}
+          recentProjects={recentProjects}
+          browse={(filter) => {
+            setTab(filter === "favorites" ? "favorites" : "templates");
+            setActiveFilter(filter && filter !== "favorites" ? filter : "all");
+            setSearchQuery("");
+            mobile.go("discover");
           }}
         >
-          <div className={styles.previewDialog}>
+          {gallery}
+        </MobileLibrary>
+      ) : gallery}
+      {mobile && selected && (
+        <MobilePreview key={mobile.layer + selected.id} mobile={mobile} template={selected}
+          favorite={favorites.includes(selected.id)} onFavorite={() => toggleFavorite(selected.id)} />
+      )}
+      {previewTemplate && (
+        <Dialog open onOpenChange={(open) => { if (!open) setPreviewTemplate(null); }}>
+          <DialogContent showCloseButton={false} className={`${styles.previewDialog} gap-0 p-0 sm:max-w-[900px]`}>
             {/* Left: 9:16 Stage */}
             <div className={styles.previewStage}>
               <div className={styles.previewMediaFill}>
@@ -382,7 +328,7 @@ export function TemplatesPlaza() {
                 />
               </div>
 
-              <div className={styles.previewStageOverlay}>
+              {!previewTemplate.previewVideoUrl && <div className={styles.previewStageOverlay}>
                 <div className={styles.tagRow}>
                   {(locale === "en" ? previewTemplate.tagsEn : previewTemplate.tags).map((tag) => (
                     <span key={tag} className={styles.stageTag}>
@@ -417,7 +363,7 @@ export function TemplatesPlaza() {
                     ))}
                   </div>
                 </div>
-              </div>
+              </div>}
             </div>
 
             {/* Right: Structure, Slots & "做同款" CTA */}
@@ -425,9 +371,9 @@ export function TemplatesPlaza() {
               <div className={styles.previewDetailBody}>
                 <div className="mb-4 flex items-start justify-between gap-2">
                   <div>
-                    <h3 className="text-base font-bold">
+                    <DialogTitle className="text-lg font-bold">
                       {locale === "en" ? previewTemplate.titleEn : previewTemplate.title}
-                    </h3>
+                    </DialogTitle>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                       {locale === "en" ? previewTemplate.subtitleEn : previewTemplate.subtitle}
                     </p>
@@ -505,9 +451,9 @@ export function TemplatesPlaza() {
                   onClick={() => {
                     const picked = previewTemplate;
                     setPreviewTemplate(null);
-                    setRemixTemplate(picked);
+                    onRemix(picked);
                   }}
-                  className={styles.ctaMint}
+                  className={styles.remixButton}
                 >
                   <Sparkles size={16} />
                   {t("makeSameStyle")}
@@ -531,8 +477,8 @@ export function TemplatesPlaza() {
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* Custom Template Creation / Import Modal */}
@@ -540,9 +486,10 @@ export function TemplatesPlaza() {
         open={customModalOpen}
         onClose={() => setCustomModalOpen(false)}
         onCreated={(created) => {
+          resetFilters();
           setTemplates((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
         }}
       />
-    </div>
+    </>
   );
 }

@@ -32,6 +32,21 @@ describe("transcript render invocation", () => {
     expect(invocation.outputArgs.at(-1)).toBe("/output.mp4");
   });
 
+  it("preserves drive letters and filter separators in subtitle and font paths", () => {
+    const invocation = buildTranscriptRenderInvocation({
+      inputPath: "input.mp4",
+      outputPath: "output.mp4",
+      keepRanges: [{ start: 0, end: 1 }],
+      hasAudio: false,
+      subtitlePath: "D:\\my videos\\clip[1],2.ass",
+      fontDirectory: "C:\\Windows\\Fonts",
+      duration: 1,
+    });
+    expect(invocation.filterComplex).toContain(
+      "subtitles='D\\:/my videos/clip[1],2.ass':fontsdir='C\\:/Windows/Fonts'",
+    );
+  });
+
   it("does not map an audio stream for silent sources", () => {
     const invocation = buildTranscriptRenderInvocation({
       inputPath: "/source.mp4",

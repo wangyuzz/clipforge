@@ -1,5 +1,5 @@
 import { RandianSession } from "@/components/randian-account";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 // self-hosted Geist via the official npm package (same --font-geist-* variables) — a build-time fetch
 // from Google Fonts is a network dependency that intermittently breaks CI release builds
 import { GeistSans } from "geist/font/sans";
@@ -10,6 +10,8 @@ import { AppShell } from "@/components/app-shell";
 
 const geistSans = GeistSans;
 const geistMono = GeistMono;
+
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 
 export const metadata: Metadata = {
   // Title/description are bilingual (Chinese first): prioritize domestic traffic while covering overseas search indexing

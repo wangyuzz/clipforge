@@ -13,7 +13,7 @@ import {
   type TemplateSlotRole,
 } from "@/lib/inspiration-templates";
 import { useLocale, useT } from "@/lib/i18n";
-import styles from "@/app/templates/templates-plaza.module.css";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
 interface DraftSlot {
   key: string;
@@ -155,22 +155,14 @@ export function CustomTemplateModal({
   };
 
   return (
-    <div
-      className={styles.modalBackdrop}
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("customModalTitle")}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-2xl">
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent showCloseButton={false} className="block max-h-[90dvh] overflow-y-auto rounded-2xl p-5 sm:max-w-2xl">
         <div className="mb-5 flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-bold flex items-center gap-2">
+            <DialogTitle className="text-lg font-bold flex items-center gap-2">
               <Sparkles size={18} />
               {t("customModalTitle")}
-            </h2>
+            </DialogTitle>
             <p className="text-xs text-muted-foreground mt-0.5">{t("customModalDesc")}</p>
           </div>
           <button
@@ -414,7 +406,7 @@ export function CustomTemplateModal({
             </Button>
           </div>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -3,7 +3,7 @@ import { getDataDir } from "@/lib/paths";
 import { ffmpegBin } from "@/lib/ffmpeg-path";
 import { mkdir, writeFile, rm } from "fs/promises";
 import { existsSync } from "fs";
-import { TRANSITIONS, type TransitionMode } from "./transitions";
+import type { TransitionMode } from "./transitions";
 import { MOTIONS, DEFAULT_MOTION } from "./motions";
 import { safeEncodeParams } from "@/lib/compose-presets";
 import { createLimiter, type Limiter } from "@/lib/concurrency";
@@ -61,6 +61,14 @@ function escapeDrawText(text: string): string {
 /** Escape a path for the subtitles/ass filter: backslash → forward slash, escape colons (Windows drive letters) and single quotes to avoid breaking the filtergraph */
 export function escapeSubtitlesPath(p: string): string {
   return p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+}
+
+// FFmpeg parses the filtergraph before parsing option values. Quote the
+// escaped path so the first pass preserves the backslash before a drive colon.
+export function subtitleFilterPath(path: string): string {
+  const escaped = escapeSubtitlesPath(path);
+  if (/^[\w./-]+$/.test(escaped)) return escaped;
+  return `'${escaped.replace(/'/g, "'\\''")}'`;
 }
 
 /** drawtext filter options (text/fontFile are escaped internally, so new overlays can't miss escaping — an audit once caught a bug caused by using the wrong escaper for font paths) */
@@ -687,8 +695,8 @@ function assembleComposeGraph(config: ComposeConfig): ComposeGraph {
     const subtitleStream = `sub_out`;
     const fontFile = config.subtitle.fontFile ?? resolveChineseFontFile();
     // fontsdir points to the directory containing the Chinese font so that libass can locate it on Linux (no CoreText)
-    const fontsdirArg = fontFile ? `:fontsdir=${escapeSubtitlesPath(dirname(fontFile))}` : "";
-    filterParts.push(`[${currentVideoStream}]subtitles=${escapeSubtitlesPath(config.subtitle.karaokeAssPath)}${fontsdirArg}[${subtitleStream}]`);
+    const fontsdirArg = fontFile ? `:fontsdir=${subtitleFilterPath(dirname(fontFile))}` : "";
+    filterParts.push(`[${currentVideoStream}]subtitles=${subtitleFilterPath(config.subtitle.karaokeAssPath)}${fontsdirArg}[${subtitleStream}]`);
     currentVideoStream = subtitleStream;
   } else if (config.subtitle?.texts.length) {
     const subtitleStream = `sub_out`;

@@ -6,16 +6,18 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  ChevronLeft,
+  CircleHelp,
   ChevronDown,
   ChevronUp,
-  Coins,
+  Sparkles,
   Download,
   ExternalLink,
   Film,
   ImagePlus,
   Loader2,
   RefreshCw,
-  Settings,
+  Settings2,
   Upload,
   Wand2,
   X,
@@ -27,15 +29,13 @@ import { Badge } from "@/components/ui/badge";
 import { TemplatePoster } from "@/components/templates/template-poster";
 import {
   compileTemplatePrompt,
-  estimateTemplateCost,
   isR2VCapableModel,
   resolutionDimensions,
-  scoreR2VModel,
   type InspirationTemplate,
   type TemplateResolution,
 } from "@/lib/inspiration-templates";
-import { referenceModelFor } from "@/lib/replicate-plan";
-import { mergeCustomModels } from "@/lib/gen-params";
+import { ModelAccessDialog } from "@/components/creation-models";
+import { formatQuotaYuan } from "@/lib/randian";
 import { isProviderReady, useSettingsStore } from "@/lib/stores/settings-store";
 import { useProductLibraryStore } from "@/lib/stores/product-library-store";
 import { useCharacterStore } from "@/lib/stores/project-store";
@@ -48,15 +48,8 @@ interface SlotState {
   remoteUrl?: string;
 }
 
-interface VideoModelOption {
-  provider: string;
-  model: string;
-  label: string;
-  apiKey: string;
-  baseUrl?: string;
-}
-
 interface TemplateRemixStudioProps {
+  mobile?: boolean;
   template: InspirationTemplate;
   onBack: () => void;
   onSwitchTemplate: () => void;
@@ -70,14 +63,20 @@ function formatClock(sec: number): string {
 }
 
 export function TemplateRemixStudio({
+  mobile = false,
   template,
   onBack,
   onSwitchTemplate,
 }: TemplateRemixStudioProps) {
   const t = useT("templates");
   const locale = useLocale();
+  const common = useT("common");
+  const [help, setHelp] = useState(false);
   const router = useRouter();
-  const { providers, defaultVideoModel, customModels, account } = useSettingsStore();
+  const { providers, defaultVideoModel, setDefaultVideoModel, account } = useSettingsStore();
+  const [accessOpen, setAccessOpen] = useState(false);
+  const start = useT("start");
+  const token = account?.tokens.find(item => item.id === account.selected);
   const { products } = useProductLibraryStore();
   const { characters } = useCharacterStore();
 
@@ -103,10 +102,6 @@ export function TemplateRemixStudio({
   const [customRefVideoUrl, setCustomRefVideoUrl] = useState(template.previewVideoUrl ?? "");
   const [showAdvanced, setShowAdvanced] = useState(false);
 
-  const [modelOptions, setModelOptions] = useState<VideoModelOption[]>([]);
-  const [selectedModelKey, setSelectedModelKey] = useState("");
-  const [loadingModels, setLoadingModels] = useState(true);
-
   const [isGenerating, setIsGenerating] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [error, setError] = useState("");
@@ -116,103 +111,24 @@ export function TemplateRemixStudio({
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const refVideoInputRef = useRef<HTMLInputElement>(null);
 
-  // Discover available R2V-capable models across configured providers
-  useEffect(() => {
-    let cancelled = false;
-    const enabled = Object.entries(providers)
-      .filter(([name, p]) => isProviderReady(name, p))
-      .map(([name, p]) => ({ name, apiKey: p.apiKey, baseUrl: p.baseUrl }));
-
-    (async () => {
-      if (enabled.length === 0) {
-        if (!cancelled) {
-          setModelOptions([]);
-          setSelectedModelKey("");
-          setLoadingModels(false);
-        }
-        return;
-      }
-      if (!cancelled) setLoadingModels(true);
-      try {
-        const res = await fetch("/api/ai/models", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ providers: enabled, mediaType: "video" }),
-        });
-        const data = res.ok ? await res.json().catch(() => ({})) : {};
-        const merged = mergeCustomModels(
-          data.models ?? [],
-          customModels,
-          "video",
-          new Set(enabled.map((e) => e.name)),
-        );
-
-        const options: VideoModelOption[] = [];
-        const seen = new Set<string>();
-        const pushOpt = (providerName: string, rawModelId: string, displayName?: string) => {
-          const prov = enabled.find((e) => e.name === providerName);
-          if (!prov) return;
-          const mapped = referenceModelFor(rawModelId) ?? rawModelId;
-          if (!isR2VCapableModel(mapped)) return;
-          const key = `${providerName}::${mapped}`;
-          if (seen.has(key)) return;
-          seen.add(key);
-          options.push({
-            provider: providerName,
-            model: mapped,
-            label: displayName ? `${displayName} (${providerName})` : `${mapped} (${providerName})`,
-            apiKey: prov.apiKey,
-            baseUrl: prov.baseUrl,
-          });
-        };
-
-        for (const m of merged) {
-          pushOpt(m.provider, m.id, m.name);
-        }
-        // Fallback: include randian catalog video models if API discovery returned subset
-        if (account?.catalog?.video && enabled.some((e) => e.name === "randian")) {
-          for (const id of account.catalog.video) {
-            pushOpt("randian", id, id);
-          }
-        }
-        // Also ensure defaultVideoModel is included if R2V capable
-        if (defaultVideoModel) {
-          const match = merged.find((m) => m.id === defaultVideoModel);
-          if (match) pushOpt(match.provider, match.id, match.name);
-        }
-
-        options.sort((a, b) => scoreR2VModel(b.model) - scoreR2VModel(a.model));
-        if (cancelled) return;
-        setModelOptions(options);
-        setSelectedModelKey((prev) => {
-          if (prev && options.some((o) => `${o.provider}::${o.model}` === prev)) return prev;
-          return options[0] ? `${options[0].provider}::${options[0].model}` : "";
-        });
-      } catch {
-        if (!cancelled) setModelOptions([]);
-      } finally {
-        if (!cancelled) setLoadingModels(false);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [providers, customModels, defaultVideoModel, account]);
-
-  const activeModel = useMemo(
-    () => modelOptions.find((o) => `${o.provider}::${o.model}` === selectedModelKey) ?? null,
-    [modelOptions, selectedModelKey],
-  );
-
-  const canAttachRefVideo = useMemo(() => {
-    const url = customRefVideoUrl.trim();
-    if (!url) return false;
-    if (/^https?:\/\//i.test(url)) return true;
-    // Local /api/files/... reference videos can be auto-uploaded by providers implementing uploadLocalMedia (Atlas)
-    if (url.startsWith("/api/files/") && activeModel?.provider === "atlas") return true;
-    return false;
-  }, [customRefVideoUrl, activeModel]);
+  // /api/ai/video authorizes exact IDs against the selected Randian token.
+  // Never synthesize a sibling endpoint or substitute a different paid model.
+  const modelOptions = account?.selected ? account.catalog.video.filter(isR2VCapableModel) : [];
+  const activeModel = modelOptions.includes(defaultVideoModel) && isProviderReady("randian", providers.randian)
+    ? { provider: "randian", model: defaultVideoModel, apiKey: providers.randian.apiKey, baseUrl: providers.randian.baseUrl }
+    : null;
+  const canAttachRefVideo =
+    Boolean(activeModel && /^doubao-seedance/i.test(activeModel.model)) &&
+    /^https?:\/\//i.test(customRefVideoUrl.trim());
+  const chooseModel = () => {
+    if (!modelOptions.length) setAccessOpen(true);
+    else {
+      const picker = videoSelect.current;
+      picker?.scrollIntoView({ block: "center" });
+      picker?.focus();
+    }
+  };
+  const videoSelect = useRef<HTMLSelectElement>(null);
 
   const compiled = useMemo(() => {
     const map: Record<string, string | undefined> = {};
@@ -229,11 +145,6 @@ export function TemplateRemixStudio({
     });
   }, [template, slotStates, productName, sellingPoints, customPrompt, customRefVideoUrl, canAttachRefVideo]);
 
-  const cost = useMemo(
-    () => estimateTemplateCost(durationSec, resolution),
-    [durationSec, resolution],
-  );
-
   const missingRequiredSlots = useMemo(
     () =>
       template.slots.filter((slot) => {
@@ -244,19 +155,31 @@ export function TemplateRemixStudio({
     [template.slots, slotStates],
   );
 
+  // Large camera uploads should be released when a slot is replaced or the editor closes.
+  const previews = useRef(new Map<string, string>());
+  useEffect(() => {
+    const urls = previews.current;
+    return () => urls.forEach((url) => URL.revokeObjectURL(url));
+  }, []);
+
+  const releasePreview = (key: string) => {
+    const url = previews.current.get(key);
+    if (url) URL.revokeObjectURL(url);
+    previews.current.delete(key);
+  };
+
   const setSlotFile = (slotKey: string, file: File) => {
+    releasePreview(slotKey);
     const url = URL.createObjectURL(file);
+    previews.current.set(slotKey, url);
     setSlotStates((prev) => {
-      const old = prev[slotKey];
-      if (old?.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(old.previewUrl);
       return { ...prev, [slotKey]: { file, previewUrl: url } };
     });
   };
 
   const setSlotPresetImage = (slotKey: string, url: string, autoName?: string) => {
+    releasePreview(slotKey);
     setSlotStates((prev) => {
-      const old = prev[slotKey];
-      if (old?.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(old.previewUrl);
       return { ...prev, [slotKey]: { previewUrl: url, remoteUrl: url } };
     });
     if (autoName && !productName.trim()) {
@@ -265,9 +188,8 @@ export function TemplateRemixStudio({
   };
 
   const clearSlot = (slotKey: string) => {
+    releasePreview(slotKey);
     setSlotStates((prev) => {
-      const old = prev[slotKey];
-      if (old?.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(old.previewUrl);
       const next = { ...prev };
       delete next[slotKey];
       return next;
@@ -320,7 +242,7 @@ export function TemplateRemixStudio({
 
       // Local static asset (e.g. /examples/tissue.png) or blob URL -> fetch & upload into project folder
       const imgRes = await fetch(rawUrl);
-      if (!imgRes.ok) continue;
+      if (!imgRes.ok) throw new Error(t("uploadFailed"));
       const blob = await imgRes.blob();
       const ext = blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : "jpg";
       const file = new File([blob], `${slot.key}.${ext}`, { type: blob.type || "image/png" });
@@ -329,9 +251,8 @@ export function TemplateRemixStudio({
       fd.append("files", file);
       const up = await fetch("/api/upload", { method: "POST", body: fd });
       const upData = await up.json().catch(() => ({}));
-      if (up.ok && upData.paths?.[0]) {
-        resolved[slot.key] = upData.paths[0];
-      }
+      if (!up.ok || !upData.paths?.[0]) throw new Error(upData.error || t("uploadFailed"));
+      resolved[slot.key] = upData.paths[0];
     }
     return resolved;
   };
@@ -481,8 +402,17 @@ export function TemplateRemixStudio({
   };
 
   return (
-    <div>
-      {/* Header matching Screenshot 3 */}
+    <div className={mobile ? styles.mobileStudio : undefined}>
+      <ModelAccessDialog open={accessOpen} onClose={() => setAccessOpen(false)} />
+      {mobile ? (
+        <header className={styles.mobileHeader}>
+          <button aria-label={common("back")} onClick={onBack}><ChevronLeft /></button>
+          <h1>{t("remixHeaderTitle")}</h1>
+          <button aria-label={t("templateInfo")} aria-expanded={help} onClick={() => setHelp(!help)}>
+            <CircleHelp size={19} />
+          </button>
+        </header>
+      ) : (
       <div className={styles.remixHeader}>
         <div className="flex items-center gap-3">
           <Button type="button" variant="outline" size="sm" onClick={onBack}>
@@ -503,7 +433,27 @@ export function TemplateRemixStudio({
           {t("switchTemplate")}
         </Button>
       </div>
-
+      )}
+      {help && <p className="mb-3 rounded-xl bg-muted p-3 text-sm">{t("remixHelp")}</p>}
+      <section className={styles.modelControl}>
+        <div>
+          <label htmlFor="remix-video-model">{t("videoModelLabel")}</label>
+          <button disabled={isGenerating} onClick={() => setAccessOpen(true)}>
+            <Settings2 size={14} />{token?.name || (account ? start("accountModels") : t("signInRandian"))}
+            {formatQuotaYuan(account?.quota) && <strong>{formatQuotaYuan(account?.quota)}</strong>}
+          </button>
+        </div>
+        {modelOptions.length ? (
+          <>
+            <select id="remix-video-model" ref={videoSelect} disabled={isGenerating}
+              value={activeModel?.model ?? ""} onChange={e => setDefaultVideoModel(e.target.value)}>
+              {!activeModel && <option value="" disabled>{t("chooseVideo")}</option>}
+              {modelOptions.map(id => <option key={id} value={id}>{id}</option>)}
+            </select>
+            <p>{account?.fallback ? start("fallbackCatalog") : start("modelCharge")}</p>
+          </>
+        ) : <p>{account ? t("tokenNoVideo") : t("connectVideo")}</p>}
+      </section>
       <div className={styles.remixLayout}>
         {/* Left: Reference Video Template Preview + Advanced Prompt */}
         <div className="space-y-4">
@@ -513,9 +463,11 @@ export function TemplateRemixStudio({
                 <Film size={15} />
                 {t("videoTemplateLabel")}
               </span>
-              <span className="font-mono text-xs text-muted-foreground">
-                00:00 / {formatClock(durationSec)}
-              </span>
+              {mobile ? (
+                <button className={styles.changeTemplate} onClick={onSwitchTemplate}>{t("switchTemplate")}</button>
+              ) : (
+                <span className="font-mono text-xs text-muted-foreground">{t("durationLabel")} · {formatClock(durationSec)}</span>
+              )}
             </div>
 
             <div className={styles.remixVideoFrame}>
@@ -530,7 +482,7 @@ export function TemplateRemixStudio({
               />
             </div>
 
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <div className={mobile ? styles.mobileVideoOptions : "mt-3 flex flex-wrap items-center justify-between gap-2"}>
               <div className="flex flex-wrap gap-1.5">
                 {(locale === "en" ? template.tagsEn : template.tags).slice(0, 4).map((tag) => (
                   <Badge key={tag} variant="secondary" className="text-[11px]">
@@ -561,7 +513,7 @@ export function TemplateRemixStudio({
               </Button>
             </div>
 
-            {customRefVideoUrl && !canAttachRefVideo && (
+            {(!mobile || showAdvanced) && customRefVideoUrl && !canAttachRefVideo && (
               <p className="mt-2 text-[11px] text-muted-foreground leading-relaxed">
                 {t("localVideoFallbackNote")}
               </p>
@@ -569,9 +521,10 @@ export function TemplateRemixStudio({
           </div>
 
           {/* Product Info & Prompt Fine-tuning */}
-          <div className="rounded-2xl border border-border bg-card p-4">
+          <div className={`${styles.fineTune} rounded-2xl border border-border bg-card p-4`}>
             <button
               type="button"
+              aria-expanded={showAdvanced}
               onClick={() => setShowAdvanced((v) => !v)}
               className="flex w-full items-center justify-between text-left text-sm font-semibold"
             >
@@ -579,7 +532,7 @@ export function TemplateRemixStudio({
               {showAdvanced ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             </button>
 
-            <div className="mt-3 space-y-3">
+            <div hidden={mobile && !showAdvanced} className="mt-3 space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-muted-foreground">
                   {t("productNameLabel")}
@@ -630,8 +583,8 @@ export function TemplateRemixStudio({
 
         {/* Right: Named Replaceable Asset Slots (Screenshot 3 core interaction) */}
         <div>
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold">{t("slotsSectionTitle")}</h2>
+          <div hidden={mobile} className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <h2 className="shrink-0 whitespace-nowrap text-sm font-bold">{t("slotsSectionTitle")}</h2>
             <span className="text-xs text-muted-foreground">{t("slotsSectionHint")}</span>
           </div>
 
@@ -729,9 +682,10 @@ export function TemplateRemixStudio({
                     if (f && f.type.startsWith("image/")) setSlotFile(slot.key, f);
                   }}
                   role="button"
+                  aria-label={locale === "en" ? slot.labelEn : slot.label}
                   tabIndex={0}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
+                    if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                       e.preventDefault();
                       fileInputRefs.current[slot.key]?.click();
                     }
@@ -771,36 +725,20 @@ export function TemplateRemixStudio({
             );
           })}
 
-          {/* Model Selection & Status */}
-          <div className="rounded-xl border border-border bg-card p-3.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-semibold text-foreground">{t("videoModelLabel")}</span>
-              {loadingModels ? (
-                <span className="text-muted-foreground">{t("loadingModels")}</span>
-              ) : modelOptions.length > 0 ? (
-                <select
-                  value={selectedModelKey}
-                  onChange={(e) => setSelectedModelKey(e.target.value)}
-                  className="h-8 max-w-full rounded-lg border border-input bg-background px-2.5 text-xs font-medium"
-                >
-                  {modelOptions.map((opt) => (
-                    <option key={`${opt.provider}::${opt.model}`} value={`${opt.provider}::${opt.model}`}>
-                      {opt.label}
-                    </option>
+          {mobile && (
+            <div className={styles.mobileOptions}>
+              <label>{t("durationLabel")}
+                <select value={durationSec} onChange={e => setDurationSec(Number(e.target.value))}>
+                  {[...new Set([8, 10, 12, 15, template.durationSec])].sort((a, b) => a - b).map(sec => (
+                    <option key={sec} value={sec}>{sec}s</option>
                   ))}
                 </select>
-              ) : (
-                <Link
-                  href="/settings"
-                  className="inline-flex items-center gap-1 font-medium text-amber-600 underline dark:text-amber-400"
-                >
-                  <Settings size={13} />
-                  {t("configureModelLink")}
-                </Link>
-              )}
+              </label>
+              <button onClick={() => refVideoInputRef.current?.click()} disabled={uploadingRefVideo}>
+                <Upload size={14} />{uploadingRefVideo ? t("uploading") : t("replaceRefVideo")}
+              </button>
             </div>
-          </div>
-
+          )}
           {error && (
             <div className="mt-3 rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
               {error}
@@ -848,7 +786,11 @@ export function TemplateRemixStudio({
             </div>
           )}
 
-          {/* Sticky Bottom Generation Bar (Screenshot 3 style: 480P + Credits Generate) */}
+          {mobile && (
+            <Button variant="outline" className="mt-3 w-full" disabled={isGenerating} onClick={handleOpenStoryboard}>
+              <Wand2 size={15} />{t("handoffStoryboard")}
+            </Button>
+          )}
           <div className={styles.remixFooterBar}>
             <select
               aria-label={t("resolutionLabel")}
@@ -861,7 +803,7 @@ export function TemplateRemixStudio({
               <option value="1080p">1080P</option>
             </select>
 
-            <select
+            {!mobile && <select
               aria-label={t("durationLabel")}
               value={durationSec}
               onChange={(e) => setDurationSec(Number(e.target.value))}
@@ -872,12 +814,15 @@ export function TemplateRemixStudio({
                   {sec}s
                 </option>
               ))}
-            </select>
+            </select>}
 
             <button
               type="button"
-              disabled={isGenerating || !activeModel}
-              onClick={handleGenerate}
+              disabled={isGenerating || uploadingRefVideo}
+              onClick={() => {
+                if (!activeModel) chooseModel();
+                else void handleGenerate();
+              }}
               className={styles.generateBtn}
             >
               {isGenerating ? (
@@ -887,15 +832,13 @@ export function TemplateRemixStudio({
                 </>
               ) : (
                 <>
-                  <Coins size={16} className="text-emerald-300" />
-                  <span>
-                    {cost.credits} · ¥{cost.cny.toFixed(2)} {t("generateNow")}
-                  </span>
+                  <Sparkles size={17} />
+                  {activeModel ? t("generateNow") : account ? t("chooseVideo") : t("loginToCreate")}
                 </>
               )}
             </button>
 
-            <Button
+            {!mobile && <Button
               type="button"
               variant="outline"
               onClick={handleOpenStoryboard}
@@ -905,7 +848,7 @@ export function TemplateRemixStudio({
             >
               <Wand2 size={15} className="mr-1.5" />
               {t("handoffStoryboard")}
-            </Button>
+            </Button>}
           </div>
         </div>
       </div>

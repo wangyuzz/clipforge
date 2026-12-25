@@ -1,0 +1,36 @@
+.panel {
+  max-height: min(90dvh, 850px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: clamp(18px,4vw,26px);
+  background: radial-gradient(ellipse 85% 110px at 10% 0%, #ff843f16,transparent), var(--background);
+}
+.panel select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+.preferences { padding-top: 18px; border-top: 1px solid var(--border); margin-top: 16px; }
+.preferences h3, .fields span { display: flex; align-items: center; gap: 7px; }
+.preferences h3 { font-size: 15px; font-weight: 650; margin-bottom: 13px; }
+.fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.fields span { font-size: 12px; margin-bottom: 6px; font-weight: 550; }
+.fields svg { color: var(--studio-ink); }
+.fields select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0 9px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--sidebar);
+  color: var(--foreground);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.fields select:disabled { color: var(--muted-foreground); cursor: default; }
+.notice { margin-bottom: 12px; color: var(--muted-foreground); font-size: 12px; }
+@media (width < 48rem) {
+  .panel input { font-size: 16px; }
+  .panel { max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 32px); }
+  .fields { gap: 10px; }
+  .fields select { height: 44px; padding-inline: 6px; }
+}

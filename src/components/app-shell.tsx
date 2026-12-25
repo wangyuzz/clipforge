@@ -32,8 +32,7 @@ const NAV_SECTIONS: { labelKey: string; items: NavItem[] }[] = [
   {
     labelKey: "navSectionCreate",
     items: [
-      { key: "navHome", href: "/start", icon: "plus" },
-      { key: "navTemplates", href: "/", icon: "spark" },
+      { key: "navHome", href: "/start", icon: "spark" },
       { key: "navNew", href: "/project/new", icon: "plus", proOnly: true },
       { key: "navClone", href: "/project/clone", icon: "film" },
       { key: "navMediaLab", href: "/media-lab", icon: "scan", proOnly: true },
@@ -168,8 +167,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const active = visibleItems.reduce<string | null>((best, item) => {
     if (!pathname) return best;
     const matched =
-      item.href === "/"
-        ? pathname === "/" || pathname.startsWith("/templates")
+      item.href === "/start"
+        ? pathname === "/" || pathname === "/start" || pathname === "/templates"
         : pathname.startsWith(item.href);
     if (!matched) return best;
     return best && best.length >= item.href.length ? best : item.href;
@@ -184,7 +183,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       aria-label={t(item.key)}
       aria-current={active === item.href ? "page" : undefined}
       data-collapsed={collapsed}
-      className={item.href === "/start" ? "cf-shell-nav cf-create-link" : "cf-shell-nav"}
+      className="cf-shell-nav"
     >
       <NavIcon name={item.icon} />
       {!collapsed && t(item.key)}
@@ -194,7 +193,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen">
       {/* Desktop sidebar */}
-      <aside className={`sticky top-0 cf-shell-side hidden h-dvh shrink-0 flex-col transition-[width] md:flex ${collapsed ? "w-14" : "w-56"}`}>
+      <aside className={`sticky top-0 cf-shell-side hidden h-dvh shrink-0 flex-col transition-[width] md:flex ${collapsed ? "w-14" : "w-52"}`}>
         <div className="rc-brand-row" data-collapsed={collapsed}>
           <Link href="/" aria-label="randianClip" className="cf-shell-brand">
             <img src="/randian-logo.png" alt="" width={30} height={30} />
@@ -266,10 +265,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Content column; mobile gets a slim top bar with a menu */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-50 flex h-12 items-center justify-between border-b border-border/50 bg-sidebar px-4 md:hidden">
-          <Link href="/" className="flex items-center gap-2">
+        {pathname !== "/" && pathname !== "/start" && <header className="sticky top-0 z-50 flex h-12 items-center justify-between border-b border-border/50 bg-sidebar px-4 md:hidden">
+          <Link href="/" aria-label="randianClip" className="flex items-center gap-2">
             <img src="/randian-logo.png" alt="" width={24} height={24} className="rounded-[7px]" />
-            <span className="text-base font-semibold tracking-tight">randianClip</span>
+            <span className="hidden text-base font-semibold tracking-tight min-[370px]:inline">randianClip</span>
           </Link>
           <div className="flex items-center gap-1">
             <TaskCenter collapsed />
@@ -302,7 +301,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
-        </header>
+        </header>}
         <div className="min-w-0 flex-1"><ProjectListContext.Provider value={projects}>{children}</ProjectListContext.Provider></div>
       </div>
     </div>

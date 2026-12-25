@@ -99,7 +99,7 @@ export interface CompiledTemplatePrompt {
 
 export const INSPIRATION_CATEGORIES: readonly InspirationCategory[] = [
   { id: "hot", title: "爆款带货视频", titleEn: "Trending Commerce", badge: "🔥", accent: "#e85d3f" },
-  { id: "remix", title: "带货模版", titleEn: "Viral Remix", accent: "#2ab595" },
+  { id: "remix", title: "带货模板", titleEn: "Viral Remix", accent: "#2ab595" },
   { id: "drama", title: "AI剧情带货", titleEn: "AI Drama Ads", accent: "#c77d3e" },
   { id: "commerce", title: "AI带货视频", titleEn: "AI Commerce", accent: "#5078c8" },
   { id: "womenswear", title: "AI女装带货", titleEn: "Womenswear", accent: "#c96a8e" },
@@ -1713,6 +1713,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
  * for all 36 built-in templates. Stored under `public/templates/` and `public/examples/`
  * so every card renders instantly offline with zero broken external links.
  */
+const FEMALE_PORTRAIT = "/templates/covers/hot-color-palette.webp";
 const BUILTIN_TEMPLATE_MEDIA: Record<
   string,
   {
@@ -1723,41 +1724,41 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
 > = {
   "hot-fresh-apple": {
     coverUrl: "/templates/covers/hot-fresh-apple.webp",
-    slotDefaults: { host: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-biscuit.webp" },
+    slotDefaults: { host: FEMALE_PORTRAIT, product: "/templates/covers/hot-fresh-apple.webp" },
   },
   "hot-color-palette": {
     coverUrl: "/templates/covers/hot-color-palette.webp",
-    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1012-input.webp" },
+    slotDefaults: { model: "/templates/covers/womenswear-walk-in.webp", product: "/templates/slots/slot-case1012-input.webp" },
   },
   "hot-wardrobe-carry": {
     coverUrl: "/templates/covers/hot-wardrobe-carry.jpg",
-    slotDefaults: { hero: "/templates/slots/slot-male-turnaround.jpg", product: "/examples/tissue.png" },
+    slotDefaults: { hero: "/templates/slots/slot-male-turnaround.jpg", product: "/templates/covers/hot-wardrobe-carry.jpg" },
   },
   "hot-street-encounter": {
     coverUrl: "/templates/covers/hot-street-encounter.webp",
     previewVideoUrl: "/templates/videos/seedance-promo.mp4",
-    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1005-input.webp" },
+    slotDefaults: { model: FEMALE_PORTRAIT, product: "/templates/covers/hot-street-encounter.webp" },
   },
   "remix-super-absorbent": {
     coverUrl: "/templates/covers/remix-super-absorbent.jpg",
     previewVideoUrl: "/templates/videos/remix-super-absorbent.mp4",
     slotDefaults: {
       male_lead: "/templates/slots/slot-male-turnaround.jpg",
-      female_lead: "/templates/slots/slot-female-lead.webp",
+      female_lead: "/templates/covers/womenswear-walk-in.webp",
       product: "/examples/tissue.png",
     },
   },
   "remix-tsunami-coming": {
     coverUrl: "/templates/covers/remix-tsunami-coming.jpg",
     slotDefaults: {
-      actor_a: "/templates/slots/slot-female-lead.webp",
+      actor_a: FEMALE_PORTRAIT,
       actor_b: "/templates/slots/slot-male-turnaround.jpg",
       product: "/templates/slots/slot-case1006-input.webp",
     },
   },
   "remix-turn-the-tide": {
     coverUrl: "/templates/covers/remix-turn-the-tide.webp",
-    slotDefaults: { lead: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1005-input.webp" },
+    slotDefaults: { lead: FEMALE_PORTRAIT, product: "/templates/slots/slot-case1005-input.webp" },
   },
   "remix-louvre-down-jacket": {
     coverUrl: "/templates/covers/remix-louvre-down-jacket.jpg",
@@ -1765,33 +1766,33 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   },
   "drama-palace-bird-nest": {
     coverUrl: "/templates/covers/drama-palace-bird-nest.jpg",
-    slotDefaults: { lead: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+    slotDefaults: { lead: FEMALE_PORTRAIT, product: "/templates/slots/slot-case1007-input.webp" },
   },
   "drama-inlaw-tissue": {
     coverUrl: "/templates/covers/drama-inlaw-tissue.jpg",
     previewVideoUrl: "/examples/sample-tissue.mp4",
     slotDefaults: {
-      elder: "/templates/slots/slot-elder-ref.webp",
-      young: "/templates/slots/slot-female-lead.webp",
+      elder: "/templates/covers/drama-inlaw-tissue.jpg",
+      young: FEMALE_PORTRAIT,
       product: "/examples/tissue.png",
     },
   },
   "drama-family-approval": {
     coverUrl: "/templates/covers/drama-family-approval.jpg",
-    slotDefaults: { elder: "/templates/slots/slot-elder-ref.webp", product: "/examples/coffee.png" },
+    slotDefaults: { elder: "/templates/covers/drama-family-approval.jpg", product: "/examples/coffee.png" },
   },
   "drama-campus-comeback": {
     coverUrl: "/templates/covers/drama-campus-comeback.webp",
     previewVideoUrl: "/templates/videos/seedance-campus.mp4",
-    slotDefaults: { student: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+    slotDefaults: { student: FEMALE_PORTRAIT, product: "/templates/slots/slot-case1007-input.webp" },
   },
   "commerce-elevator-pose": {
     coverUrl: "/templates/covers/commerce-elevator-pose.jpg",
-    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1012-input.webp" },
+    slotDefaults: { model: FEMALE_PORTRAIT, product: "/templates/slots/slot-case1012-input.webp" },
   },
   "commerce-daily-chemical": {
     coverUrl: "/templates/covers/commerce-daily-chemical.webp",
-    slotDefaults: { host: "/templates/slots/slot-female-lead.webp", product: "/examples/tissue.png" },
+    slotDefaults: { host: FEMALE_PORTRAIT, product: "/templates/covers/commerce-daily-chemical.webp" },
   },
   "commerce-scented-candle": {
     coverUrl: "/templates/covers/commerce-scented-candle.webp",
@@ -1803,21 +1804,21 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   },
   "womenswear-mirror-selfie": {
     coverUrl: "/templates/covers/womenswear-mirror-selfie.jpg",
-    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", outfit: "/templates/slots/slot-case1012-input.webp" },
+    slotDefaults: { model: FEMALE_PORTRAIT, outfit: "/templates/covers/womenswear-mirror-selfie.jpg" },
   },
   "womenswear-road-high-angle": {
     coverUrl: "/templates/covers/womenswear-road-high-angle.jpg",
     previewVideoUrl: "/templates/videos/seedance-fashion.mp4",
-    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", outfit: "/templates/slots/slot-case1012-input.webp" },
+    slotDefaults: { model: FEMALE_PORTRAIT, outfit: "/templates/covers/womenswear-road-high-angle.jpg" },
   },
   "womenswear-travel-vibe": {
     coverUrl: "/templates/covers/womenswear-travel-vibe.webp",
     previewVideoUrl: "/templates/videos/seedance-travel.mp4",
-    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", outfit: "/templates/slots/slot-case1012-input.webp" },
+    slotDefaults: { model: FEMALE_PORTRAIT, outfit: "/templates/covers/womenswear-travel-vibe.webp" },
   },
   "womenswear-walk-in": {
     coverUrl: "/templates/covers/womenswear-walk-in.webp",
-    slotDefaults: { model: "/templates/slots/slot-female-lead.webp", outfit: "/templates/slots/slot-case1012-input.webp" },
+    slotDefaults: { model: FEMALE_PORTRAIT, outfit: "/templates/covers/womenswear-walk-in.webp" },
   },
   "menswear-street-wall": {
     coverUrl: "/templates/covers/menswear-street-wall.webp",
@@ -1837,11 +1838,11 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   },
   "beauty-skincare-ugc": {
     coverUrl: "/templates/covers/beauty-skincare-ugc.webp",
-    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+    slotDefaults: { creator: FEMALE_PORTRAIT, product: "/templates/slots/slot-case1007-input.webp" },
   },
   "beauty-body-butter": {
     coverUrl: "/templates/covers/beauty-body-butter.jpg",
-    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+    slotDefaults: { creator: FEMALE_PORTRAIT, product: "/templates/covers/beauty-body-butter.jpg" },
   },
   "beauty-night-cream": {
     coverUrl: "/templates/covers/beauty-night-cream.webp",
@@ -1849,39 +1850,39 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   },
   "beauty-body-lotion": {
     coverUrl: "/templates/covers/beauty-body-lotion.jpg",
-    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+    slotDefaults: { creator: FEMALE_PORTRAIT, product: "/templates/covers/beauty-body-lotion.jpg" },
   },
   "store-fantasy-dessert": {
     coverUrl: "/templates/covers/store-fantasy-dessert.webp",
-    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", dish: "/templates/slots/slot-biscuit.webp" },
+    slotDefaults: { creator: FEMALE_PORTRAIT, dish: "/templates/slots/slot-biscuit.webp" },
   },
   "store-sichuan-bistro": {
     coverUrl: "/templates/covers/store-sichuan-bistro.webp",
-    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", dish: "/templates/slots/slot-cafe-dog.webp" },
+    slotDefaults: { creator: FEMALE_PORTRAIT, dish: "/templates/covers/store-sichuan-bistro.webp" },
   },
   "store-hotpot-tour": {
     coverUrl: "/templates/covers/store-hotpot-tour.jpg",
-    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", dish: "/templates/slots/slot-case1006-input.webp" },
+    slotDefaults: { creator: FEMALE_PORTRAIT, dish: "/templates/covers/store-hotpot-tour.jpg" },
   },
   "store-teahouse-story": {
     coverUrl: "/templates/covers/store-teahouse-story.webp",
-    slotDefaults: { staff: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1006-input.webp" },
+    slotDefaults: { staff: FEMALE_PORTRAIT, product: "/templates/slots/slot-case1006-input.webp" },
   },
   "crossborder-cleaner-demo": {
     coverUrl: "/templates/covers/crossborder-cleaner-demo.webp",
-    slotDefaults: { creator: "/templates/slots/slot-male-turnaround.jpg", product: "/templates/slots/slot-case1006-input.webp" },
+    slotDefaults: { creator: "/templates/slots/slot-male-turnaround.jpg", product: "/templates/covers/crossborder-cleaner-demo.webp" },
   },
   "crossborder-foundation-ugc": {
     coverUrl: "/templates/covers/crossborder-foundation-ugc.jpg",
-    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+    slotDefaults: { creator: FEMALE_PORTRAIT, product: "/templates/covers/crossborder-foundation-ugc.jpg" },
   },
   "crossborder-skincare-review": {
     coverUrl: "/templates/covers/crossborder-skincare-review.webp",
-    slotDefaults: { creator: "/templates/slots/slot-female-lead.webp", product: "/templates/slots/slot-case1007-input.webp" },
+    slotDefaults: { creator: FEMALE_PORTRAIT, product: "/templates/slots/slot-case1007-input.webp" },
   },
   "crossborder-luxury-candle": {
     coverUrl: "/templates/covers/crossborder-luxury-candle.webp",
-    slotDefaults: { product: "/examples/coffee.png" },
+    slotDefaults: { product: "/templates/covers/crossborder-luxury-candle.webp" },
   },
 };
 

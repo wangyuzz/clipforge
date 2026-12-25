@@ -11,7 +11,7 @@ import {
   type TranscriptEditPlan,
 } from "@/lib/transcript-editor";
 import {
-  escapeSubtitlesPath,
+  subtitleFilterPath,
   resolveChineseFontFamily,
   resolveChineseFontFile,
   withComposeSlot,
@@ -77,8 +77,8 @@ export function buildTranscriptRenderInvocation(input: BuildTranscriptRenderInpu
   const normalizedVideo = input.subtitlePath ? "vbase" : "vout";
   filters.push(`[${currentVideo}]scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p[${normalizedVideo}]`);
   if (input.subtitlePath) {
-    const fonts = input.fontDirectory ? `:fontsdir=${escapeSubtitlesPath(input.fontDirectory)}` : "";
-    filters.push(`[vbase]subtitles=${escapeSubtitlesPath(input.subtitlePath)}${fonts}[vout]`);
+    const fonts = input.fontDirectory ? `:fontsdir=${subtitleFilterPath(input.fontDirectory)}` : "";
+    filters.push(`[vbase]subtitles=${subtitleFilterPath(input.subtitlePath)}${fonts}[vout]`);
   }
 
   return {

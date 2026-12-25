@@ -1,5 +1,5 @@
-import { TemplatesPlaza } from "@/components/templates/templates-plaza";
+import { redirect } from "next/navigation";
 
-export default function TemplatesPlazaPage() {
-  return <TemplatesPlaza />;
+export default function TemplatesPage() {
+  redirect("/start#templates");
 }
