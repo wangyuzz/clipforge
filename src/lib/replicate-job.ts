@@ -88,6 +88,7 @@ async function deliver(job: Job, resultUrl: string) {
       duration: Math.round(meta.duration * 1000), aspectRatio: meta.height >= meta.width ? "9:16" : "16:9",
       status: "done", aigcBadge: false }).onConflictDoNothing({ target: compositions.id }).run();
     tx.update(aiTasks).set({ compositionId: job.id, status: "completed", error: null, updatedAt: new Date() }).where(eq(aiTasks.id, job.id)).run();
+    tx.update(projects).set({ status: "done", updatedAt: new Date() }).where(eq(projects.id, job.projectId!)).run();
   });
   return output(job);
 }

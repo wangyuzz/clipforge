@@ -410,7 +410,7 @@ export default function ScriptPage() {
   // The free chain now runs SERVER-SIDE (pipeline_runs): the page only starts a run and
   // observes it, so closing/refreshing the tab no longer kills the chain — reopening the
   // project re-attaches to the live run, and a failed run offers resume-from-breakpoint.
-  const [resumableRun, setResumableRun] = useState<{ id: string; stage: string; interrupted?: boolean } | null>(null);
+  const [resumableRun, setResumableRun] = useState<{ id: string; stage: string; interrupted?: boolean; error?: string | null } | null>(null);
 
   /** Poll the project's latest pipeline run to a terminal status, mirroring stage labels. */
   const attachPipeline = async () => {
@@ -481,7 +481,7 @@ export default function ScriptPage() {
           setAutoModeTriggered(true); // suppress the fresh ?auto=1 trigger — we're already attached
           void attachPipeline();
         } else if (run?.status === "failed") {
-          setResumableRun({ id: run.id, stage: run.stage, interrupted: run.interrupted });
+          setResumableRun({ id: run.id, stage: run.stage, interrupted: run.interrupted, error: run.error ?? null });
         }
       } finally {
         if (!cancelled) setPipelineChecked(true);
@@ -956,13 +956,23 @@ export default function ScriptPage() {
                   : resumableRun.stage,
               })}
             </p>
-            <div className="mt-2.5 flex gap-2">
+            {resumableRun.error && resumableRun.error !== "interrupted" && (
+              <p className="mt-1.5 rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+                {resumableRun.error}
+              </p>
+            )}
+            <div className="mt-2.5 flex flex-wrap gap-2">
               <Button size="sm" className="brand-gradient text-white" onClick={() => startPipeline(true)}>
                 {t("pipelineResume")}
               </Button>
               <Button size="sm" variant="outline" disabled={!currentScript} onClick={() => startPipeline(false)}>
                 {t("pipelineRestart")}
               </Button>
+              <Link href={`/project/${id}/assets`}>
+                <Button size="sm" variant="outline">
+                  {locale === "en" ? "Open Assets" : "去素材页补充画面"}
+                </Button>
+              </Link>
             </div>
           </div>
         )}

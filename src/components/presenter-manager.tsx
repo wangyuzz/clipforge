@@ -1,15 +1,15 @@
 "use client";
 
 import { randomUUID } from "@/lib/uuid";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { LuPlus, LuTrash2, LuUser, LuStar } from "react-icons/lu";
-import { useT } from "@/lib/i18n";
+import { LuPlus, LuTrash2, LuUser, LuStar, LuUpload } from "react-icons/lu";
+import { useLocale, useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import { useCharacterStore, type Character } from "@/lib/stores/project-store";
 import { resolveDefaultModelTarget, buildImageOptions } from "@/lib/gen-params";
@@ -30,16 +30,41 @@ import { resolveDefaultModelTarget, buildImageOptions } from "@/lib/gen-params";
  */
 export function PresenterManager() {
   const t = useT("settings");
+  const locale = useLocale();
   const { characters, addCharacter, updateCharacter, removeCharacter } = useCharacterStore();
   const { providers, defaultImageModel, customModels, imageParams } = useSettingsStore();
   const [isCreating, setIsCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: "", description: "", appearance: "", voiceStyle: "" });
+  const [form, setForm] = useState({ name: "", description: "", appearance: "", voiceStyle: "", photoUrl: "" });
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const formPhotoInput = useRef<HTMLInputElement>(null);
+  const cardPhotoInput = useRef<HTMLInputElement>(null);
+  const [cardUploadTarget, setCardUploadTarget] = useState<string | null>(null);
   // per-presenter in-flight sheet generations (the result lands in referenceImages[0])
   const [sheetGenIds, setSheetGenIds] = useState<Set<string>>(new Set());
   const [sheetNotice, setSheetNotice] = useState<string | null>(null);
   // full-size sheet preview dialog (null = closed)
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
+
+  const uploadPresenterPhoto = async (file: File): Promise<string | null> => {
+    setUploadingPhoto(true);
+    setSheetNotice(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/templates/upload", { method: "POST", body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || typeof data.path !== "string") {
+        throw new Error(data.error || (locale === "en" ? "Photo upload failed" : "上传参考图失败"));
+      }
+      return data.path;
+    } catch (e) {
+      setSheetNotice(e instanceof Error ? e.message : locale === "en" ? "Photo upload failed" : "上传参考图失败");
+      return null;
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   // generate the 2x2 turnaround sheet: same person from four angles in ONE generation,
   // then every downstream pass (grid / film / keyframes) can pin the identity to it
@@ -84,7 +109,7 @@ export function PresenterManager() {
   };
 
   const resetForm = () => {
-    setForm({ name: "", description: "", appearance: "", voiceStyle: "" });
+    setForm({ name: "", description: "", appearance: "", voiceStyle: "", photoUrl: "" });
     setIsCreating(false);
     setEditingId(null);
   };
@@ -92,10 +117,13 @@ export function PresenterManager() {
   const handleSave = () => {
     if (!form.name.trim()) return;
     if (editingId) {
+      const existing = characters.find((c) => c.id === editingId);
+      const rest = (existing?.referenceImages ?? []).filter((u) => u !== form.photoUrl);
       updateCharacter(editingId, {
         name: form.name,
         description: form.description,
         appearance: form.appearance,
+        referenceImages: form.photoUrl ? [form.photoUrl, ...rest] : existing?.referenceImages ?? [],
         voiceProfile: form.voiceStyle ? { style: form.voiceStyle } : undefined,
       });
     } else {
@@ -104,7 +132,7 @@ export function PresenterManager() {
         name: form.name,
         description: form.description,
         appearance: form.appearance,
-        referenceImages: [],
+        referenceImages: form.photoUrl ? [form.photoUrl] : [],
         voiceProfile: form.voiceStyle ? { style: form.voiceStyle } : undefined,
         isDefault: characters.length === 0,
       });
@@ -120,6 +148,7 @@ export function PresenterManager() {
       description: char.description || "",
       appearance: char.appearance || "",
       voiceStyle: char.voiceProfile?.style || "",
+      photoUrl: char.referenceImages?.[0] || "",
     });
   };
 
@@ -188,6 +217,19 @@ export function PresenterManager() {
                     <Button
                       variant="ghost"
                       size="sm"
+                      className="text-xs h-7 px-2"
+                      disabled={uploadingPhoto}
+                      onClick={() => {
+                        setCardUploadTarget(char.id);
+                        cardPhotoInput.current?.click();
+                      }}
+                    >
+                      <LuUpload className="w-3 h-3 mr-1" />
+                      {locale === "en" ? "Photo" : "传参考图"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       className="text-xs h-7 px-2 text-primary"
                       disabled={sheetGenIds.has(char.id)}
                       onClick={() => generateSheet(char)}
@@ -233,6 +275,53 @@ export function PresenterManager() {
               <Label className="text-xs text-muted-foreground">{t("characterVoiceLabel")}</Label>
               <Input value={form.voiceStyle} onChange={(e) => setForm((f) => ({ ...f, voiceStyle: e.target.value }))} placeholder={t("characterVoicePlaceholder")} className="text-sm" />
             </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs text-muted-foreground">
+                {locale === "en" ? "Reference Photo (optional)" : "人物参考图（选填，可在做同款中一键选取）"}
+              </Label>
+              <div className="flex items-center gap-3">
+                {form.photoUrl && (
+                  <img
+                    src={form.photoUrl}
+                    alt={form.name || "presenter"}
+                    className="h-14 w-14 rounded-lg object-cover ring-1 ring-border"
+                  />
+                )}
+                <input
+                  ref={formPhotoInput}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!file) return;
+                    const path = await uploadPresenterPhoto(file);
+                    if (path) setForm((f) => ({ ...f, photoUrl: path }));
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={uploadingPhoto}
+                  onClick={() => formPhotoInput.current?.click()}
+                >
+                  <LuUpload className="w-3.5 h-3.5 mr-1.5" />
+                  {uploadingPhoto
+                    ? locale === "en"
+                      ? "Uploading…"
+                      : "上传中…"
+                    : form.photoUrl
+                      ? locale === "en"
+                        ? "Change photo"
+                        : "更换参考图"
+                      : locale === "en"
+                        ? "Upload photo"
+                        : "上传参考图"}
+                </Button>
+              </div>
+            </div>
             <div className="flex items-center justify-end gap-2 pt-2">
               <Button variant="outline" size="sm" onClick={resetForm}>{t("characterCancel")}</Button>
               <Button size="sm" className="brand-gradient text-white" onClick={handleSave} disabled={!form.name.trim()}>
@@ -247,6 +336,26 @@ export function PresenterManager() {
           {t("characterAddButton")}
         </Button>
       )}
+
+      {/* hidden upload input for quick photo update on existing presenter cards */}
+      <input
+        ref={cardPhotoInput}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          const targetId = cardUploadTarget;
+          e.target.value = "";
+          if (!file || !targetId) return;
+          const path = await uploadPresenterPhoto(file);
+          if (!path) return;
+          const cur = characters.find((c) => c.id === targetId);
+          updateCharacter(targetId, {
+            referenceImages: [path, ...(cur?.referenceImages ?? []).filter((u) => u !== path)],
+          });
+        }}
+      />
 
       {/* full-size sheet preview */}
       <Dialog open={preview !== null} onOpenChange={(open) => !open && setPreview(null)}>

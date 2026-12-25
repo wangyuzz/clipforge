@@ -73,6 +73,22 @@ export async function POST(req: NextRequest) {
   if (!product.title && product.images.length === 0) {
     return NextResponse.json({ error: errText(req, "没能从该链接解析出商品信息，请改用手动填写", "Could not parse product info from this link; please fill it in manually"), product }, { status: 422 });
   }
+  // Major domestic marketplaces (JD/Taobao/Tmall/PDD/1688) often return an anti-bot homepage or login wall
+  // with a generic site title and zero product images. Reject early instead of creating a doomed project.
+  const genericMarketplaceTitle = /京东\(JD\.COM\)|淘宝网\s*-|天猫tmall|拼多多|1688\.com|安全验证|请登录|访问受限|captcha|access denied/i;
+  if (product.images.length === 0 && product.title && genericMarketplaceTitle.test(product.title)) {
+    return NextResponse.json(
+      {
+        error: errText(
+          req,
+          "该电商平台拦截了自动抓取（跳转到了首页或登录验证），请直接切到「商品图片」上传 1–3 张商品图开始制作",
+          "This storefront blocked automated scraping (redirected to homepage/login). Please switch to Product Images and upload 1–3 photos directly.",
+        ),
+        product,
+      },
+      { status: 422 },
+    );
+  }
 
   // Library-import mode: no project — download the product images into the product-library
   // storage (uploads/products/<id>/) and return persistent /api/files URLs. The page shows the

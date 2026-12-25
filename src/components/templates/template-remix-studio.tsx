@@ -40,6 +40,7 @@ import { isProviderReady, useSettingsStore } from "@/lib/stores/settings-store";
 import { useDraftStore } from "@/lib/stores/draft-store";
 import { useProductLibraryStore } from "@/lib/stores/product-library-store";
 import { useCharacterStore } from "@/lib/stores/project-store";
+import { useRecentProjects } from "@/components/recent-projects";
 import { useLocale, useT } from "@/lib/i18n";
 import styles from "@/app/templates/templates-plaza.module.css";
 
@@ -80,6 +81,7 @@ export function TemplateRemixStudio({
   const token = account?.tokens.find(item => item.id === account.selected);
   const { products } = useProductLibraryStore();
   const { characters } = useCharacterStore();
+  const { refreshProjects } = useRecentProjects();
   const savedDraft = useDraftStore((s) => s.remixDrafts[template.id]);
   const patchRemixDraft = useDraftStore((s) => s.patchRemixDraft);
   const resetRemixDraft = useDraftStore((s) => s.resetRemixDraft);
@@ -378,13 +380,19 @@ export function TemplateRemixStudio({
     setResult(null);
     setStatusMessage(t("stageCreateProject"));
 
+    let createdProjectId: string | null = null;
     try {
-      const displayProduct = productName.trim() || (locale === "en" ? template.titleEn : template.title);
+      const templateTitle = locale === "en" ? template.titleEn : template.title;
+      const customProduct = productName.trim();
+      const displayProduct = customProduct || templateTitle;
+      const projectTitle = customProduct && customProduct !== templateTitle
+        ? `${templateTitle} · ${customProduct}`
+        : templateTitle;
       const projRes = await fetch("/api/project", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: `${locale === "en" ? template.titleEn : template.title} · ${displayProduct}`,
+          name: projectTitle,
           productName: displayProduct,
           productDescription: sellingPoints.trim() || template.subtitle,
           productImages: [],
@@ -397,6 +405,7 @@ export function TemplateRemixStudio({
         throw new Error(d.error || t("createProjectFailed"));
       }
       const project = await projRes.json();
+      createdProjectId = project.id;
 
       setStatusMessage(t("stageUploadSlots"));
       const uploadedMap = await resolveSlotUploads(project.id);
@@ -451,6 +460,12 @@ export function TemplateRemixStudio({
       });
       const genData = await genRes.json().catch(() => ({}));
       if (!genRes.ok) {
+        // Clean up empty orphan project when the request was terminally rejected before billing/running
+        if (createdProjectId && (genData.terminal === true || [400, 401, 402, 403, 422].includes(genRes.status))) {
+          await fetch(`/api/project/${createdProjectId}`, { method: "DELETE" }).catch(() => {});
+          createdProjectId = null;
+          refreshProjects();
+        }
         throw new Error(genData.error || t("generateFailed"));
       }
 
@@ -461,6 +476,7 @@ export function TemplateRemixStudio({
       const nextResult = { url: finalUrl, projectId: project.id };
       setResult(nextResult);
       patchRemixDraft(template.id, { result: nextResult });
+      refreshProjects();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("generateFailed"));
     } finally {

@@ -13,11 +13,13 @@ interface RecentProject {
 
 // navigate to the appropriate step based on project status
 export const stepFor = (status: string) =>
-  status === "done" || status === "composing" || status === "video"
-    ? "video"
-    : status === "assets"
-      ? "assets"
-      : "script";
+  status === "done"
+    ? "export"
+    : status === "composing" || status === "video"
+      ? "video"
+      : status === "assets"
+        ? "assets"
+        : "script";
 
 // map project status to the short stage-label i18n key shown on recent-project cards
 export const stageKeyFor = (status: string) =>
