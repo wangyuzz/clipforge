@@ -90,7 +90,7 @@ export abstract class BaseProvider implements AIProvider {
   ): Promise<T> {
     const { method = 'GET', body, headers = {}, timeout } = options
     const idempotent = options.idempotent ?? method === 'GET'
-    const url = `${this.config.baseUrl}${path}`
+    const url = /^https?:\/\//i.test(path) ? path : `${this.config.baseUrl}${path}`
     const requestTimeout = timeout ?? this.config.timeout ?? 30000
 
     // build request headers

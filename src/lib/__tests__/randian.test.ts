@@ -220,18 +220,19 @@ it("pins media to Randian and resumes each video protocol on its own path", asyn
     baseUrl: "https://example.org",
     apiKey: "test",
   });
-  for (const [modelId, path] of [
-    ["doubao-seedance-2-5", "/contents/generations/tasks"],
-    ["happywan", "/videos"],
+  for (const [modelId, expectedUrl] of [
+    ["doubao-seedance-2-5", ORIGIN + "/api/v3/contents/generations/tasks"],
+    ["doubao-seedance-2-5-flash-s", ORIGIN + "/api/v3/contents/generations/tasks"],
+    ["happywan", BASE + "/videos"],
   ]) {
     const { taskId } = await provider.submitVideoTask({
       modelId,
       prompt: "test",
       mode: "text-to-video",
     });
-    expect(mock.mock.lastCall?.[0]).toBe(BASE + path);
+    expect(mock.mock.lastCall?.[0]).toBe(expectedUrl);
     expect((await provider.getTaskStatus(taskId)).status).toBe("completed");
-    expect(mock.mock.lastCall?.[0]).toBe(BASE + path + "/123");
+    expect(mock.mock.lastCall?.[0]).toBe(expectedUrl + "/123");
   }
 });
 

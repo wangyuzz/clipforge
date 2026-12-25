@@ -1,4 +1,4 @@
-import { BASE } from "../randian";
+import { BASE, ORIGIN } from "../randian";
 import { OpenAIProvider } from "./openai";
 import type {
   ImageOptions,
@@ -51,11 +51,14 @@ export class RandianProvider extends OpenAIProvider {
         add("video_url", url, "reference_video");
       for (const url of o.referenceAudioUrls || [])
         add("audio_url", url, "reference_audio");
-      response = await this.request<Job>("/contents/generations/tasks", {
-        method: "POST",
-        body: { model: o.modelId, content, duration, ratio, resolution },
-        timeout: 120000,
-      });
+      response = await this.request<Job>(
+        `${ORIGIN}/api/v3/contents/generations/tasks`,
+        {
+          method: "POST",
+          body: { model: o.modelId, content, duration, ratio, resolution },
+          timeout: 120000,
+        },
+      );
     } else {
       if (
         o.lastFrameUrl ||
@@ -90,7 +93,7 @@ export class RandianProvider extends OpenAIProvider {
     const id = taskId.replace(/^(ark|video):/, "");
     if (!id || id === "." || id === "..") throw new Error("无效任务 ID");
     const path =
-      (ark ? "/contents/generations/tasks/" : "/videos/") +
+      (ark ? `${ORIGIN}/api/v3/contents/generations/tasks/` : "/videos/") +
       encodeURIComponent(id);
     const response = await this.request<Job>(path);
     const job = response.data || response;

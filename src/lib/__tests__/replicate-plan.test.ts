@@ -91,6 +91,7 @@ describe("referenceModelFor 模型映射", () => {
 
   it("燃点原生多参考模型（doubao-seedance-2-* / happyhorse-1.1-r2v）直接透传", () => {
     expect(referenceModelFor("doubao-seedance-2-5")).toBe("doubao-seedance-2-5");
+    expect(referenceModelFor("doubao-seedance-2-5-flash-s")).toBe("doubao-seedance-2-5-flash-s");
     expect(referenceModelFor("doubao-seedance-2-0-fast")).toBe("doubao-seedance-2-0-fast");
     expect(referenceModelFor("happyhorse-1.1-r2v")).toBe("happyhorse-1.1-r2v");
   });

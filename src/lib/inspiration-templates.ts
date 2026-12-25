@@ -1740,7 +1740,7 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   },
   "remix-super-absorbent": {
     coverUrl: "/templates/covers/remix-super-absorbent.jpg",
-    previewVideoUrl: "/templates/videos/seedance-promo.mp4",
+    previewVideoUrl: "/templates/videos/remix-super-absorbent.mp4",
     slotDefaults: {
       male_lead: "/templates/slots/slot-male-turnaround.jpg",
       female_lead: "/templates/slots/slot-female-lead.webp",
@@ -2033,7 +2033,9 @@ export function isR2VCapableModel(modelId: string | undefined): boolean {
 export function scoreR2VModel(modelId: string): number {
   const id = modelId.toLowerCase();
   if (id === "doubao-seedance-2-5") return 100;
+  if (id === "doubao-seedance-2-5-s") return 99;
   if (id === "doubao-seedance-2-6") return 98;
+  if (id === "doubao-seedance-2-5-flash-s") return 97;
   if (id === "doubao-seedance-2-5-flash") return 95;
   if (id === "doubao-seedance-2-0") return 92;
   if (id.includes("seedance-2.5/reference-to-video")) return 90;
