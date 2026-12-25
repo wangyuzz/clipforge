@@ -1727,7 +1727,8 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
     slotDefaults: { host: FEMALE_PORTRAIT, product: "/templates/covers/hot-fresh-apple.webp" },
   },
   "hot-color-palette": {
-    coverUrl: "/templates/covers/hot-color-palette.webp",
+    coverUrl: "/templates/covers/hot-color-palette-preview.jpg",
+    previewVideoUrl: "/templates/videos/hot-color-palette.mp4",
     slotDefaults: { model: "/templates/covers/womenswear-walk-in.webp", product: "/templates/slots/slot-case1012-input.webp" },
   },
   "hot-wardrobe-carry": {
@@ -1750,6 +1751,7 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   },
   "remix-tsunami-coming": {
     coverUrl: "/templates/covers/remix-tsunami-coming.jpg",
+    previewVideoUrl: "/templates/videos/remix-tsunami-coming.mp4",
     slotDefaults: {
       actor_a: FEMALE_PORTRAIT,
       actor_b: "/templates/slots/slot-male-turnaround.jpg",
@@ -1788,6 +1790,7 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   },
   "commerce-elevator-pose": {
     coverUrl: "/templates/covers/commerce-elevator-pose.jpg",
+    previewVideoUrl: "/templates/videos/commerce-elevator-pose.mp4",
     slotDefaults: { model: FEMALE_PORTRAIT, product: "/templates/slots/slot-case1012-input.webp" },
   },
   "commerce-daily-chemical": {
@@ -1862,6 +1865,7 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   },
   "store-hotpot-tour": {
     coverUrl: "/templates/covers/store-hotpot-tour.jpg",
+    previewVideoUrl: "/templates/videos/store-hotpot-tour.mp4",
     slotDefaults: { creator: FEMALE_PORTRAIT, dish: "/templates/covers/store-hotpot-tour.jpg" },
   },
   "store-teahouse-story": {
@@ -1874,6 +1878,7 @@ const BUILTIN_TEMPLATE_MEDIA: Record<
   },
   "crossborder-foundation-ugc": {
     coverUrl: "/templates/covers/crossborder-foundation-ugc.jpg",
+    previewVideoUrl: "/templates/videos/crossborder-foundation-ugc.mp4",
     slotDefaults: { creator: FEMALE_PORTRAIT, product: "/templates/covers/crossborder-foundation-ugc.jpg" },
   },
   "crossborder-skincare-review": {
