@@ -180,7 +180,8 @@ export default function StartPage() {
   const [stageIdx, setStageIdx] = useState(0);
   const [thinkingText, setThinkingText] = useState("");
   const [thinkingExpanded, setThinkingExpanded] = useState(false);
-  const [scriptPhase, setScriptPhase] = useState<"analyzing" | "thinking" | "writing" | "retrying" | "saving" | "">("");
+  const [scriptPhase, setScriptPhase] = useState<"analyzing" | "searching" | "thinking" | "writing" | "retrying" | "saving" | "">("");
+  const [searchInfo, setSearchInfo] = useState<{ count: number; titles: string[] } | null>(null);
   const [writtenChars, setWrittenChars] = useState(0);
   const [writtenShots, setWrittenShots] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -460,7 +461,8 @@ export default function StartPage() {
     fallbackError: string,
   ): Promise<Record<string, unknown>> => {
     setThinkingText("");
-    setScriptPhase("thinking");
+    setSearchInfo(null);
+    setScriptPhase("searching");
     setWrittenChars(0);
     setWrittenShots(0);
 
@@ -499,7 +501,12 @@ export default function StartPage() {
         setRetryProject(evt.projectId);
       }
       if (evt.type === "status" && typeof evt.stage === "string") {
-        setScriptPhase(evt.stage as "analyzing" | "thinking" | "writing" | "retrying" | "saving");
+        setScriptPhase(evt.stage as "analyzing" | "searching" | "thinking" | "writing" | "retrying" | "saving");
+      } else if (evt.type === "search_done" && typeof evt.count === "number") {
+        setSearchInfo({
+          count: evt.count,
+          titles: Array.isArray(evt.titles) ? evt.titles.filter((v): v is string => typeof v === "string") : [],
+        });
       } else if (evt.type === "reasoning" && typeof evt.delta === "string") {
         setScriptPhase("thinking");
         setThinkingText((prev) => (prev + evt.delta).slice(-12000));
@@ -661,6 +668,7 @@ export default function StartPage() {
     setError(null);
     setThinkingText("");
     setThinkingExpanded(false);
+    setSearchInfo(null);
     setScriptPhase("");
     setWrittenChars(0);
     setWrittenShots(0);
@@ -757,6 +765,8 @@ export default function StartPage() {
                 <div className="cf-prog-hint">
                   {scriptPhase === "analyzing"
                     ? (locale === "zh" ? "正在识别商品图卖点…" : "Analyzing product photos…")
+                    : scriptPhase === "searching"
+                    ? (locale === "zh" ? `正在联网检索最新资料…（已用 ${elapsedSec}s）` : `Searching live web info… (${elapsedSec}s)`)
                     : scriptPhase === "thinking"
                     ? (locale === "zh" ? `模型正在深度思考脚本结构…（已用 ${elapsedSec}s）` : `Model is thinking through the script… (${elapsedSec}s)`)
                     : scriptPhase === "writing"
@@ -769,6 +779,16 @@ export default function StartPage() {
                     ? (locale === "zh" ? "脚本已生成，正在进入分镜页…" : "Script ready, opening storyboard…")
                     : `${t("progHint")}${elapsedSec > 0 ? ` · ${elapsedSec}s` : ""}`}
                 </div>
+                {searchInfo && searchInfo.count > 0 && (
+                  <div className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-700 dark:text-emerald-400">
+                    <span>🌐</span>
+                    <span className="truncate">
+                      {locale === "zh"
+                        ? `已联网参考 ${searchInfo.count} 条最新资料${searchInfo.titles[0] ? `（${searchInfo.titles[0]} 等）` : ""}`
+                        : `Grounded with ${searchInfo.count} live web results`}
+                    </span>
+                  </div>
+                )}
                 {thinkingText && (
                   <div className="mt-3 rounded-xl border border-border/70 bg-muted/40 p-3 text-left">
                     <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">

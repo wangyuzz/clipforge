@@ -13,14 +13,19 @@ describe("buildTopicPrompt（一句话主题成片，去商品化）", () => {
     expect(p).toContain("必填");
   });
 
-  it("英文主题：追加语言指令，要求旁白/标题用英文（避免英文主题出中文旁白）", () => {
-    const p = buildTopicPrompt({ topic: "how to brew pour-over coffee at home" });
-    expect(p).toContain("LANGUAGE");
-    expect(p).toContain("NOT in Chinese");
+  it("英文或型号主题（如 iphone18promax）：仍强制输出地道简体中文，并支持注入联网搜索资料", () => {
+    const p = buildTopicPrompt({
+      topic: "iphone18promax",
+      webContext: "【实时联网搜索资料】\n1. iPhone 18 Pro Max 发布与实测亮点",
+    });
+    expect(p).toContain("永远输出地道简体中文");
+    expect(p).toContain("实时联网搜索资料");
+    expect(p).not.toContain("NOT in Chinese");
   });
 
-  it("中文主题：不追加英文语言指令（默认中文不变）", () => {
+  it("中文主题：带当前日期与中文导演铁律", () => {
     const p = buildTopicPrompt({ topic: "在家如何泡手冲咖啡" });
+    expect(p).toContain("当前日期：");
     expect(p).not.toContain("NOT in Chinese");
   });
 

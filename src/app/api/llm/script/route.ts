@@ -13,6 +13,7 @@ import { projects, publishMetrics } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { apiError, errText } from "@/lib/api-error";
 import { llmErrorPair } from "@/lib/llm-error";
+import { searchRandianWeb } from "@/lib/web-search";
 import { topConvertingStyle, topConvertingHook, buildPerformanceHint, type MetricInput } from "@/lib/performance-insights";
 
 /** Allowed enum values for the styleType column in the scripts table */
@@ -197,6 +198,23 @@ export async function POST(req: NextRequest) {
       styleType = normalizeStyle(insights.topStyle);
     }
 
+    let webContext: string | undefined;
+    if (body.webSearch !== false) {
+      emit?.({ type: "status", stage: "searching" });
+      const searchQuery = [String(productName || "").trim(), String(productDescription || "").trim().slice(0, 40)]
+        .filter(Boolean)
+        .join(" ");
+      const searchRes = await searchRandianWeb(searchQuery, llmConfig);
+      if (searchRes) {
+        webContext = searchRes.contextText;
+        emit?.({
+          type: "search_done",
+          count: searchRes.items.length,
+          titles: searchRes.items.slice(0, 3).map((item) => item.title).filter(Boolean),
+        });
+      }
+    }
+
     emit?.({ type: "status", stage: "thinking" });
     let chars = 0;
     let lastSentChars = 0;
@@ -224,6 +242,7 @@ export async function POST(req: NextRequest) {
           typeof body.preferredHookId === "string" && HOOK_PATTERNS.some((p) => p.id === body.preferredHookId)
             ? body.preferredHookId
             : undefined,
+        webContext,
         llmConfig,
       },
       emit

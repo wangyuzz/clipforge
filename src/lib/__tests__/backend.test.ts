@@ -111,14 +111,16 @@ describe("buildUserPrompt", () => {
     expect(prompt).toContain("25秒");
   });
 
-  it("英文商品：追加语言指令，要求旁白/标题用英文（海外带货，避免英文商品出中文旁白）", () => {
-    const p = buildUserPrompt({ productName: "Glow Serum", category: "beauty", styleType: "pain_point", productDescription: "fades dark spots in 2 weeks" });
-    expect(p).toContain("LANGUAGE");
-    expect(p).toContain("NOT in Chinese");
+  it("英文商品或型号（如 iPhone 18 Pro Max）：仍强制输出地道简体中文，不切英文口播", () => {
+    const p = buildUserPrompt({ productName: "iPhone 18 Pro Max", category: "tech", styleType: "pain_point", productDescription: "A20 Pro chip" });
+    expect(p).toContain("永远输出地道简体中文");
+    expect(p).not.toContain("NOT in Chinese");
   });
 
-  it("中文商品：不追加英文语言指令（默认中文不变）", () => {
-    expect(buildUserPrompt(baseInput)).not.toContain("NOT in Chinese");
+  it("支持注入实时联网搜索参考资料（webContext）与当前日期", () => {
+    const p = buildUserPrompt({ ...baseInput, webContext: "【实时联网搜索资料】\n1. iPhone 18 Pro Max 实测续航提升" });
+    expect(p).toContain("实时联网搜索资料");
+    expect(p).toContain("当前日期：");
   });
 });
 

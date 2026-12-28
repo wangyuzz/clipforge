@@ -8,6 +8,7 @@ import { projects } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { apiError, errText } from "@/lib/api-error";
 import { llmErrorPair } from "@/lib/llm-error";
+import { searchRandianWeb } from "@/lib/web-search";
 
 const VALID_NARRATION = new Set<TopicNarrationStyle>([
   "knowledge",
@@ -110,6 +111,8 @@ export async function POST(req: NextRequest) {
     return saved;
   };
 
+  const useWebSearch = body.webSearch !== false;
+
   if (body.stream === true) {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
@@ -122,6 +125,20 @@ export async function POST(req: NextRequest) {
           }
         };
         try {
+          let webContext: string | undefined;
+          if (useWebSearch) {
+            send({ type: "status", stage: "searching", projectId });
+            const searchRes = await searchRandianWeb(topic, llmConfig);
+            if (searchRes) {
+              webContext = searchRes.contextText;
+              send({
+                type: "search_done",
+                count: searchRes.items.length,
+                titles: searchRes.items.slice(0, 3).map((item) => item.title).filter(Boolean),
+                projectId,
+              });
+            }
+          }
           send({ type: "status", stage: "thinking", projectId });
           let chars = 0;
           let lastSentChars = 0;
@@ -135,6 +152,7 @@ export async function POST(req: NextRequest) {
               targetDuration,
               count,
               platforms,
+              webContext,
               llmConfig: llmConfig as { baseUrl: string; apiKey: string; model: string },
             },
             {
@@ -196,12 +214,14 @@ export async function POST(req: NextRequest) {
   // generate scripts
   let generated;
   try {
+    const searchRes = useWebSearch ? await searchRandianWeb(topic, llmConfig) : null;
     generated = await generateTopicScript({
       topic,
       narrationStyle,
       targetDuration,
       count,
       platforms,
+      webContext: searchRes?.contextText,
       llmConfig: llmConfig as { baseUrl: string; apiKey: string; model: string },
     });
   } catch (error) {

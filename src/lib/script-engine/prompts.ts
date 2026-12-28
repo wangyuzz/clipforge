@@ -7,6 +7,18 @@ import { getTemplatesByCategory, categoryNameMap, type ProductCategory } from ".
 import { buildHookGuidance } from "./hook-patterns";
 import { EMOTION_RESTRAINT_RULES, presenterPromptBlock } from "@/lib/presenters";
 import { cameraPresetGuide } from "@/lib/camera-presets";
+import { formatCurrentDateZh } from "@/lib/web-search";
+
+/**
+ * 片小二导演级中文脚本铁律（借鉴燃点TV导演规范）：
+ * 1. 输出永远为地道自然的简体中文（哪怕主题/商品名是纯英文型号如 iPhone 18 Pro Max / Dyson）；
+ * 2. 彻底杜绝英文翻译腔与空洞抒情，强化事实锚点、短句节奏与可执行画面描述。
+ */
+const CHINESE_DIRECTOR_RULES = `【语言与导演创作铁律（最高优先级）】
+1. 永远输出地道简体中文：无论主题、品牌或型号是否包含英文（例如 iPhone 18 Pro Max、AirPods、Dyson、SK-II 等），所有 title（标题）、voiceover（旁白/口播）、description（画面描述）、camera（运镜描述）必须一律使用自然、口语化的简体中文，绝不输出英文口播！仅 searchTerms 与生图 prompt 字段保留英文。
+2. 严禁英文翻译腔与空洞套话：禁止出现“它将是你的”“不要看名字，要看……”“这才是真正的……”这类生硬翻译体或假大空鸡汤；像真人博主面对镜头说话一样，每句 8–18 字短句直给。
+3. 尊重事实与当前时间：已提供【实时联网搜索资料】时，优先使用其中真实的最新参数、价格、亮点与发布状态，不要把当前已发布的新品写成“传闻/未来下一代泄露”，也不要凭空编造未核实的硬件数字。
+4. 画面具体可执行：每一镜的 description 写清楚主体、动作、景别、材质与光影（避免“充满科技感”这类抽象形容），让后续 AI 生图/生视频一步出片。`;
 
 // ==================== System Role Prompt ====================
 
@@ -717,6 +729,8 @@ export interface ScriptGenerationInput {
   performanceHint?: string;
   /** pin the opening hook mechanism (HOOK_PATTERNS id) — anti-homogenization batch rotation assigns a different one per video */
   preferredHookId?: string;
+  /** live web search grounding block (from /v1/tools/search) */
+  webContext?: string;
 }
 
 /**
@@ -740,6 +754,7 @@ export function buildUserPrompt(input: ScriptGenerationInput): string {
     usageAdvantage,
     performanceHint,
     preferredHookId,
+    webContext,
   } = input;
 
   // fetch category templates
@@ -779,10 +794,15 @@ export function buildUserPrompt(input: ScriptGenerationInput): string {
   }
 
   parts.push(`- 目标总时长：${targetDuration}秒`);
+  parts.push(`- 当前日期：${formatCurrentDateZh()}`);
   parts.push(`- 画面比例：9:16 竖屏（手机观看）`);
   // Reflect the actual distribution platforms (defaults to 抖音/快手 when unset) instead of a fixed
   // domestic label — otherwise a TikTok / overseas target contradicts the injected platform strategy.
   parts.push(`- 目标平台：${platformTargetLabel(platforms)}`);
+
+  if (webContext?.trim()) {
+    parts.push(`\n${webContext.trim()}`);
+  }
 
   // append product image analysis result
   if (productAnalysis) {
@@ -850,18 +870,7 @@ export function buildUserPrompt(input: ScriptGenerationInput): string {
 
   // append output format constraints
   parts.push(`\n${OUTPUT_FORMAT_PROMPT}`);
-
-  // Language follows the product info language: English products (overseas TikTok Shop/Amazon)
-  // should produce English scripts/voiceovers; otherwise the OUTPUT_FORMAT's "Chinese voiceover"
-  // instruction would cause English products to output Chinese narration (wrong video body).
-  // Placed last for maximum prominence, overrides any "中文" wording in the spec above.
-  // Same technique used in the topic path (buildTopicPrompt).
-  const productText = `${productName || ""} ${productDescription || ""} ${usageAdvantage || ""}`;
-  if (productText.trim() && !/[一-鿿]/.test(productText)) {
-    parts.push(
-      `\n【LANGUAGE — IMPORTANT, overrides any "中文" wording above】The product info is NOT in Chinese. Write every "title" and "voiceover" field in the SAME language as the product (e.g. natural English for an overseas TikTok Shop audience), never Chinese. Keep "searchTerms" in English as usual; "description"/"camera" may be concise English.`
-    );
-  }
+  parts.push(`\n${CHINESE_DIRECTOR_RULES}`);
 
   return parts.join("\n");
 }
@@ -1020,6 +1029,8 @@ export interface TopicScriptInput {
   platforms?: string;
   /** additional user requirements (optional) */
   customRequirements?: string;
+  /** live web search grounding block (from /v1/tools/search) */
+  webContext?: string;
 }
 
 /** Assembles the user prompt for topic video generation */
@@ -1030,6 +1041,7 @@ export function buildTopicPrompt(input: TopicScriptInput): string {
     targetDuration = 25,
     platforms,
     customRequirements,
+    webContext,
   } = input;
 
   const styleDirective = topicStylePrompts[narrationStyle] ?? topicStylePrompts.knowledge;
@@ -1038,9 +1050,14 @@ export function buildTopicPrompt(input: TopicScriptInput): string {
   parts.push(`请围绕以下主题创作一条竖屏短视频脚本（这是一条没有商品的内容向视频）：`);
   parts.push(`\n【主题】\n${topic}`);
   parts.push(`\n【基本要求】`);
+  parts.push(`- 当前日期：${formatCurrentDateZh()}`);
   parts.push(`- 旁白风格：${topicNarrationNameMap[narrationStyle] ?? "知识科普"}`);
   parts.push(`- 目标总时长：${targetDuration}秒`);
   parts.push(`- 画面比例：9:16 竖屏（手机观看）`);
+
+  if (webContext?.trim()) {
+    parts.push(`\n${webContext.trim()}`);
+  }
 
   // narration style directive
   parts.push(`\n${styleDirective}`);
@@ -1061,16 +1078,7 @@ export function buildTopicPrompt(input: TopicScriptInput): string {
   }
 
   parts.push(`\n${TOPIC_OUTPUT_FORMAT_PROMPT}`);
-
-  // Language follows the topic language: English topics should produce English voiceovers/titles
-  // (otherwise the "Chinese voiceover" wording in the JSON spec above would cause English topics
-  // to produce Chinese narration — wrong video body). Placed last for maximum prominence,
-  // overrides any "中文" wording in the spec.
-  if (!/[一-鿿]/.test(topic)) {
-    parts.push(
-      `\n【LANGUAGE — IMPORTANT, overrides any "中文" wording above】The topic is NOT in Chinese. Write every "title" and "voiceover" field in the SAME language as the topic (e.g. natural English), never Chinese. Keep "searchTerms" in English as usual; "description"/"camera" may be concise English.`
-    );
-  }
+  parts.push(`\n${CHINESE_DIRECTOR_RULES}`);
 
   return parts.join("\n");
 }
