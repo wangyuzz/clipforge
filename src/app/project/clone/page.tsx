@@ -12,9 +12,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { useSettingsStore, isProviderReady } from "@/lib/stores/settings-store";
 import { useProductLibraryStore } from "@/lib/stores/product-library-store";
+import { readSseJsonStream } from "@/lib/sse-client";
+import { ThinkingProgress } from "@/components/thinking-progress";
 import { mergeCustomModels, buildVideoOptions } from "@/lib/gen-params";
 import { referenceModelFor, buildReplicatePrompt, REPLICATE_MAX_REF_SEC, type ReplicateShot } from "@/lib/replicate-plan";
-import { useT } from "@/lib/i18n";
+import { useT, useLocale } from "@/lib/i18n";
 
 /** storyboard card data */
 interface StoryboardCard {
@@ -52,6 +54,7 @@ interface VideoModelTarget {
 
 export default function ClonePage() {
   const t = useT("clone");
+  const locale = useLocale();
   const router = useRouter();
   const { llm, providers, defaultVideoModel, customModels, videoParams } = useSettingsStore();
   const { products } = useProductLibraryStore();
@@ -76,6 +79,9 @@ export default function ClonePage() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [openingEditor, setOpeningEditor] = useState(false);
   const [genError, setGenError] = useState("");
+  const [genThinking, setGenThinking] = useState("");
+  const [genStage, setGenStage] = useState("");
+  const [genChars, setGenChars] = useState(0);
 
   // model-tier one-shot replication state (Seedance reference-to-video)
   const [videoModelTarget, setVideoModelTarget] = useState<VideoModelTarget | null>(null);
@@ -294,6 +300,9 @@ export default function ClonePage() {
       return;
     }
     setGenError("");
+    setGenThinking("");
+    setGenStage(locale === "en" ? "Creating project & preparing reference…" : "正在创建项目并准备商品素材…");
+    setGenChars(0);
     setIsGenerating(true);
     try {
       const { projectId, paths } = await createCloneProject();
@@ -301,7 +310,8 @@ export default function ClonePage() {
       // rhythm skeleton: total duration follows the reference when analyzed (15-40s clamp)
       const targetDuration = refAnalysis
         ? Math.max(1, Math.round(refAnalysis.duration))
-        : 40;
+        : 15;
+      setGenStage(locale === "en" ? "AI writing clone script…" : "AI 正在按参考节奏构思脚本…");
       const scriptRes = await fetch("/api/llm/script", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -313,6 +323,7 @@ export default function ClonePage() {
           styleType: "auto",
           videoMode: "product_closeup",
           productImages: paths,
+          stream: true,
           ...(refAnalysis?.referenceStructure && { referenceStructure: refAnalysis.referenceStructure }),
           llmConfig: {
             baseUrl: llm.baseUrl,
@@ -322,17 +333,31 @@ export default function ClonePage() {
           },
         }),
       });
-      if (!scriptRes.ok) {
-        const e = await scriptRes.json().catch(() => ({}));
-        throw new Error(e.error || t("errorScriptGen"));
-      }
+      await readSseJsonStream(
+        scriptRes,
+        (evt) => {
+          if (evt.type === "status") {
+            const st = String(evt.stage || "");
+            if (st === "searching") setGenStage(locale === "en" ? "Searching web for product context…" : "正在联网补充商品信息…");
+            else if (st === "analyzing") setGenStage(locale === "en" ? "Analyzing product images…" : "正在识别商品卖点图…");
+            else if (st === "thinking") setGenStage(locale === "en" ? "AI thinking…" : "AI 正在构思分镜脚本…");
+            else if (st === "writing") setGenStage(locale === "en" ? "Writing shots & lines…" : "正在逐镜输出台词…");
+            else if (st === "saving") setGenStage(locale === "en" ? "Saving script…" : "正在保存脚本…");
+          } else if (evt.type === "reasoning" && typeof evt.delta === "string") {
+            setGenThinking((prev) => prev + evt.delta);
+          } else if (evt.type === "progress" && typeof evt.chars === "number") {
+            setGenChars(evt.chars);
+          }
+        },
+        t("errorScriptGen"),
+      );
 
       router.push(`/project/${projectId}/script`);
     } catch (err) {
       setGenError(err instanceof Error ? err.message : t("errorCloneFailed"));
       setIsGenerating(false);
     }
-  }, [isGenerating, llm, productName, productFeatures, refAnalysis, createCloneProject, router, t]);
+  }, [isGenerating, llm, locale, productName, productFeatures, refAnalysis, createCloneProject, router, t]);
 
   async function openCutEditor() {
     if (!refAnalysis || openingEditor) return;
@@ -875,6 +900,16 @@ export default function ClonePage() {
         )}
 
         {/* bottom action buttons */}
+        {isGenerating && (
+          <ThinkingProgress
+            active={isGenerating}
+            locale={locale}
+            stageLabel={genStage}
+            thinkingText={genThinking}
+            writtenChars={genChars}
+            className="mb-4"
+          />
+        )}
         <div className={styles.actions}>
           {refAnalysis && (
             <Button size="lg" disabled={openingEditor || isGenerating || isReplicating || !productName.trim() || !productImages.length} onClick={openCutEditor}>

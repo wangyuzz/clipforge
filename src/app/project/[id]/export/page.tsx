@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { narrationSettings, useSettingsStore } from "@/lib/stores/settings-store";
 import { buildPublishPack, buildAiDeclaration, type CommentKit } from "@/lib/publish-pack";
+import { readSseJsonStream } from "@/lib/sse-client";
+import { ThinkingProgress } from "@/components/thinking-progress";
 import { buildShopLink } from "@/lib/shop-link";
 import { useT, useLocale } from "@/lib/i18n";
 import { ProjectHeader } from "@/components/project-header";
@@ -82,6 +84,9 @@ function ExportVersion({ requested }: { requested: string | null }) {
   const { llm } = useSettingsStore();
   const [productMeta, setProductMeta] = useState<{ productName: string; category: string; description: string; shopUrl?: string; affiliateCode?: string } | null>(null);
   const [publish, setPublish] = useState<{ loading: boolean; titles: string[]; hashtags: string[]; caption: string; commentKit?: CommentKit; shopLink?: string; error?: string; template?: boolean }>({ loading: false, titles: [], hashtags: [], caption: "" });
+  const [publishThinking, setPublishThinking] = useState("");
+  const [publishStage, setPublishStage] = useState("");
+  const [publishChars, setPublishChars] = useState(0);
   // A/B variant generation (re-render with different subtitle styles and BGM, one each, for ad comparison)
   const [abVariants, setAbVariants] = useState<{ key: string; labelKey: string; status: "running" | "done" | "error"; url?: string }[]>([]);
   const [abRunning, setAbRunning] = useState(false);
@@ -304,6 +309,9 @@ function ExportVersion({ requested }: { requested: string | null }) {
       return;
     }
     setPublish((p) => ({ ...p, loading: true, error: undefined, template: false }));
+    setPublishThinking("");
+    setPublishStage(locale === "en" ? "AI thinking about publish copy…" : "AI 正在构思标题、标签与评论区话术…");
+    setPublishChars(0);
     try {
       const res = await fetch("/api/llm/publish", {
         method: "POST",
@@ -313,11 +321,30 @@ function ExportVersion({ requested }: { requested: string | null }) {
           category: productMeta?.category,
           productDescription: productMeta?.description,
           locale: locale === "en" ? "en" : "zh", // follow the UI language: English users' LLM also outputs English copy
+          stream: true,
           llmConfig: { baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model },
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || t("publishFailed"));
+      const data = await readSseJsonStream<{
+        titles?: string[];
+        hashtags?: string[];
+        caption?: string;
+        commentKit?: CommentKit;
+      }>(
+        res,
+        (evt) => {
+          if (evt.type === "status") {
+            const st = String(evt.stage || "");
+            if (st === "thinking") setPublishStage(locale === "en" ? "AI thinking…" : "AI 正在构思发布文案…");
+            else if (st === "writing") setPublishStage(locale === "en" ? "Writing titles & hashtags…" : "正在生成标题、话题与置顶评论…");
+          } else if (evt.type === "reasoning" && typeof evt.delta === "string") {
+            setPublishThinking((prev) => prev + evt.delta);
+          } else if (evt.type === "progress" && typeof evt.chars === "number") {
+            setPublishChars(evt.chars);
+          }
+        },
+        t("publishFailed"),
+      );
       setPublish({ loading: false, titles: data.titles ?? [], hashtags: data.hashtags ?? [], caption: data.caption ?? "", commentKit: data.commentKit, ...(shopLink && { shopLink }) });
     } catch (e) {
       setPublish((p) => ({ ...p, loading: false, error: e instanceof Error ? e.message : t("publishFailed") }));
@@ -523,6 +550,15 @@ function ExportVersion({ requested }: { requested: string | null }) {
               </Button>
             </div>
             {publish.error && <p className="text-xs text-destructive mb-2">{publish.error}</p>}
+            <ThinkingProgress
+              active={publish.loading}
+              keepAfterDone={publish.titles.length > 0}
+              locale={locale}
+              stageLabel={publishStage}
+              thinkingText={publishThinking}
+              writtenChars={publishChars}
+              className="mb-3"
+            />
             {publish.titles.length === 0 && !publish.loading && !publish.error && (
               <p className="text-xs text-muted-foreground">{t("publishHint")}</p>
             )}

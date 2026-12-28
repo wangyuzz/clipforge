@@ -16,6 +16,8 @@ import { Button } from "@/components/ui/button";
 import { useLocale, useT } from "@/lib/i18n";
 import type { MediaAnalysisResult } from "@/lib/media-analysis";
 import { useSettingsStore } from "@/lib/stores/settings-store";
+import { readSseJsonStream } from "@/lib/sse-client";
+import { ThinkingProgress } from "@/components/thinking-progress";
 
 interface AnalysisResponse extends MediaAnalysisResult {
   metadata: {
@@ -26,6 +28,7 @@ interface AnalysisResponse extends MediaAnalysisResult {
     hasAudio?: boolean;
     shotCount?: number;
     frameTimes?: number[];
+    contactSheetUrl?: string;
   };
 }
 
@@ -50,6 +53,11 @@ export default function MediaLabPage() {
   const [result, setResult] = useState<AnalysisResponse | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [stageIndex, setStageIndex] = useState(0);
+  const [thinkingText, setThinkingText] = useState("");
+  const [writtenChars, setWrittenChars] = useState(0);
+  const [contactSheetUrl, setContactSheetUrl] = useState("");
+  const [sheetCaption, setSheetCaption] = useState("");
   const [copied, setCopied] = useState(false);
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [projectId, setProjectId] = useState("");
@@ -89,6 +97,11 @@ export default function MediaLabPage() {
     setFile(next);
     setResult(null);
     setError("");
+    setThinkingText("");
+    setWrittenChars(0);
+    setContactSheetUrl("");
+    setSheetCaption("");
+    setStageIndex(0);
     setCopied(false);
     setSaveStatus("");
   };
@@ -98,18 +111,52 @@ export default function MediaLabPage() {
     setLoading(true);
     setError("");
     setResult(null);
+    setThinkingText("");
+    setWrittenChars(0);
+    setContactSheetUrl("");
+    setSheetCaption("");
+    setStageIndex(0);
     try {
       const body = new FormData();
       body.append("file", file);
       body.append("llmConfig", JSON.stringify(llm));
+      body.append("stream", "1");
       const response = await fetch("/api/media/analyze", {
         method: "POST",
         headers: { "Accept-Language": locale },
         body,
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || t("failed"));
-      setResult(data as AnalysisResponse);
+      const done = await readSseJsonStream<{ result?: AnalysisResponse } & Partial<AnalysisResponse>>(
+        response,
+        (evt) => {
+          if (evt.type === "status") {
+            if (evt.stage === "sample") setStageIndex(0);
+            else if (evt.stage === "vision") setStageIndex(1);
+            else if (evt.stage === "prompt") setStageIndex(2);
+          } else if (evt.type === "contact_sheet" && typeof evt.dataUrl === "string") {
+            setContactSheetUrl(evt.dataUrl);
+            const shots = typeof evt.shotCount === "number" ? evt.shotCount : 1;
+            const w = typeof evt.width === "number" ? evt.width : 0;
+            const h = typeof evt.height === "number" ? evt.height : 0;
+            const dur = typeof evt.duration === "number" ? evt.duration.toFixed(1) : "";
+            setSheetCaption(
+              locale === "en"
+                ? `Extracted keyframes · ${w}×${h}${dur ? ` · ${dur}s` : ""} · ${shots} detected shot(s)`
+                : `已提取关键帧与波形 · ${w}×${h}${dur ? ` · ${dur}s` : ""} · 检测到 ${shots} 个镜头`,
+            );
+          } else if (evt.type === "reasoning" && typeof evt.delta === "string") {
+            setThinkingText((prev) => prev + evt.delta);
+          } else if (evt.type === "progress" && typeof evt.chars === "number") {
+            setWrittenChars(evt.chars);
+          }
+        },
+        t("failed"),
+      );
+      const finalResult = (done.result ?? done) as AnalysisResponse;
+      if (finalResult.metadata?.contactSheetUrl && !contactSheetUrl) {
+        setContactSheetUrl(finalResult.metadata.contactSheetUrl);
+      }
+      setResult(finalResult);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("failed"));
     } finally {
@@ -213,13 +260,28 @@ export default function MediaLabPage() {
             {loading ? <LuLoaderCircle className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <LuScanSearch className="mr-2 h-4 w-4" aria-hidden="true" />}
             {loading ? t("analyzing") : t("analyze")}
           </Button>
-          {loading && (
-            <div role="status" className="grid grid-cols-3 gap-2 text-center text-[11px] text-muted-foreground">
-              {["stageSample", "stageVision", "stagePrompt"].map((key, index) => (
-                <div key={key} className={`rounded-lg border px-2 py-2 ${index === 0 ? "border-primary/40 bg-primary/10 text-primary" : "border-border/50"}`}>{t(key)}</div>
-              ))}
-            </div>
-          )}
+          <ThinkingProgress
+            active={loading}
+            keepAfterDone
+            locale={locale}
+            stageLabel={
+              stageIndex === 0
+                ? (locale === "en" ? "Extracting keyframes & audio waveform…" : "正在提取关键帧与镜头切点…")
+                : stageIndex === 1
+                  ? (locale === "en" ? "Vision model analyzing composition & motion…" : "AI 视觉模型正在分析画面、光线与节奏…")
+                  : (locale === "en" ? "Writing structured creative breakdown…" : "正在生成结构化拆解与复用提示词…")
+            }
+            steps={[
+              { id: "sample", label: t("stageSample") },
+              { id: "vision", label: t("stageVision") },
+              { id: "prompt", label: t("stagePrompt") },
+            ]}
+            activeStepIndex={stageIndex}
+            thinkingText={thinkingText}
+            writtenChars={writtenChars}
+            previewImageUrl={contactSheetUrl || undefined}
+            previewCaption={sheetCaption || undefined}
+          />
         </section>
 
         <section aria-labelledby="analysis-heading" aria-live="polite" className="min-w-0 rounded-2xl border border-border/60 bg-card/45 p-4 sm:p-6">

@@ -28,9 +28,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const body = await req.json();
     const denied = authorize(req, body, "text");
     if (denied) return denied;
-    const { scriptId, llmConfig } = body as {
+    const { scriptId, llmConfig, stream: wantStream } = body as {
       scriptId?: string;
       llmConfig?: { baseUrl?: string; apiKey?: string; model?: string };
+      stream?: boolean;
     };
     if (!scriptId) return apiError(req, "缺少 scriptId", "Missing scriptId", 400);
     if (!llmConfig?.model) {
@@ -64,20 +65,83 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       apiKey: llmConfig.apiKey ?? "",
       model: llmConfig.model,
     });
+    const reqParams = {
+      model: llmConfig.model!,
+      messages: [{ role: "user" as const, content: prompt }],
+      // judges must be harsh and consistent, not creative — keep temperature low
+      temperature: 0.3,
+      max_tokens: 8000,
+      ...reasoningParams(llmConfig.baseUrl ?? ""),
+      ...jsonModeParams(llmConfig.baseUrl ?? ""),
+    };
+    const cfg = { baseUrl: llmConfig.baseUrl ?? "", apiKey: llmConfig.apiKey ?? "", model: llmConfig.model };
+
+    if (wantStream === true) {
+      const encoder = new TextEncoder();
+      const sse = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (payload: Record<string, unknown>) => {
+            try {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+            } catch {
+              /* client disconnected */
+            }
+          };
+          try {
+            send({ type: "status", stage: "thinking" });
+            let chars = 0;
+            let lastSentChars = 0;
+            let seenWriting = false;
+            const report = await completeWithJsonRetry(
+              client,
+              reqParams,
+              cfg,
+              (content) => parseJudgeResponse(content, shots),
+              {
+                onReasoning: (delta) => send({ type: "reasoning", delta }),
+                onContent: (delta) => {
+                  chars += delta.length;
+                  if (!seenWriting) {
+                    seenWriting = true;
+                    send({ type: "status", stage: "writing" });
+                  }
+                  if (chars - lastSentChars >= 60) {
+                    lastSentChars = chars;
+                    send({ type: "progress", chars });
+                  }
+                },
+                onRetry: () => send({ type: "status", stage: "retrying" }),
+              },
+            );
+            send({ type: "done", report });
+          } catch (error) {
+            console.error("判官团流式评审失败:", error);
+            const { zh, en } = llmErrorPair(error);
+            send({ type: "error", error: errText(req, zh || "判官团评审失败", en || "Judge panel failed") });
+          } finally {
+            try {
+              controller.close();
+            } catch {
+              /* ignore */
+            }
+          }
+        },
+      });
+      return new Response(sse, {
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+        },
+      });
+    }
+
     // The judge gates every hands-off chain before money is spent: one unparseable reply used to
     // abort the whole run, so it gets JSON mode plus one parse-driven retry like generation does.
     const report = await completeWithJsonRetry(
       client,
-      {
-        model: llmConfig.model!,
-        messages: [{ role: "user", content: prompt }],
-        // judges must be harsh and consistent, not creative — keep temperature low
-        temperature: 0.3,
-        max_tokens: 8000,
-        ...reasoningParams(llmConfig.baseUrl ?? ""),
-        ...jsonModeParams(llmConfig.baseUrl ?? ""),
-      },
-      { baseUrl: llmConfig.baseUrl ?? "", apiKey: llmConfig.apiKey ?? "", model: llmConfig.model },
+      reqParams,
+      cfg,
       (content) => parseJudgeResponse(content, shots),
     );
     return NextResponse.json(report);

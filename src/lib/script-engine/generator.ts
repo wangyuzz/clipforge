@@ -304,7 +304,7 @@ export interface ScriptStreamProgress {
  * Consume a streaming chat completion while separating reasoning_content / <think> blocks
  * from normal output content so UI can display live model thinking without polluting JSON.
  */
-async function collectStreamCompletion(
+export async function collectStreamCompletion(
   client: OpenAI,
   params: Omit<OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming, "stream">,
   cfg: { baseUrl?: string; apiKey?: string; model?: string },

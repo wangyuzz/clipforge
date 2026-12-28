@@ -24,6 +24,8 @@ import type { FilmPreview } from "@/lib/storyboard-film";
 import { useT, useLocale } from "@/lib/i18n";
 import { friendlyError } from "@/lib/friendly-error";
 import { ProjectHeader } from "@/components/project-header";
+import { readSseJsonStream } from "@/lib/sse-client";
+import { ThinkingProgress } from "@/components/thinking-progress";
 
 // shot type labels (label changed to i18n key, resolved per locale at render time)
 const shotTypeLabels: Record<Shot["type"], { labelKey: string; color: string }> = {
@@ -77,6 +79,9 @@ export default function ScriptPage() {
   } | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [genError, setGenError] = useState("");
+  const [genThinking, setGenThinking] = useState("");
+  const [genStage, setGenStage] = useState("");
+  const [genChars, setGenChars] = useState(0);
   const { llm } = useSettingsStore();
   // beginner/director split: simple mode swaps the 3-column editor for a read-and-go card
   const spendCapCny = useSettingsStore((st) => st.spendCapCny);
@@ -84,6 +89,9 @@ export default function ScriptPage() {
   const setUiMode = useSettingsStore((st) => st.setUiMode);
   // judge panel: four narrow judges tear the lines apart before generation money is spent
   const [judging, setJudging] = useState(false);
+  const [judgeThinking, setJudgeThinking] = useState("");
+  const [judgeStage, setJudgeStage] = useState("");
+  const [judgeChars, setJudgeChars] = useState(0);
   const [judgeReport, setJudgeReport] = useState<JudgeReport | null>(null);
   const [judgeError, setJudgeError] = useState("");
   const [judgeApplying, setJudgeApplying] = useState(false);
@@ -156,6 +164,9 @@ export default function ScriptPage() {
     }
     setIsGenerating(true);
     setGenError("");
+    setGenThinking("");
+    setGenStage(locale === "en" ? "AI thinking…" : "AI 正在思考脚本…");
+    setGenChars(0);
     try {
       const isTopic = projectMeta.contentType === "topic";
       // topic projects use /api/topic/script (no product needed); otherwise use the commerce script engine
@@ -166,6 +177,7 @@ export default function ScriptPage() {
             projectId: id,
             topic: projectMeta.topic || projectName,
             targetDuration: defaultTargetDuration,
+            stream: true,
             llmConfig: { baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model },
           }
         : {
@@ -177,6 +189,7 @@ export default function ScriptPage() {
             styleType: "auto",
             videoMode: projectMeta.videoMode,
             productImages: projectMeta.productImages,
+            stream: true,
             llmConfig: {
               baseUrl: llm.baseUrl,
               apiKey: llm.apiKey,
@@ -189,10 +202,25 @@ export default function ScriptPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      if (!res.ok) {
-        const e = await res.json().catch(() => ({}));
-        throw new Error(e.error || t("errorGenFailedCheckLlm"));
-      }
+      await readSseJsonStream(
+        res,
+        (evt) => {
+          if (evt.type === "status") {
+            const st = String(evt.stage || "");
+            if (st === "searching") setGenStage(locale === "en" ? "Searching web for latest info…" : "正在联网检索最新资料…");
+            else if (st === "analyzing") setGenStage(locale === "en" ? "Analyzing product images…" : "正在分析商品图片…");
+            else if (st === "thinking") setGenStage(locale === "en" ? "AI thinking…" : "AI 正在构思脚本…");
+            else if (st === "writing") setGenStage(locale === "en" ? "Writing shots & dialogue…" : "正在逐镜撰写台词…");
+            else if (st === "retrying") setGenStage(locale === "en" ? "Refining output format…" : "正在校验脚本格式…");
+            else if (st === "saving") setGenStage(locale === "en" ? "Saving script…" : "正在保存脚本…");
+          } else if (evt.type === "reasoning" && typeof evt.delta === "string") {
+            setGenThinking((prev) => prev + evt.delta);
+          } else if (evt.type === "progress" && typeof evt.chars === "number") {
+            setGenChars(evt.chars);
+          }
+        },
+        t("errorGenFailedCheckLlm"),
+      );
       await loadScripts();
     } catch (err) {
       setGenError(friendlyError(err, locale));
@@ -492,18 +520,36 @@ export default function ScriptPage() {
     setJudgeError("");
     setJudgeReport(null);
     setJudgeApplied(false);
+    setJudgeThinking("");
+    setJudgeStage(locale === "en" ? "Judge panel reviewing lines…" : "判官团正在逐镜审稿…");
+    setJudgeChars(0);
     try {
       const res = await fetch(`/api/project/${id}/script-judge`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           scriptId: currentScript.id,
+          stream: true,
           llmConfig: { baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model },
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || t("judgeFailed"));
-      setJudgeReport(data as JudgeReport);
+      const done = await readSseJsonStream<{ report?: JudgeReport } & Partial<JudgeReport>>(
+        res,
+        (evt) => {
+          if (evt.type === "status") {
+            const st = String(evt.stage || "");
+            if (st === "thinking") setJudgeStage(locale === "en" ? "Judges analyzing pacing & lines…" : "五位判官正在思考挑刺…");
+            else if (st === "writing") setJudgeStage(locale === "en" ? "Writing critiques & rewrites…" : "正在输出评审意见与重写稿…");
+            else if (st === "retrying") setJudgeStage(locale === "en" ? "Fixing report format…" : "正在校正报告格式…");
+          } else if (evt.type === "reasoning" && typeof evt.delta === "string") {
+            setJudgeThinking((prev) => prev + evt.delta);
+          } else if (evt.type === "progress" && typeof evt.chars === "number") {
+            setJudgeChars(evt.chars);
+          }
+        },
+        t("judgeFailed"),
+      );
+      setJudgeReport((done.report ?? done) as JudgeReport);
     } catch (e) {
       setJudgeError(e instanceof Error ? e.message : t("judgeFailed"));
     } finally {
@@ -657,6 +703,14 @@ export default function ScriptPage() {
               <Button variant="outline">{t("backToProjects")}</Button>
             </Link>
           </div>
+          <ThinkingProgress
+            active={isGenerating}
+            locale={locale}
+            stageLabel={genStage}
+            thinkingText={genThinking}
+            writtenChars={genChars}
+            className="mt-5 w-full text-left"
+          />
         </div>
       </div>
     );
@@ -809,6 +863,13 @@ export default function ScriptPage() {
                 {aiFilmError}
               </div>
             )}
+            <ThinkingProgress
+              active={isGenerating}
+              locale={locale}
+              stageLabel={genStage}
+              thinkingText={genThinking}
+              writtenChars={genChars}
+            />
             <div className="flex flex-col items-center gap-3">
               <details key={currentScript?.id} open={!savedShots} className="w-full">
                 <summary className={savedShots ? "mb-3 cursor-pointer text-center text-sm text-muted-foreground" : "hidden"}>
@@ -939,7 +1000,24 @@ export default function ScriptPage() {
                 </div>
               </div>
 
-              {/* judge-panel report: per-judge issues + before/after rewrites + one-click apply */}
+              {/* judge-panel progress & report: per-judge issues + before/after rewrites + one-click apply */}
+              <ThinkingProgress
+                active={judging}
+                keepAfterDone={Boolean(judgeReport)}
+                locale={locale}
+                stageLabel={judgeStage}
+                thinkingText={judgeThinking}
+                writtenChars={judgeChars}
+                className="mb-4"
+              />
+              <ThinkingProgress
+                active={isGenerating}
+                locale={locale}
+                stageLabel={genStage}
+                thinkingText={genThinking}
+                writtenChars={genChars}
+                className="mb-4"
+              />
               {judgeError && (
                 <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/5 px-4 py-2.5 text-xs text-red-400">{judgeError}</div>
               )}

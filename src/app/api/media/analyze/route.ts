@@ -74,58 +74,157 @@ export async function POST(req: NextRequest) {
     return apiError(req, mediaType === "image" ? "图片不能超过 15MB" : "视频不能超过 80MB", mediaType === "image" ? "Images must be 15MB or smaller" : "Videos must be 80MB or smaller", 400);
   }
 
-  const workingDir = await mkdtemp(join(tmpdir(), "clipforge-media-"));
-  try {
-    const extension = EXTENSIONS[resolvedMime] || extname(file.name) || ".bin";
-    const mediaPath = join(workingDir, `source${extension}`);
-    await writeFile(mediaPath, Buffer.from(await file.arrayBuffer()));
-    const metadata = await probeMedia(mediaPath);
-    let visualPath = mediaPath;
-    let frameTimes: number[] = [];
-    let cuts: number[] = [];
+  const wantStream = form.get("stream") === "1" || form.get("stream") === "true";
+  const fileBuffer = Buffer.from(await file.arrayBuffer());
+  const extension = EXTENSIONS[resolvedMime] || extname(file.name) || ".bin";
 
-    if (mediaType === "video") {
-      if (!(metadata.duration > 0)) return apiError(req, "无法读取视频，文件可能损坏", "Could not read the video; the file may be damaged", 400);
-      if (metadata.duration > MAX_VIDEO_SECONDS) {
-        return apiError(req, "视频最长支持 3 分钟", "Videos can be up to 3 minutes long", 400);
+  const runAnalysis = async (
+    emit?: (evt: Record<string, unknown>) => void,
+  ) => {
+    const workingDir = await mkdtemp(join(tmpdir(), "clipforge-media-"));
+    try {
+      emit?.({ type: "status", stage: "sample" });
+      const mediaPath = join(workingDir, `source${extension}`);
+      await writeFile(mediaPath, fileBuffer);
+      const metadata = await probeMedia(mediaPath);
+      let visualPath = mediaPath;
+      let frameTimes: number[] = [];
+      let cuts: number[] = [];
+
+      if (mediaType === "video") {
+        if (!(metadata.duration > 0)) {
+          throw Object.assign(new Error(errText(req, "无法读取视频，文件可能损坏", "Could not read the video; the file may be damaged")), { statusCode: 400 });
+        }
+        if (metadata.duration > MAX_VIDEO_SECONDS) {
+          throw Object.assign(new Error(errText(req, "视频最长支持 3 分钟", "Videos can be up to 3 minutes long")), { statusCode: 400 });
+        }
+        visualPath = join(workingDir, "contact-sheet.png");
+        const sheet = await generateContactSheet({ videoPath: mediaPath, outPath: visualPath, frames: 8, thumbWidth: 200, waveHeight: 100 });
+        frameTimes = sheet.frameTimes;
+        cuts = sheet.cuts;
       }
-      visualPath = join(workingDir, "contact-sheet.png");
-      const sheet = await generateContactSheet({ videoPath: mediaPath, outPath: visualPath, frames: 8, thumbWidth: 200, waveHeight: 100 });
-      frameTimes = sheet.frameTimes;
-      cuts = sheet.cuts;
-    }
 
-    const bytes = await readFile(visualPath);
-    const mime = mediaType === "video" ? "image/png" : resolvedMime;
-    const sampleContext = mediaType === "video"
-      ? `duration ${metadata.duration.toFixed(1)}s; ${cuts.length + 1} detected shots; representative frames at ${frameTimes.map((time) => `${time}s`).join(", ") || "even intervals"}`
-      : undefined;
-    const analysis = await analyzeVisualMedia({
-      imageDataUrl: `data:${mime};base64,${bytes.toString("base64")}`,
-      mediaType,
-      locale: pickLocale(req),
-      config,
-      sampleContext,
-    });
-    return NextResponse.json({
-      ...analysis,
-      metadata: {
-        width: metadata.width,
-        height: metadata.height,
-        size: file.size,
-        ...(mediaType === "video" && {
-          duration: metadata.duration,
-          hasAudio: metadata.hasAudio,
+      const bytes = await readFile(visualPath);
+      const mime = mediaType === "video" ? "image/png" : resolvedMime;
+      const imageDataUrl = `data:${mime};base64,${bytes.toString("base64")}`;
+
+      if (mediaType === "video") {
+        emit?.({
+          type: "contact_sheet",
+          dataUrl: imageDataUrl,
           shotCount: cuts.length + 1,
           frameTimes,
+          width: metadata.width,
+          height: metadata.height,
+          duration: metadata.duration,
+        });
+      }
+
+      emit?.({ type: "status", stage: "vision" });
+      const sampleContext = mediaType === "video"
+        ? `duration ${metadata.duration.toFixed(1)}s; ${cuts.length + 1} detected shots; representative frames at ${frameTimes.map((time) => `${time}s`).join(", ") || "even intervals"}`
+        : undefined;
+
+      let chars = 0;
+      let lastSentChars = 0;
+      let seenWriting = false;
+
+      const analysis = await analyzeVisualMedia({
+        imageDataUrl,
+        mediaType,
+        locale: pickLocale(req),
+        config,
+        sampleContext,
+        dimensions: { width: metadata.width, height: metadata.height },
+        ...(emit && {
+          progress: {
+            onReasoning: (delta) => {
+              emit({ type: "reasoning", delta });
+            },
+            onContent: (delta) => {
+              chars += delta.length;
+              if (!seenWriting) {
+                seenWriting = true;
+                emit({ type: "status", stage: "prompt" });
+              }
+              if (chars - lastSentChars >= 60) {
+                lastSentChars = chars;
+                emit({ type: "progress", chars });
+              }
+            },
+          },
         }),
+      });
+
+      return {
+        ...analysis,
+        metadata: {
+          width: metadata.width,
+          height: metadata.height,
+          size: file.size,
+          ...(mediaType === "video" && {
+            duration: metadata.duration,
+            hasAudio: metadata.hasAudio,
+            shotCount: cuts.length + 1,
+            frameTimes,
+            contactSheetUrl: imageDataUrl,
+          }),
+        },
+      };
+    } finally {
+      await rm(workingDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  };
+
+  if (wantStream) {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (payload: Record<string, unknown>) => {
+          try {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+          } catch {
+            /* client disconnected */
+          }
+        };
+        try {
+          const result = await runAnalysis(send);
+          send({ type: "done", result });
+        } catch (error) {
+          console.error("Media analysis stream failed:", error);
+          const pair = llmErrorPair(error);
+          const msg =
+            error && typeof error === "object" && "statusCode" in error && error instanceof Error
+              ? error.message
+              : errText(req, `媒体解构失败：${pair.zh}`, `Media analysis failed: ${pair.en}`);
+          send({ type: "error", error: msg });
+        } finally {
+          try {
+            controller.close();
+          } catch {
+            /* ignore */
+          }
+        }
       },
     });
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      },
+    });
+  }
+
+  try {
+    const result = await runAnalysis();
+    return NextResponse.json(result);
   } catch (error) {
+    if (error && typeof error === "object" && "statusCode" in error && error instanceof Error) {
+      return NextResponse.json({ error: error.message }, { status: Number((error as { statusCode?: number }).statusCode) || 400 });
+    }
     console.error("Media analysis failed:", error);
     const pair = llmErrorPair(error);
     return NextResponse.json({ error: errText(req, `媒体解构失败：${pair.zh}`, `Media analysis failed: ${pair.en}`) }, { status: 500 });
-  } finally {
-    await rm(workingDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
