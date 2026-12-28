@@ -2,11 +2,10 @@
 
 import { useRecentProjects } from "@/components/recent-projects";
 import { useModelCatalog } from "@/lib/hooks/use-model-catalog";
-import { ModelCatalogStatus } from "@/components/model-catalog-status";
 
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { LuZap, LuCheck, LuCircleX, LuImage, LuArrowRight, LuLoaderCircle, LuTriangleAlert, LuUpload, LuScissors, LuMaximize2, LuPlay, LuChevronLeft, LuChevronRight, LuDownload, LuX } from "react-icons/lu";
+import { LuZap, LuCheck, LuCircleX, LuImage, LuArrowRight, LuLoaderCircle, LuTriangleAlert, LuUpload, LuScissors, LuMaximize2, LuPlay, LuChevronLeft, LuChevronRight, LuDownload, LuX, LuSquare } from "react-icons/lu";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -98,7 +97,26 @@ export default function AssetsPage() {
   const tm = useT("materials");
   const locale = useLocale();
   const { id } = useParams<{ id: string }>();
-  const { providers, defaultImageModel, defaultVideoModel, customModels, imageParams, videoParams, llm, motionIntensity, setMotionIntensity, motionRealism, setMotionRealism, chainMode, setChainMode, visualLook, setVisualLook } = useSettingsStore();
+  const {
+    account,
+    providers,
+    defaultImageModel,
+    setDefaultImageModel,
+    defaultVideoModel,
+    setDefaultVideoModel,
+    customModels,
+    imageParams,
+    videoParams,
+    llm,
+    motionIntensity,
+    setMotionIntensity,
+    motionRealism,
+    setMotionRealism,
+    chainMode,
+    setChainMode,
+    visualLook,
+    setVisualLook,
+  } = useSettingsStore();
   // beginner/director split: simple mode hides the director panel, the storyboard-grid button
   // and per-shot camera tooling — beginners see shots + generate, nothing else
   const spendCapCny = useSettingsStore((st) => st.spendCapCny);
@@ -145,6 +163,13 @@ export default function AssetsPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isBatchGenerating, setIsBatchGenerating] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ phase: "image" | "motion"; done: number; total: number } | null>(null);
+  const [batchStopping, setBatchStopping] = useState(false);
+  const batchStopRef = useRef(false);
+  const autoMotionRef = useRef(autoMotion);
+  useEffect(() => {
+    autoMotionRef.current = autoMotion;
+  }, [autoMotion]);
   // state for "auto-fill visuals (free stock)" feature
   const [isFillingStock, setIsFillingStock] = useState(false);
   const [stockMsg, setStockMsg] = useState<string | null>(null);
@@ -1029,46 +1054,84 @@ export default function AssetsPage() {
     }
   }, [id, scriptId, videoModelTarget, videoParams, isFilmGenerating, presenterSheet, spendCapCny, filmPlan, filmNeedsCapAck, filmCapAck, t]);
 
-  // generate all in one click (sequential, to avoid hitting platform rate limits with concurrent requests).
-  // With auto-motion on, this runs TWO passes: (1) every static keyframe, (2) keyframe-chained i2v per shot —
-  // chaining needs the NEXT shot's keyframe to exist, which a single interleaved pass can't provide.
+  // Generate all shots concurrently (4 parallel for static keyframes, 3 parallel for motion in pin/off
+  // mode, sequential only when tail-frame continuity needs the previous shot's real tail frame).
+  // Re-reads autoMotionRef before Pass 2 and checks batchStopRef before each shot so the user can
+  // cancel remaining queued shots or toggle AI motion off mid-run.
+  const stopBatchGenerate = useCallback(() => {
+    batchStopRef.current = true;
+    setBatchStopping(true);
+  }, []);
+
   const generateAll = useCallback(async () => {
     const pending = assets.filter(a => !a.referenceCut?.locked &&
       (a.status === "pending" || a.status === "failed") && a.visualSource !== "user_upload");
     if (pending.length === 0) return;
+    batchStopRef.current = false;
+    setBatchStopping(false);
     setIsBatchGenerating(true);
-    const chained = autoMotion && !!videoModelTarget;
+    setBatchProgress({ phase: "image", done: 0, total: pending.length });
+    const runPool = async <T,>(items: T[], concurrency: number, worker: (item: T) => Promise<void>) => {
+      let cursor = 0;
+      const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+        while (true) {
+          if (batchStopRef.current) return;
+          const idx = cursor++;
+          if (idx >= items.length) return;
+          await worker(items[idx]);
+        }
+      });
+      await Promise.all(runners);
+    };
     try {
-      // freshly saved keyframes by shot — React state in this closure is stale during the loop
+      // Pass 1: generate static keyframes in parallel (up to 4 at once).
+      // Pass skipMotion:true so Pass 2 can chain keyframes cleanly and respect mid-run autoMotion toggle.
       const savedByShot = new Map<number, string>();
-      for (const asset of pending) {
-        const url = await generateOne(asset.shotId, { skipMotion: chained });
+      let imageDone = 0;
+      await runPool(pending, 4, async (asset) => {
+        const url = await generateOne(asset.shotId, { skipMotion: true });
         if (url) savedByShot.set(asset.shotId, url);
-      }
-      if (chained) {
-        // pass 2: i2v in script order; each shot chains into the next shot's keyframe when available.
-        // Existing static keyframes (generated in earlier sessions) participate too.
+        imageDone += 1;
+        setBatchProgress({ phase: "image", done: imageDone, total: pending.length });
+      });
+      window.dispatchEvent(new Event("randian:refresh-quota"));
+
+      // Pass 2: convert generated keyframes to video ONLY if AI motion is still enabled and not stopped.
+      if (!batchStopRef.current && autoMotionRef.current && videoModelTarget && savedByShot.size > 0) {
         const staticFrameOf = (a: AssetItem): string | undefined =>
           savedByShot.get(a.shotId) ?? (a.status === "done" && !a.isVideo ? a.thumbnailUrl : undefined);
-        for (let i = 0; i < assets.length; i++) {
-          const row = assets[i];
-          if (!savedByShot.has(row.shotId)) continue; // Existing takes can guide chaining, never re-bill them.
-          // tail mode: sequential continuation — the previous shot's real tail frame (captured at
-          // save time in this very loop) beats the shot's own keyframe as the first frame
-          const tailFrame = chainMode === "tail" && i > 0 ? assets[i - 1].lastFrameUrl ?? lastFrameByShot.current.get(assets[i - 1].shotId) : undefined;
-          const firstFrame = tailFrame ?? staticFrameOf(row);
-          if (!firstFrame) continue;
-          const next = assets[i + 1];
-          // pin mode pins the next keyframe as the last frame; tail/off modes never pin
-          const lastFrame = chainMode === "pin" && next && chainByDefault(row.type) ? staticFrameOf(next) : undefined;
-          // null = explicitly no chain (last shot / next frame unavailable)
-          await generateMotion(row.shotId, firstFrame, lastFrame ?? null);
+        const motionTargets = assets
+          .map((row, index) => ({ row, index }))
+          .filter(({ row }) => savedByShot.has(row.shotId));
+        if (motionTargets.length > 0) {
+          let motionDone = 0;
+          setBatchProgress({ phase: "motion", done: 0, total: motionTargets.length });
+          const concurrency = chainMode === "tail" ? 1 : 3;
+          await runPool(motionTargets, concurrency, async ({ row, index }) => {
+            if (!autoMotionRef.current) return;
+            const tailFrame =
+              chainMode === "tail" && index > 0
+                ? assets[index - 1].lastFrameUrl ?? lastFrameByShot.current.get(assets[index - 1].shotId)
+                : undefined;
+            const firstFrame = tailFrame ?? staticFrameOf(row);
+            if (!firstFrame) return;
+            const next = assets[index + 1];
+            const lastFrame =
+              chainMode === "pin" && next && chainByDefault(row.type) ? staticFrameOf(next) : undefined;
+            await generateMotion(row.shotId, firstFrame, lastFrame ?? null);
+            motionDone += 1;
+            setBatchProgress({ phase: "motion", done: motionDone, total: motionTargets.length });
+          });
+          window.dispatchEvent(new Event("randian:refresh-quota"));
         }
       }
     } finally {
+      batchStopRef.current = false;
+      setBatchStopping(false);
+      setBatchProgress(null);
       setIsBatchGenerating(false);
     }
-  }, [assets, generateOne, generateMotion, autoMotion, videoModelTarget, chainMode]);
+  }, [assets, generateOne, generateMotion, videoModelTarget, chainMode]);
 
   return (
     <div className="min-h-screen grid-bg">
@@ -1183,27 +1246,118 @@ export default function AssetsPage() {
               );
             })()}
             {composeLink ?? (!loading && !loadError && (!canCompose || isBatchGenerating) && (
-              <Button
-                onClick={generateAll}
-                disabled={busy || !assets.some(a => !a.referenceCut?.locked && a.visualSource !== "user_upload" && (a.status === "pending" || a.status === "failed"))}
-                variant={isReference ? "outline" : "default"}
-                className={isReference ? "text-xs" : "brand-gradient text-white text-xs"}
-              >
-                {isBatchGenerating ? (
-                  <>
-                    <LuLoaderCircle className="animate-spin mr-1.5 h-3.5 w-3.5" />
-                    {t("generatingAll")}
-                  </>
-                ) : (
-                  <>
-                    <LuZap className="w-3.5 h-3.5 mr-1" />
-                    {doneCount ? (locale === "zh" ? "补齐缺失素材" : "Generate missing media") : t("generateAll")}
-                  </>
+              <div className="inline-flex items-center gap-1.5">
+                <Button
+                  onClick={generateAll}
+                  disabled={busy || !assets.some(a => !a.referenceCut?.locked && a.visualSource !== "user_upload" && (a.status === "pending" || a.status === "failed"))}
+                  variant={isReference ? "outline" : "default"}
+                  className={isReference ? "text-xs" : "brand-gradient text-white text-xs"}
+                >
+                  {isBatchGenerating ? (
+                    <>
+                      <LuLoaderCircle className="animate-spin mr-1.5 h-3.5 w-3.5" />
+                      {batchProgress
+                        ? batchProgress.phase === "motion"
+                          ? (locale === "zh" ? `转动态 ${batchProgress.done}/${batchProgress.total}` : `Motion ${batchProgress.done}/${batchProgress.total}`)
+                          : (locale === "zh" ? `生图中 ${batchProgress.done}/${batchProgress.total}` : `Images ${batchProgress.done}/${batchProgress.total}`)
+                        : t("generatingAll")}
+                    </>
+                  ) : (
+                    <>
+                      <LuZap className="w-3.5 h-3.5 mr-1" />
+                      {doneCount ? (locale === "zh" ? "补齐缺失素材" : "Generate missing media") : t("generateAll")}
+                    </>
+                  )}
+                </Button>
+                {isBatchGenerating && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={batchStopping}
+                    onClick={stopBatchGenerate}
+                    className="h-9 text-xs text-destructive hover:text-destructive"
+                  >
+                    <LuSquare className="mr-1 h-3 w-3" />
+                    {batchStopping
+                      ? (locale === "zh" ? "停止中…" : "Stopping…")
+                      : (locale === "zh" ? "停止后续" : "Stop")}
+                  </Button>
                 )}
-              </Button>
+              </div>
             ))}
           </div>
         </div>
+
+        {/* Quick inline image & video model pickers (visible in both basic & director modes) */}
+        {(() => {
+          const imageChoices = account?.catalog.image?.length
+            ? account.catalog.image
+            : catalog.models.filter((m) => m.mediaType === "image").map((m) => m.id);
+          const videoChoices = account?.catalog.video?.length
+            ? account.catalog.video
+            : catalog.models.filter((m) => m.mediaType === "video").map((m) => m.id);
+          if (!imageChoices.length && !videoChoices.length) return null;
+          return (
+            <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border/50 bg-muted/15 px-3 py-2 text-xs">
+              {imageChoices.length > 0 && (
+                <label className="flex items-center gap-2">
+                  <span className="shrink-0 font-medium text-muted-foreground">
+                    {locale === "zh" ? "生图模型" : "Image model"}
+                  </span>
+                  <select
+                    value={defaultImageModel}
+                    disabled={busy}
+                    onChange={(e) => setDefaultImageModel(e.target.value)}
+                    className="h-8 max-w-[220px] truncate rounded-lg border border-border/60 bg-background px-2.5 text-xs text-foreground outline-none focus:border-primary"
+                  >
+                    {!imageChoices.includes(defaultImageModel) && defaultImageModel && (
+                      <option value={defaultImageModel}>{defaultImageModel}</option>
+                    )}
+                    {imageChoices.map((id) => (
+                      <option key={id} value={id}>{id}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {videoChoices.length > 0 && (
+                <label className="flex items-center gap-2">
+                  <span className="shrink-0 font-medium text-muted-foreground">
+                    {locale === "zh" ? "视频模型" : "Video model"}
+                  </span>
+                  <select
+                    value={defaultVideoModel}
+                    disabled={busy}
+                    onChange={(e) => setDefaultVideoModel(e.target.value)}
+                    className="h-8 max-w-[220px] truncate rounded-lg border border-border/60 bg-background px-2.5 text-xs text-foreground outline-none focus:border-primary"
+                  >
+                    {!videoChoices.includes(defaultVideoModel) && defaultVideoModel && (
+                      <option value={defaultVideoModel}>{defaultVideoModel}</option>
+                    )}
+                    {videoChoices.map((id) => (
+                      <option key={id} value={id}>{id}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {videoModelTarget && uiMode !== "pro" && (
+                <button
+                  type="button"
+                  onClick={() => setAutoMotion((v) => !v)}
+                  title={t("autoMotionTip")}
+                  className={`ml-auto flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-all ${
+                    autoMotion
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border/60 bg-background text-muted-foreground"
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${autoMotion ? "bg-primary" : "bg-muted-foreground/40"}`} />
+                  {t("autoMotion")}{autoMotion ? t("on") : t("off")}
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Director panel: global creative settings applied to every generation pass.
             One labeled container instead of loose pills scattered through the action bar.
@@ -1434,13 +1588,11 @@ export default function AssetsPage() {
           </div>
         )}
 
-        {/* auto-fill visuals hint/result (free stock, no key required, preferred path for topic
-            videos). Also renders when stockMsg is set alone — per-shot upload errors land there
-            and must stay visible even when the stock-fill offer itself is hidden. */}
-        {(offerStockFill || stockMsg) && (
+        {/* Show stock-fill / upload status messages only (hide outdated keyless BYOK hint when logged in) */}
+        {stockMsg && (
           <div className="mb-4 flex items-center gap-2 rounded-lg bg-primary/5 border border-primary/15 px-3 py-2 text-xs text-muted-foreground">
             <LuImage className="w-3.5 h-3.5 text-primary/70 shrink-0" />
-            <span>{stockMsg ?? t("stockFillTip")}</span>
+            <span>{stockMsg}</span>
           </div>
         )}
 
@@ -1867,7 +2019,6 @@ export default function AssetsPage() {
             {composeLink && <div className="mt-6 flex justify-end">{composeLink}</div>}
           </>
         )}
-        <ModelCatalogStatus statuses={catalog.statuses} pending={catalog.pending} onRetry={catalog.retry} />
         </Tools>
       </main>
 
