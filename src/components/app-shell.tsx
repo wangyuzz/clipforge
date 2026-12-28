@@ -195,9 +195,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Desktop sidebar */}
       <aside className={`sticky top-0 cf-shell-side hidden h-dvh shrink-0 flex-col transition-[width] md:flex ${collapsed ? "w-14" : "w-52"}`}>
         <div className="rc-brand-row" data-collapsed={collapsed}>
-          <Link href="/" aria-label="randianClip" className="cf-shell-brand">
+          <Link href="/" aria-label="片小二" className="cf-shell-brand">
             <img src="/randian-logo.png" alt="" width={30} height={30} />
-            {!collapsed && <span>randianClip</span>}
+            {!collapsed && <span>片小二</span>}
           </Link>
           <button type="button" onClick={toggleCollapsed}
             aria-label={t(collapsed ? "navExpand" : "navCollapse")}
@@ -266,9 +266,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Content column; mobile gets a slim top bar with a menu */}
       <div className="flex min-w-0 flex-1 flex-col">
         {pathname !== "/" && pathname !== "/start" && <header className="sticky top-0 z-50 flex h-12 items-center justify-between border-b border-border/50 bg-sidebar px-4 md:hidden">
-          <Link href="/" aria-label="randianClip" className="flex items-center gap-2">
+          <Link href="/" aria-label="片小二" className="flex items-center gap-2">
             <img src="/randian-logo.png" alt="" width={24} height={24} className="rounded-[7px]" />
-            <span className="hidden text-base font-semibold tracking-tight min-[370px]:inline">randianClip</span>
+            <span className="hidden text-base font-semibold tracking-tight min-[370px]:inline">片小二</span>
           </Link>
           <div className="flex items-center gap-1">
             <TaskCenter collapsed />

@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "randianClip",
-    short_name: "randianClip",
+    name: "片小二",
+    short_name: "片小二",
     start_url: "/start",
     display: "standalone",
     background_color: "#ffffff",

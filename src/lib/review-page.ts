@@ -113,7 +113,7 @@ function buildSafeZonePercentages(): Record<
  * Render a single self-contained offline HTML review page (`review.html`).
  */
 export function renderOfflineReviewHtml(input: ReviewPageInput): string {
-  const projectName = (input.projectName || input.projectId || "randianClip Review").trim();
+  const projectName = (input.projectName || input.projectId || "片小二 Review").trim();
   const projectId = (input.projectId || "unknown").trim();
   const compositionId = input.compositionId?.trim() || "latest";
   const videoSrc = sanitizeReviewMediaUrl(input.videoSrc);
@@ -201,7 +201,7 @@ export function renderOfflineReviewHtml(input: ReviewPageInput): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>randianClip Review — ${escapeHtml(projectName)}</title>
+<title>片小二 Review — ${escapeHtml(projectName)}</title>
 <style>
   :root {
     --bg: #0b0d12;
@@ -673,12 +673,12 @@ export function renderOfflineReviewHtml(input: ReviewPageInput): string {
     var plat = activePlatform === "off" ? "douyin" : activePlatform;
     if (!annotations.length) {
       return [
-        "randianClip Review Ready — project=" + state.projectId + " (comp=" + state.compositionId + ", platform=" + plat + ")",
+        "片小二 Review Ready — project=" + state.projectId + " (comp=" + state.compositionId + ", platform=" + plat + ")",
         "Click on the 9:16 phone frame to drop spatial + timestamp revision pins; this box will synthesize an exact Claude Code / clipforge-mcp patch prompt.",
       ].join("\\n");
     }
     var lines = [
-      "Apply the following review revisions to randianClip project '" + state.projectId + "' (composition '" + state.compositionId + "', target platform '" + plat + "'):",
+      "Apply the following review revisions to 片小二 project '" + state.projectId + "' (composition '" + state.compositionId + "', target platform '" + plat + "'):",
       "",
     ];
     annotations.forEach(function (ann, idx) {

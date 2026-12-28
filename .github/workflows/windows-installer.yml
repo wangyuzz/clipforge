@@ -44,13 +44,13 @@ jobs:
         run: |
           $files = @(Get-ChildItem release -File -Filter '*.exe')
           if ($files.Count -ne 1) { throw 'Expected one installer' }
-          $name = "randianClip-Setup-$env:TAG-x64.exe"
+          $name = "pianxiaoer-Setup-$env:TAG-x64.exe"
           Rename-Item -LiteralPath $files[0].FullName -NewName $name
-          $dir = Join-Path $env:RUNNER_TEMP 'randianClip-test'
+          $dir = Join-Path $env:RUNNER_TEMP 'pianxiaoer-test'
           $setup = Start-Process -FilePath "release/$name" -ArgumentList "/S /D=$dir" -PassThru -WindowStyle Hidden
           if (!$setup.WaitForExit(180000) -or $setup.ExitCode -ne 0) { throw 'Install failed' }
           $env:HEADLESS_SMOKE = '1'
-          $app = Start-Process -FilePath "$dir/randianClip.exe" -PassThru -WindowStyle Hidden -RedirectStandardOutput smoke.log -RedirectStandardError smoke.err
+          $app = Start-Process -FilePath "$dir/片小二.exe" -PassThru -WindowStyle Hidden -RedirectStandardOutput smoke.log -RedirectStandardError smoke.err
           if (!$app.WaitForExit(120000)) { throw 'Startup timeout' }
           Get-Content smoke.log, smoke.err
           if ($app.ExitCode -ne 0 -or !(Select-String -Path smoke.log -Pattern 'DB_ROUTE status=200' -Quiet)) { throw 'SQLite test failed' }
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: installer
-          path: release/randianClip-Setup-*-x64.exe
+          path: release/pianxiaoer-Setup-*-x64.exe
           if-no-files-found: error
           compression-level: 0
 
@@ -76,4 +76,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
-        run: gh release upload "$TAG" "randianClip-Setup-$TAG-x64.exe"
+        run: gh release upload "$TAG" "pianxiaoer-Setup-$TAG-x64.exe"

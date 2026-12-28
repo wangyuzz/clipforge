@@ -34,9 +34,9 @@ jobs:
           sha=$(jq -er 'select(.path == ".github/workflows/windows-zip.yml" and .head_branch == "main" and .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch")) | .head_sha' <<< "$run")
           version=$(gh api "repos/$GH_REPO/contents/package.json?ref=$sha" --jq .content | base64 -d | jq -er .version)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh run download "$RUN_ID" -n randianClip-Windows-x64
-          zip=randianClip-Windows-x64.zip
+          gh run download "$RUN_ID" -n pianxiaoer-Windows-x64
+          zip=pianxiaoer-Windows-x64.zip
           unzip -tq "$zip"
-          unzip -Z1 "$zip" randianClip.exe
+          unzip -Z1 "$zip" "片小二.exe"
           sha256sum "$zip"
-          gh release create "v$version" "$zip" --target "$sha" --title "randianClip v$version" --notes "$NOTES"
+          gh release create "v$version" "$zip" --target "$sha" --title "片小二 v$version" --notes "$NOTES"

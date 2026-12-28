@@ -25,10 +25,10 @@ const SAFE_ID = /^[a-zA-Z0-9\-]+$/;
 
 const SHARE_ERRORS: Record<AdTemplateShareError, { zh: string; en: string }> = {
   invalid_json: { zh: "不是有效的 JSON 文本", en: "Not valid JSON" },
-  wrong_kind: { zh: "这不是 randianClip 模板分享文件", en: "Not a randianClip template share file" },
+  wrong_kind: { zh: "这不是 片小二 模板分享文件", en: "Not a 片小二 template share file" },
   unsupported_version: {
-    zh: "模板文件版本比当前应用新，请先升级 randianClip",
-    en: "Template file is newer than this app; please upgrade randianClip",
+    zh: "模板文件版本比当前应用新，请先升级 片小二",
+    en: "Template file is newer than this app; please upgrade 片小二",
   },
   invalid_template: { zh: "模板内容无法解析", en: "Could not parse the template content" },
 };

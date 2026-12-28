@@ -134,7 +134,7 @@ export function RandianAccount({
     <div className={featured ? styles.featured : styles.compact}>
       {featured && (
         <aside className={styles.brand}>
-          <div className={styles.brandName}>randianClip</div>
+          <div className={styles.brandName}>片小二</div>
           <div className={styles.artwork}>
             <div className={styles.halo} aria-hidden="true" />
             <div className={styles.emblem}>
@@ -406,7 +406,7 @@ export function RandianAccount({
         {!account && (
           <p className={styles.hint}>
             <LuLockKeyhole aria-hidden="true" />
-            首次登录时，若账号没有令牌，将自动创建 randianClip 通用令牌。
+            首次登录时，若账号没有令牌，将自动创建 片小二 通用令牌。
           </p>
         )}
       </div>

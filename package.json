@@ -65,7 +65,7 @@
   },
   "build": {
     "appId": "com.clipforge.app",
-    "productName": "randianClip",
+    "productName": "片小二",
     "npmRebuild": false,
     "compression": "maximum",
     "directories": {

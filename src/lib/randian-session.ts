@@ -179,7 +179,7 @@ export function usable(tokens: Token[]) {
   const general = (t: Token) =>
     Number(/^(default|auto)?$/i.test(t.group?.trim() || ""));
   const named = (t: Token) =>
-    Number(/燃点tv|randiantv|clipforge/i.test(t.name));
+    Number(/片小二|燃点tv|randiantv|randianclip|clipforge/i.test(t.name));
   return tokens
     .filter(
       (t) =>
@@ -215,7 +215,7 @@ export async function bind(s: Session, requested?: number, firstLogin = false) {
       await upstream(
         "token/",
         {
-          name: "randianClip",
+          name: "片小二",
           expired_time: -1,
           remain_quota: 0,
           unlimited_quota: true,

@@ -101,7 +101,7 @@ export async function POST(
           404,
         );
       }
-      if (!draftName) draftName = `${project.name} - randianClip`;
+      if (!draftName) draftName = `${project.name} - 片小二`;
 
       const [script] = await db
         .select()

@@ -201,7 +201,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "scenario",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "hot-wardrobe-carry",
@@ -245,7 +245,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "drama",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "hot-street-encounter",
@@ -289,7 +289,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "scenario",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
 
   // ── 2. 带货模版 (remix) ───────────────────────────────────────────────────
@@ -344,7 +344,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "drama",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "remix-tsunami-coming",
@@ -397,7 +397,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "drama",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "remix-turn-the-tide",
@@ -441,7 +441,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "pain-point",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "remix-louvre-down-jacket",
@@ -476,7 +476,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "drama",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
 
   // ── 3. AI剧情带货 (drama) ─────────────────────────────────────────────────
@@ -522,7 +522,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "drama",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "drama-inlaw-tissue",
@@ -578,7 +578,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "drama",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "drama-family-approval",
@@ -622,7 +622,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "drama",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "drama-campus-comeback",
@@ -666,7 +666,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "drama",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
 
   // ── 4. AI带货视频 (commerce) ──────────────────────────────────────────────
@@ -712,7 +712,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "scenario",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "commerce-daily-chemical",
@@ -920,7 +920,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "scenario",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "womenswear-travel-vibe",
@@ -964,7 +964,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "scenario",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "womenswear-walk-in",
@@ -1008,7 +1008,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "scenario",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
 
   // ── 6. AI男装带货 (menswear) ──────────────────────────────────────────────
@@ -1054,7 +1054,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "scenario",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "menswear-dorm-room",
@@ -1098,7 +1098,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "scenario",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "menswear-car-follow",
@@ -1142,7 +1142,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "scenario",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "menswear-subway-look",
@@ -1186,7 +1186,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "scenario",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
 
   // ── 7. AI美妆带货 (beauty) ────────────────────────────────────────────────
@@ -1276,7 +1276,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "product_closeup",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "beauty-night-cream",
@@ -1355,7 +1355,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "pain-point",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
 
   // ── 8. AI探店视频 (store_visit) ───────────────────────────────────────────
@@ -1401,7 +1401,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "talking_head",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "store-sichuan-bistro",
@@ -1445,7 +1445,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "talking_head",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "store-hotpot-tour",
@@ -1489,7 +1489,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "scenario",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "store-teahouse-story",
@@ -1533,7 +1533,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "drama",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
 
   // ── 9. AI跨境电商 (crossborder) ───────────────────────────────────────────
@@ -1623,7 +1623,7 @@ const RAW_BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] = [
       },
     ],
     fallbackStyleType: "scenario",
-    sourceAttribution: "randianClip",
+    sourceAttribution: "片小二",
   },
   {
     id: "crossborder-skincare-review",

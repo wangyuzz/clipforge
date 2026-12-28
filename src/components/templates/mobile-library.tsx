@@ -58,7 +58,7 @@ export function MobileLibrary({ mobile, openAccess, templates, recentProjects, b
         {isHome ? (
           <>
             <div className={styles.wordmark}>
-              <Image src="/randian-logo.png" width={31} height={31} alt="" priority />randianClip
+              <Image src="/randian-logo.png" width={31} height={31} alt="" priority />片小二
             </div>
             <button aria-label={t("search")} className={styles.search} onClick={() => {
               browse();

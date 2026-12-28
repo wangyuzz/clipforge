@@ -331,7 +331,7 @@ export const transcript: NamespaceMessages = {
     exportDraft: "Export current draft",
     importPlan: "Import edit plan",
     draftImported: "Edit plan imported. Review it before rendering.",
-    draftImportFailed: "Invalid edit plan file. Choose a JSON file exported from randianClip.",
+    draftImportFailed: "Invalid edit plan file. Choose a JSON file exported from 片小二.",
     exportSrt: "SRT captions",
     exportVtt: "VTT captions",
     exportPlan: "Edit plan JSON",

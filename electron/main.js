@@ -40,7 +40,7 @@ function initLog() {
     const logDir = path.join(app.getPath("userData"), "logs");
     fs.mkdirSync(logDir, { recursive: true });
     logFilePath = path.join(logDir, "server.log");
-    fs.writeFileSync(logFilePath, `=== randianClip 启动 ${new Date().toISOString()} (${process.platform}/${process.arch}) ===\n`);
+    fs.writeFileSync(logFilePath, `=== 片小二 启动 ${new Date().toISOString()} (${process.platform}/${process.arch}) ===\n`);
   } catch {
     logFilePath = "";
   }
@@ -221,7 +221,7 @@ if (hasInstanceLock) app.whenReady().then(async () => {
     // window simply never appears and the user reports "clicked, nothing happened" with no way to diagnose.
     if (!process.env.HEADLESS_SMOKE) {
       dialog.showErrorBox(
-        "randianClip 启动失败 / Failed to start",
+        "片小二 启动失败 / Failed to start",
         `本地服务未能启动 / The local service failed to start.\n\n${(e && e.message) || e}\n\n` +
           `日志 / Log: ${logFilePath || "(不可用)"}\n\n--- 日志末尾 / log tail ---\n${readLogTail()}`
       );
@@ -257,7 +257,7 @@ function createWindow(url) {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 860,
-    title: "randianClip",
+    title: "片小二",
     icon: path.join(__dirname, "icon.png"),
     autoHideMenuBar: true,
     backgroundColor: "#ffffff",
@@ -284,7 +284,7 @@ function createWindow(url) {
     if (errorCode === -3) return; // ERR_ABORTED: benign (e.g. redirect/navigation), ignore
     log(`页面加载失败 code=${errorCode} desc=${errorDescription} url=${validatedURL}`);
     dialog.showErrorBox(
-      "randianClip 页面加载失败 / Page load failed",
+      "片小二 页面加载失败 / Page load failed",
       `${errorDescription} (${errorCode})\n${validatedURL}\n\n日志 / Log: ${logFilePath || "(不可用)"}`
     );
   });
