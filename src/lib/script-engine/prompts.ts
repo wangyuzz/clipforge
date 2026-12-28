@@ -628,8 +628,8 @@ export const OUTPUT_FORMAT_PROMPT = `
 
 注意事项：
 1. 第一个分镜的 type 必须是 "hook"，最后一个必须是 "cta"
-2. totalDuration 控制在15-30秒之间
-3. 分镜数量控制在5-8个
+2. totalDuration 贴合目标总时长（默认 15-30 秒）
+3. 单镜时长控制在 4-6 秒（适配主流视频模型 4-5 秒起拍，避免 2-3 秒过碎镜头被裁切）；15 秒视频建议 3 个分镜，20-30 秒建议 4-6 个分镜
 4. prompt 字段要用英文，风格描述要专业（如 cinematic, soft lighting, macro shot 等）
 5. visualSource 为 "product_image" 时，prompt 字段可省略
 `;
@@ -1011,8 +1011,8 @@ const TOPIC_OUTPUT_FORMAT_PROMPT = `
 
 注意事项：
 1. 第一个分镜 type 必须是 "hook"，最后一个必须是 "cta"（收尾升华）
-2. totalDuration 控制在 15-40 秒之间
-3. 分镜数量控制在 5-9 个
+2. totalDuration 贴合目标总时长（默认 15-40 秒）
+3. 单镜时长控制在 4-6 秒（适配主流视频模型 4-5 秒起拍，避免 2-3 秒过碎镜头被裁切）；15 秒视频建议 3 个分镜，20-30 秒建议 4-6 个分镜
 4. 全程不得出现任何商品、卖点、价格、购买/下单引导
 5. 每个分镜的 searchTerms 都不能省略，用常见、具象的英文词以保证素材库能搜到画面
 `;

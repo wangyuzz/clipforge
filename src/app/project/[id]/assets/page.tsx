@@ -11,6 +11,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useSettingsStore, isProviderReady } from "@/lib/stores/settings-store";
+import { getVideoModelSpec } from "@/lib/randian";
 import { mergeCustomModels, buildImageOptions, buildVideoOptions, filmVideoRequest, toEditVariant } from "@/lib/gen-params";
 import type { FilmPreview } from "@/lib/storyboard-film";
 import { useCharacterStore } from "@/lib/stores/project-store";
@@ -189,6 +190,35 @@ export default function AssetsPage() {
   const [editingCameraShot, setEditingCameraShot] = useState<number | null>(null);
   const [cameraDraft, setCameraDraft] = useState("");
   const [savingCameraShot, setSavingCameraShot] = useState<number | null>(null);
+  const [savingDuration, setSavingDuration] = useState(false);
+
+  const shotDurationOptions = useMemo(() => {
+    const spec = getVideoModelSpec(defaultVideoModel || "", account?.videoSpecs);
+    return spec.durations.length > 0 ? spec.durations : [4, 5, 6, 8, 10, 12, 15];
+  }, [defaultVideoModel, account?.videoSpecs]);
+
+  const updateShotDurations = useCallback(
+    async (shotIds: number[], durationSec: number) => {
+      if (!scriptId || shotIds.length === 0 || savingDuration) return;
+      const clamped = Math.min(15, Math.max(2, Math.round(durationSec)));
+      const idSet = new Set(shotIds);
+      setSavingDuration(true);
+      setAssets((prev) => prev.map((a) => (idSet.has(a.shotId) ? { ...a, duration: clamped } : a)));
+      try {
+        await fetch(`/api/project/${id}/scripts`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scriptId,
+            shotTexts: shotIds.map((shotId) => ({ shotId, duration: clamped })),
+          }),
+        });
+      } finally {
+        setSavingDuration(false);
+      }
+    },
+    [id, scriptId, savingDuration],
+  );
   // storyboard grid: one generation renders all shots in a 3x3 grid → cells become keyframes
   const [isGridGenerating, setIsGridGenerating] = useState(false);
   const [gridNotice, setGridNotice] = useState<string | null>(null);
@@ -1340,6 +1370,29 @@ export default function AssetsPage() {
                   </select>
                 </label>
               )}
+              {assets.length > 0 && scriptId && (
+                <label className="flex items-center gap-2">
+                  <span className="shrink-0 font-medium text-muted-foreground">
+                    {locale === "zh" ? "统一单镜时长" : "All shots"}
+                  </span>
+                  <select
+                    value=""
+                    disabled={busy || savingDuration}
+                    onChange={(e) => {
+                      const sec = Number(e.target.value);
+                      if (!Number.isFinite(sec) || sec <= 0) return;
+                      const unlocked = assets.filter((a) => !a.referenceCut?.locked).map((a) => a.shotId);
+                      void updateShotDurations(unlocked, sec);
+                    }}
+                    className="h-8 rounded-lg border border-border/60 bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
+                  >
+                    <option value="">{locale === "zh" ? "批量设时长…" : "Set all…"}</option>
+                    {shotDurationOptions.map((sec) => (
+                      <option key={sec} value={sec}>{sec}s</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {videoModelTarget && uiMode !== "pro" && (
                 <button
                   type="button"
@@ -1785,7 +1838,30 @@ export default function AssetsPage() {
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <strong className="text-sm tabular-nums text-foreground">{String(asset.shotId).padStart(2, "0")}</strong>
                           {typeInfo && <Badge className={`${typeInfo.color} border-0 text-[11px]`}>{t(typeInfo.key)}</Badge>}
-                          <span>{asset.duration}s</span>
+                          {scriptId && !asset.referenceCut?.locked ? (
+                            <select
+                              aria-label={locale === "zh" ? `镜头 ${asset.shotId} 时长` : `Shot ${asset.shotId} duration`}
+                              title={locale === "zh" ? "设置该镜视频生成时长（按当前视频模型支持档位）" : "Set shot duration"}
+                              value={asset.duration}
+                              disabled={busy || savingDuration}
+                              onChange={(e) => {
+                                const sec = Number(e.target.value);
+                                if (Number.isFinite(sec) && sec > 0) {
+                                  void updateShotDurations([asset.shotId], sec);
+                                }
+                              }}
+                              className="h-6 rounded-md border border-border/60 bg-background px-1.5 text-xs tabular-nums text-foreground outline-none hover:border-primary/60 focus:border-primary"
+                            >
+                              {!shotDurationOptions.includes(asset.duration) && (
+                                <option value={asset.duration}>{asset.duration}s</option>
+                              )}
+                              {shotDurationOptions.map((sec) => (
+                                <option key={sec} value={sec}>{sec}s</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span>{asset.duration}s</span>
+                          )}
                           {reality && <span>{reality === "real" ? t("badgeReal") : t("badgeAi")}</span>}
                           {asset.status === "done" && (
                             <span className="ml-auto inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">

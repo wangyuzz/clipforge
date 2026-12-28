@@ -38,6 +38,7 @@ interface ShotTextPatch {
   voiceover?: string;
   description?: string;
   camera?: string;
+  duration?: number;
 }
 
 /** Hard cap for an edited camera sentence (motion prompts must stay camera-led and short). */
@@ -73,17 +74,32 @@ export async function PATCH(
           if (p && typeof p.shotId === "number") patchByShot.set(p.shotId, p);
         }
         if ((row.shots ?? []).some(shot => patchByShot.has(shot.shotId) && referenceLocked(shot))) return apiError(req, "请先解锁参考镜头", "Unlock the reference shot first", 409);
+        let durationChanged = false;
         const shots = (row.shots ?? []).map((shot) => {
           const p = patchByShot.get(shot.shotId);
           if (!p) return shot;
+          const nextDuration =
+            typeof p.duration === "number" && Number.isFinite(p.duration)
+              ? Math.min(15, Math.max(2, Math.round(p.duration)))
+              : undefined;
+          if (nextDuration !== undefined) durationChanged = true;
           return {
             ...shot,
             ...(typeof p.voiceover === "string" && { voiceover: p.voiceover.trim() }),
             ...(typeof p.description === "string" && { description: p.description.trim() }),
             ...(typeof p.camera === "string" && { camera: p.camera.trim().slice(0, CAMERA_MAX_LEN) }),
+            ...(nextDuration !== undefined && { duration: nextDuration }),
           };
         });
-        const updated = tx.update(scripts).set({ shots }).where(eq(scripts.id, scriptId)).returning().get();
+        const totalDuration = durationChanged
+          ? Math.round(shots.reduce((sum, s) => sum + (Number.isFinite(s.duration) ? s.duration : 0), 0))
+          : row.totalDuration;
+        const updated = tx
+          .update(scripts)
+          .set({ shots, totalDuration })
+          .where(eq(scripts.id, scriptId))
+          .returning()
+          .get();
         return NextResponse.json({ success: true, script: updated });
       });
     }
