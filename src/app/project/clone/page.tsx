@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { useSettingsStore, isProviderReady } from "@/lib/stores/settings-store";
+import { useProductLibraryStore } from "@/lib/stores/product-library-store";
 import { mergeCustomModels, buildVideoOptions } from "@/lib/gen-params";
 import { referenceModelFor, buildReplicatePrompt, REPLICATE_MAX_REF_SEC, type ReplicateShot } from "@/lib/replicate-plan";
 import { useT } from "@/lib/i18n";
@@ -23,11 +24,13 @@ interface StoryboardCard {
   duration: string;
 }
 
-/** product image data */
+/** product image data (either a newly picked local File or an existing product-library image URL) */
 interface ProductImage {
   id: string;
-  file: File;
+  file?: File;
+  persistedUrl?: string;
   previewUrl: string;
+  label?: string;
 }
 
 /** real reference-video analysis result (from /api/replicate/analyze) */
@@ -51,6 +54,8 @@ export default function ClonePage() {
   const t = useT("clone");
   const router = useRouter();
   const { llm, providers, defaultVideoModel, customModels, videoParams } = useSettingsStore();
+  const { products } = useProductLibraryStore();
+  const [selectedLibraryId, setSelectedLibraryId] = useState("");
 
   // video URL and analysis state
   const [videoUrl, setVideoUrl] = useState("");
@@ -124,46 +129,40 @@ export default function ClonePage() {
   }, [providers, defaultVideoModel, customModels]);
 
   /**
-   * Analyze the reference. With an uploaded video file this is REAL analysis:
-   * ffmpeg scene-cut detection returns the actual shot skeleton (count + durations),
-   * which later drives rhythm-matched script generation. With only a URL (platform
-   * pages can't be downloaded), it falls back to the generic high-conversion
-   * structure reference — labeled as such in the UI.
+   * Analyze the reference: supports both uploaded local video files and direct public
+   * video URLs (mp4/webm/mov). Both go through real FFmpeg scene-cut analysis on the server.
    */
   const handleAnalyze = useCallback(async () => {
-    if (!videoUrl.trim() && !refVideoFile) return;
+    const trimmedUrl = videoUrl.trim();
+    if (!trimmedUrl && !refVideoFile) return;
     setIsAnalyzing(true);
     setStoryboards([]);
     setRefAnalysis(null);
     setAnalyzeError("");
     try {
+      let res: Response;
       if (refVideoFile) {
         const fd = new FormData();
         fd.append("file", refVideoFile);
-        const res = await fetch("/api/replicate/analyze", { method: "POST", body: fd });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || t("analyzeFailed"));
-        setRefAnalysis(data as RefAnalysis);
-        setStoryboards(
-          (data.shots as ReplicateShot[]).map((s) => ({
-            id: s.index,
-            title: t("realShotTitle", { n: s.index }),
-            description: t("realShotDesc"),
-            duration: `${s.duration}s`,
-          }))
-        );
-        return;
+        res = await fetch("/api/replicate/analyze", { method: "POST", body: fd });
+      } else {
+        res = await fetch("/api/replicate/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: trimmedUrl }),
+        });
       }
-      // URL-only fallback: the generic structure reference (honest label in structureHint)
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      setStoryboards([
-        { id: 1, title: t("shot1Title"), description: t("shot1Desc"), duration: "0-3s" },
-        { id: 2, title: t("shot2Title"), description: t("shot2Desc"), duration: "3-8s" },
-        { id: 3, title: t("shot3Title"), description: t("shot3Desc"), duration: "8-15s" },
-        { id: 4, title: t("shot4Title"), description: t("shot4Desc"), duration: "15-25s" },
-        { id: 5, title: t("shot5Title"), description: t("shot5Desc"), duration: "25-35s" },
-        { id: 6, title: t("shot6Title"), description: t("shot6Desc"), duration: "35-40s" },
-      ]);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || t("analyzeFailed"));
+      setRefAnalysis(data as RefAnalysis);
+      setStoryboards(
+        (data.shots as ReplicateShot[]).map((s) => ({
+          id: s.index,
+          title: t("realShotTitle", { n: s.index }),
+          description: t("realShotDesc"),
+          duration: `${s.duration}s`,
+        }))
+      );
     } catch (err) {
       setAnalyzeError(err instanceof Error ? err.message : t("analyzeFailed"));
     } finally {
@@ -188,15 +187,36 @@ export default function ClonePage() {
     if (!projRes.ok) throw new Error(t("errorProjectCreate"));
     const project = await projRes.json();
 
-    const formData = new FormData();
-    productImages.forEach((img) => formData.append("files", img.file));
-    formData.append("projectId", project.id);
-    const uploadRes = await fetch("/api/upload", { method: "POST", body: formData });
-    if (!uploadRes.ok) {
-      const e = await uploadRes.json().catch(() => ({}));
-      throw new Error(e.error || t("errorCloneFailed"));
+    const filesToUpload: File[] = [];
+    const existingPaths: string[] = [];
+    for (const [idx, img] of productImages.entries()) {
+      if (img.file) {
+        filesToUpload.push(img.file);
+      } else if (img.persistedUrl) {
+        if (/^\/api\/files\//.test(img.persistedUrl)) {
+          existingPaths.push(img.persistedUrl);
+        } else {
+          const r = await fetch(img.persistedUrl);
+          if (!r.ok) throw new Error(t("errorCloneFailed"));
+          const blob = await r.blob();
+          filesToUpload.push(new File([blob], `product-${idx}.png`, { type: blob.type || "image/png" }));
+        }
+      }
     }
-    const { paths } = await uploadRes.json();
+    let uploadedPaths: string[] = [];
+    if (filesToUpload.length > 0) {
+      const formData = new FormData();
+      filesToUpload.forEach((f) => formData.append("files", f));
+      formData.append("projectId", project.id);
+      const uploadRes = await fetch("/api/upload", { method: "POST", body: formData });
+      if (!uploadRes.ok) {
+        const e = await uploadRes.json().catch(() => ({}));
+        throw new Error(e.error || t("errorCloneFailed"));
+      }
+      const data = await uploadRes.json();
+      uploadedPaths = Array.isArray(data.paths) ? data.paths : [];
+    }
+    const paths = [...existingPaths, ...uploadedPaths];
     const updated = await fetch(`/api/project/${project.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -222,7 +242,7 @@ export default function ClonePage() {
     setReplicateError("");
     setReplicateResult(null);
     try {
-      const inputKey = JSON.stringify([refVideoFile ? [refVideoFile.name, refVideoFile.size, refVideoFile.lastModified] : refAnalysis.path, productName, productFeatures, productImages.map(image => [image.file.name, image.file.size, image.file.lastModified])]);
+      const inputKey = JSON.stringify([refVideoFile ? [refVideoFile.name, refVideoFile.size, refVideoFile.lastModified] : refAnalysis.path, productName, productFeatures, productImages.map(image => image.file ? [image.file.name, image.file.size, image.file.lastModified] : image.persistedUrl)]);
       const previous = sessionStorage.getItem("clipforge-replicate-operation");
       const savedOperation = previous ? JSON.parse(previous) : null;
       const { projectId, paths } = savedOperation?.inputKey === inputKey ? savedOperation : await createCloneProject();
@@ -355,11 +375,43 @@ export default function ClonePage() {
     [productImages.length]
   );
 
+  /** pick a saved product from the Product Library */
+  const handleSelectLibraryProduct = useCallback(
+    (productId: string) => {
+      setSelectedLibraryId(productId);
+      const picked = products.find((p) => p.id === productId);
+      if (!picked) return;
+      setProductName(picked.name);
+      const desc = [
+        picked.description?.trim(),
+        picked.price ? `参考价：${picked.price}` : "",
+        picked.targetAudience ? `目标人群：${picked.targetAudience}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+      if (desc) setProductFeatures(desc);
+      if (Array.isArray(picked.images) && picked.images.length > 0) {
+        setProductImages((prev) => {
+          prev.forEach((img) => {
+            if (img.file) URL.revokeObjectURL(img.previewUrl);
+          });
+          return picked.images.slice(0, 5).map((url, idx) => ({
+            id: `lib-${picked.id}-${idx}`,
+            persistedUrl: url,
+            previewUrl: url,
+            label: picked.name,
+          }));
+        });
+      }
+    },
+    [products]
+  );
+
   /** remove an uploaded image */
   const removeImage = useCallback((id: string) => {
     setProductImages((prev) => {
       const target = prev.find((img) => img.id === id);
-      if (target) URL.revokeObjectURL(target.previewUrl);
+      if (target?.file) URL.revokeObjectURL(target.previewUrl);
       return prev.filter((img) => img.id !== id);
     });
   }, []);
@@ -576,6 +628,35 @@ export default function ClonePage() {
           >
             <CardContent className="p-6 space-y-6">
               <fieldset disabled={!hasAnalysis} className="min-w-0 space-y-6">
+              {/* pick directly from Product Library */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="clone-product-library">{t("pickFromLibrary")}</Label>
+                  <Link href="/products" className="text-xs text-primary hover:underline">
+                    {t("goToLibrary")}
+                  </Link>
+                </div>
+                {products.length > 0 ? (
+                  <select
+                    id="clone-product-library"
+                    value={selectedLibraryId}
+                    onChange={(e) => handleSelectLibraryProduct(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm"
+                  >
+                    <option value="">{t("pickFromLibraryPlaceholder")}</option>
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}{p.price ? ` · ${p.price}` : ""}{p.images.length ? ` (${p.images.length}张图)` : ""}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    商品库暂无商品，可前往商品库添加后在此一键选用。
+                  </p>
+                )}
+              </div>
+
               {/* product image drag-and-drop upload */}
               <div className="space-y-2">
                 <Label htmlFor="product-files">
@@ -660,7 +741,7 @@ export default function ClonePage() {
                             <button
                               type="button"
                               className="absolute top-1 right-1 h-5 w-5 rounded-full bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
-                              aria-label={t("removeProductPhoto", { name: img.file.name })}
+                              aria-label={t("removeProductPhoto", { name: img.file?.name || img.label || t("productImageAlt") })}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 removeImage(img.id);

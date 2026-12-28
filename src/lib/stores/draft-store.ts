@@ -34,7 +34,7 @@ export interface RemixDraft {
 
 export const DEFAULT_START_DRAFT: StartDraft = {
   mode: "topic",
-  genMode: "free",
+  genMode: "ai",
   form: "auto",
   presenterId: "",
   productName: "",
@@ -145,6 +145,21 @@ export const useDraftStore = create<DraftState>()(
     }),
     {
       name: "clipforge-drafts-v1",
+      version: 2,
+      migrate: (persistedState: unknown, version: number) => {
+        if (persistedState && typeof persistedState === "object" && version < 2) {
+          const state = persistedState as { startDraft?: Partial<StartDraft> };
+          return {
+            ...state,
+            startDraft: {
+              ...DEFAULT_START_DRAFT,
+              ...(state.startDraft ?? {}),
+              genMode: "ai",
+            },
+          };
+        }
+        return persistedState as DraftState;
+      },
       storage: createPersistentStorage(),
     },
   ),

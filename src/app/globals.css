@@ -182,15 +182,50 @@
 .cf-shell-nav svg { width:17px; height:17px; }
 .dark .cf-shell-side { border-color:#ffffff08; }
 
-.rc-history a {
+.rc-history-row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
+  gap: 2px;
+  border-radius: 9px;
+}
+.rc-history-row:hover { background: var(--muted); }
+.rc-history a {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 8px 9px 12px;
   font-size: 13px;
   border-radius: 9px;
   color: var(--secondary-foreground);
 }
 .rc-history a[aria-current="page"] { color: var(--foreground); background: var(--muted); }
-.rc-history a:hover { background: var(--muted); }
+.rc-history a:hover { background: transparent; }
 .rc-history span { flex: 1; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.rc-history-del {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transition: opacity 0.12s, color 0.12s, background 0.12s;
+}
+.rc-history-row:hover .rc-history-del,
+.rc-history-del:focus-visible { opacity: 1; }
+.rc-history-del:hover { color: var(--destructive); background: var(--background); }
+.rc-history-confirm {
+  flex-shrink: 0;
+  margin-right: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--destructive);
+}

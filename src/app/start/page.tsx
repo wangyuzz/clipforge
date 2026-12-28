@@ -90,7 +90,7 @@ export default function StartPage() {
   const [mode, setModeState] = useState<Mode>("topic");
   // generation-task mode: the free/paid fork, explicit with cost up front
   // (open-source BYOK — AI charges go to the user's own model platform, never to us)
-  const [genMode, setGenModeState] = useState<"free" | "ai">("free");
+  const [genMode, setGenModeState] = useState<"free" | "ai">("ai");
   // commerce form (AI mode only): what the finished video looks like
   const [form, setFormState] = useState<FormId>("auto");
   const { characters } = useCharacterStore();
@@ -974,17 +974,31 @@ export default function StartPage() {
                 </div>
                 {recent.map(project => {
                   const thumbnail = Array.isArray(project.productImages) && project.productImages.find(url => typeof url === "string" && (url.startsWith("/api/files/") || url.startsWith("/examples/")));
-                  return <Link key={project.id} href={`/project/${project.id}/${stepFor(project.status)}`} className="cf-project">
-                    <span className="cf-project-name">
-                      {thumbnail ? <span className="cf-project-poster">
-                        {/* eslint-disable-next-line @next/next/no-img-element -- user's local project photo */}
-                        <img src={thumbnail} alt="" width={36} height={30}/>
-                      </span> : <span className="cf-project-poster"><FileVideo size={16}/></span>}
-                      <span className="cf-project-title">{project.name || project.productName || t("untitledProject")}</span>
-                    </span>
-                    <span className="cf-stage">{t(stageKeyFor(project.status))}{project.status === "assets" && project.totalShots > 0 ? " " + project.savedShots + "/" + project.totalShots : ""}</span>
-                    <time>{formatRelativeTime(project.updatedAt, locale)}</time>
-                  </Link>;
+                  return <div key={project.id} className="group flex items-center gap-1">
+                    <Link href={`/project/${project.id}/${stepFor(project.status)}`} className="cf-project flex-1 min-w-0">
+                      <span className="cf-project-name">
+                        {thumbnail ? <span className="cf-project-poster">
+                          {/* eslint-disable-next-line @next/next/no-img-element -- user's local project photo */}
+                          <img src={thumbnail} alt="" width={36} height={30}/>
+                        </span> : <span className="cf-project-poster"><FileVideo size={16}/></span>}
+                        <span className="cf-project-title">{project.name || project.productName || t("untitledProject")}</span>
+                      </span>
+                      <span className="cf-stage">{t(stageKeyFor(project.status))}{project.status === "assets" && project.totalShots > 0 ? " " + project.savedShots + "/" + project.totalShots : ""}</span>
+                      <time>{formatRelativeTime(project.updatedAt, locale)}</time>
+                    </Link>
+                    <button
+                      type="button"
+                      title={locale === "zh" ? "删除项目" : "Delete project"}
+                      aria-label={locale === "zh" ? "删除项目" : "Delete project"}
+                      onClick={async () => {
+                        const res = await fetch(`/api/project/${encodeURIComponent(project.id)}`, { method: "DELETE" });
+                        if (res.ok) refreshProjects();
+                      }}
+                      className="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      {locale === "zh" ? "删除" : "Delete"}
+                    </button>
+                  </div>;
                 })}
               </div> : <p className="cf-empty"><FolderOpen size={17} />{t(recentStatus === "error" ? "recentError" : recentStatus === "loading" ? "recentLoading" : "recentEmpty")}</p>}
             </section>

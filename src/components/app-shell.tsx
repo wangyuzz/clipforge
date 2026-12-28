@@ -3,11 +3,11 @@
 import { useEffect, useState } from "react";
 import { ProjectListContext, useProjectList, stepFor, stageKeyFor } from "./recent-projects";
 import Link from "next/link";
-import { Sun, Moon, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Sun, Moon, PanelLeftClose, PanelLeftOpen, Trash2 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { LanguageToggle } from "@/components/language-toggle";
 import { TaskCenter } from "@/components/task-center";
-import { useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import {
   DropdownMenu,
@@ -101,20 +101,94 @@ function NavIcon({ name }: { name: string }) {
  *   mode reveals the pro tooling (director panel, per-shot camera etc.);
  * - collapse — icon-only rail, persisted per device.
  */
-function RecentProjects({ recent }: Pick<ReturnType<typeof useProjectList>, "recent">) {
+function RecentProjects({
+  recent,
+  refreshProjects,
+}: Pick<ReturnType<typeof useProjectList>, "recent" | "refreshProjects">) {
   const pathname = usePathname();
+  const router = useRouter();
   const t = useT("start");
+  const locale = useLocale();
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
   if (!recent.length) return null;
+
+  const handleDelete = async (id: string) => {
+    if (deletingId) return;
+    setDeletingId(id);
+    try {
+      const res = await fetch(`/api/project/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (res.ok) {
+        setConfirmId(null);
+        refreshProjects();
+        if (pathname.startsWith(`/project/${id}/`)) {
+          router.push("/");
+        }
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
-        <div className="rc-history">
-          <div className="cf-shell-section">{t("recentLabel")}</div>
-          {recent.map(project => (
-            <Link key={project.id} aria-current={pathname.startsWith(`/project/${project.id}/`) ? "page" : undefined} href={`/project/${project.id}/${stepFor(project.status)}`}>
+    <div className="rc-history">
+      <div className="cf-shell-section">{t("recentLabel")}</div>
+      {recent.map((project) => {
+        const confirming = confirmId === project.id;
+        const deleting = deletingId === project.id;
+        return (
+          <div
+            key={project.id}
+            className="rc-history-row group"
+            onMouseLeave={() => {
+              if (confirming && !deleting) setConfirmId(null);
+            }}
+          >
+            <Link
+              aria-current={pathname.startsWith(`/project/${project.id}/`) ? "page" : undefined}
+              href={`/project/${project.id}/${stepFor(project.status)}`}
+            >
               <span>{project.name || project.productName || t("untitledProject")}</span>
-              <small className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{t(stageKeyFor(project.status))}{project.status === "assets" && project.savedShots > 0 ? ` ${project.savedShots}/${project.totalShots}` : ""}</small>
+              <small className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                {t(stageKeyFor(project.status))}
+                {project.status === "assets" && project.savedShots > 0 ? ` ${project.savedShots}/${project.totalShots}` : ""}
+              </small>
             </Link>
-          ))}
-        </div>
+            {confirming ? (
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void handleDelete(project.id);
+                }}
+                className="rc-history-confirm"
+                aria-label={locale === "zh" ? "确认删除项目" : "Confirm delete project"}
+              >
+                {deleting ? "…" : locale === "zh" ? "删除" : "Del"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={Boolean(deletingId)}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setConfirmId(project.id);
+                }}
+                title={locale === "zh" ? "删除项目" : "Delete project"}
+                aria-label={locale === "zh" ? "删除项目" : "Delete project"}
+                className="rc-history-del"
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -216,7 +290,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {section.items.map(navLink)}
             </div>
           ))}
-          {!collapsed && <RecentProjects recent={projects.recent} />}
+          {!collapsed && <RecentProjects recent={projects.recent} refreshProjects={projects.refreshProjects} />}
         </nav>
         <div className={`space-y-1 border-t border-border/50 py-3 ${collapsed ? "px-2" : "px-3"}`}>
           {/* UI mode: beginner ⇄ director (hidden when collapsed — expand to switch) */}
