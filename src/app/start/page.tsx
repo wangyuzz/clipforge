@@ -687,6 +687,7 @@ export default function StartPage() {
                     {/* eslint-disable-next-line @next/next/no-img-element -- packaged sample image */}
                     <img src={ex.image} width={28} height={28} alt="" />{ex.name}
                   </button>)}
+                  <Link href="/examples/showcase" className="cf-chip">{locale === "zh" ? "离线样片试改" : "Try offline demos"}<ArrowRight size={14} /></Link>
                 </div>
                 <div className="cf-fields">
                 <label className="cf-field"><span>{t("productField")}</span>

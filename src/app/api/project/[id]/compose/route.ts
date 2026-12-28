@@ -5,11 +5,15 @@ import { getDataDir, fileNameOf } from "@/lib/paths";
 import { ffprobeBin, ffmpegBin } from "@/lib/ffmpeg-path";
 import { join } from "path";
 import { existsSync } from "fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdir, rm, writeFile } from "fs/promises";
 import { apiError } from "@/lib/api-error";
 import { hasTTSConfig } from "@/lib/tts-presets";
 import { generateSpeech, estimateSpeechSeconds, type TTSConfig } from "@/lib/tts";
 import { stripPauseMarks } from "@/lib/voice-markup";
+import { resolveUploadFilePath } from "@/lib/remote-image";
+import { LOCAL_SHOWCASE_IDS, SAAS_TEMPLATE_ID, PODCAST_TEMPLATE_ID } from "@/lib/examples";
 import { shotEmotion, EMOTION_TTS } from "@/lib/emotion-acting";
 import type { TTSWord } from "@/lib/edge-tts";
 import { resolveRenderProfile, isRenderPreset } from "@/lib/compose-presets";
@@ -25,6 +29,7 @@ import {
 import { extractFirstFrame } from "@/lib/video-composer/frame-extract";
 import { buildSubtitleTimeline, padDurationsForFade, segmentBoundaries, type TimelineSegment } from "@/lib/video-composer/timeline";
 import { buildKaraokeAss } from "@/lib/video-composer/karaoke";
+import { buildFallbackAss, needsAssFallback } from "@/lib/video-composer/ass-fallback";
 import { isAudibleFromVolumedetect } from "@/lib/video-composer/audio-probe";
 import { buildComplianceOverlays } from "@/lib/compliance-overlays";
 import { fetchFreeBgm, moodQueryForCategory, moodQueryForMood } from "@/lib/free-bgm";
@@ -113,10 +118,8 @@ class ReferenceExportError extends Error {}
 /** 把 /api/files/{pid}/{file} 形式的访问路径还原为本地磁盘绝对路径 */
 function toLocalPath(fileRef: string | undefined): string | undefined {
   if (!fileRef) return undefined;
-  const m = fileRef.match(/\/api\/files\/(.+)/);
-  if (!m) return undefined;
-  const p = join(getDataDir(), "uploads", m[1]);
-  return existsSync(p) ? p : undefined;
+  const p = resolveUploadFilePath(fileRef);
+  return p && existsSync(p) ? p : undefined;
 }
 
 /** 按镜头类型给商品原图分镜分配一个默认运镜 */
@@ -209,21 +212,15 @@ export async function POST(
     const ttsDir = join(getDataDir(), "uploads", id, "tts", shots[0].dubLanguage ? selected.id : "");
     if (ttsConfig) await mkdir(ttsDir, { recursive: true });
 
+    const probeFile = promisify(execFile);
     /** 探测视频文件是否带「可听见」的音轨（自带语音/音效）；仅静音/空轨不算，让免费 TTS 旁白照常生效 */
     async function videoHasAudio(filePath: string): Promise<boolean> {
       try {
-        const { exec } = await import("child_process");
-        const { promisify } = await import("util");
-        const execAsync = promisify(exec);
         // 1) 先看有没有音频流
-        const { stdout } = await execAsync(
-          `"${ffprobeBin()}" -v error -select_streams a -show_entries stream=codec_type -of csv=p=0 "${filePath}"`
-        );
+        const { stdout } = await probeFile(ffprobeBin(), ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0", filePath]);
         if (stdout.trim().length === 0) return false;
         // 2) 有流再用 volumedetect 看是否真有声音（静音轨按无音频处理，避免吞掉 TTS 旁白）
-        const { stderr } = await execAsync(
-          `"${ffmpegBin()}" -i "${filePath}" -af volumedetect -f null -`
-        );
+        const { stderr } = await probeFile(ffmpegBin(), ["-i", filePath, "-af", "volumedetect", "-f", "null", "-"]);
         return isAudibleFromVolumedetect(stderr);
       } catch {
         return false;
@@ -233,12 +230,7 @@ export async function POST(
     /** 探测媒体时长（秒），失败返回 0 */
     async function probeDuration(filePath: string): Promise<number> {
       try {
-        const { exec } = await import("child_process");
-        const { promisify } = await import("util");
-        const execAsync = promisify(exec);
-        const { stdout } = await execAsync(
-          `"${ffprobeBin()}" -v error -show_entries format=duration -of csv=p=0 "${filePath}"`
-        );
+        const { stdout } = await probeFile(ffprobeBin(), ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", filePath]);
         return parseFloat(stdout.trim()) || 0;
       } catch {
         return 0;
@@ -463,7 +455,11 @@ export async function POST(
         };
       })
     );
-    const subtitleTexts = timeline.cues;
+    // Hold each silent example's complete sentence, including the price and
+    // currency unit, for its full slot. Narrated clips keep their word timing.
+    const silentExample = LOCAL_SHOWCASE_IDS.includes(project.templateId ?? "") && !ttsConfig &&
+      rendered.every((r) => !r.clip.hasAudio);
+    const subtitleTexts = silentExample ? timeline.karaokeLines : timeline.cues;
     const karaokeLines = timeline.karaokeLines;
     const overlays: { text: string; style: "title" | "highlight" | "price" | "badge"; startTime: number; endTime: number }[] = [
       ...timeline.overlays,
@@ -511,7 +507,13 @@ export async function POST(
       },
       subtitle:
         subtitleTexts.length > 0
-          ? { texts: subtitleTexts, position: "bottom", ...captionPresetOverrides(captionPreset) }
+          ? {
+              texts: subtitleTexts,
+              position: "bottom",
+              ...captionPresetOverrides(captionPreset),
+              ...(project.templateId === SAAS_TEMPLATE_ID && { bottomInset: 0.09, fontSizeRatio: 0.033 }),
+              ...(project.templateId === PODCAST_TEMPLATE_ID && { bottomInset: 0.1, fontSizeRatio: 0.055 }),
+            }
           : undefined,
       overlays: overlays.length > 0 ? overlays : undefined,
     };
@@ -519,13 +521,17 @@ export async function POST(
     // karaoke per-character subtitles (opt-in via the karaoke flag or captionPreset=karaoke):
     // whole-sentence ASS \k burn-in via libass, replacing the rapid short caption cards
     const wantKaraoke = body.karaoke === true || (captionPreset && CAPTION_PRESETS[captionPreset].karaoke === true);
-    if (wantKaraoke && karaokeLines.length > 0) {
-      const ass = buildKaraokeAss(karaokeLines, { fontName: resolveChineseFontFamily() });
+    const useAss = (subtitleTexts.length > 0 || overlays.length > 0) && (await needsAssFallback());
+    if (useAss || (wantKaraoke && karaokeLines.length > 0)) {
+      const ass = useAss
+        ? buildFallbackAss(config, wantKaraoke ? karaokeLines : undefined)
+        : buildKaraokeAss(karaokeLines, { fontName: resolveChineseFontFamily() });
       const assDir = join(getDataDir(), "output", id);
       await mkdir(assDir, { recursive: true });
       const assPath = join(assDir, `karaoke_${comp.id}.ass`);
       await writeFile(assPath, ass, "utf8");
       config.subtitle = { texts: [], karaokeAssPath: assPath };
+      if (useAss) config.overlays = undefined; // The fallback already contains these, including the badge.
     }
 
     // 商品卡贴片（opt-in）：用商品图首图 + 商品名做左下角挂车卡
@@ -622,6 +628,17 @@ export async function POST(
           JSON.stringify({
             version: 1,
             boundaries,
+            shotIds: rendered.map(({ shot }) => shot.shotId),
+            // Keep the original copy and take for later caption-only exports,
+            // including A/B overrides. No absolute source paths in the sidecar.
+            captionSources: rendered.map(({ shot, clip }) => ({
+              shotId: shot.shotId,
+              text: stripPauseMarks(shot.voiceover || ""),
+              scriptText: stripPauseMarks(selected.shots?.find((s) => s.shotId === shot.shotId)?.voiceover || ""),
+              price: shot.textOverlay?.style === "price" ? shot.textOverlay.text : "",
+              assetId: assetRows.find((a) => a.shotId === shot.shotId && toLocalPath(a.filePath ?? undefined) === clip.filePath)?.id,
+              sourceStart: clip.sourceStart ?? 0,
+            })),
             total: timeline.total,
             audioTracks,
             ...(exportAudioStems ? {
