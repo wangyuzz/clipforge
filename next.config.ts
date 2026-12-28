@@ -1,4 +1,15 @@
 import type { NextConfig } from "next";
+import { delimiter, join } from "node:path";
+
+// Electron injects explicit paths. Let next dev/start on Windows also find
+// the installed media tools when the machine has no system FFmpeg.
+if (process.platform === "win32") {
+  const modules = join(process.cwd(), "node_modules");
+  const paths = new Set(process.env.PATH?.split(delimiter));
+  paths.add(join(modules, "ffmpeg-static"));
+  paths.add(join(modules, "@ffprobe-installer", `win32-${process.arch}`));
+  process.env.PATH = [...paths].join(delimiter);
+}
 
 const nextConfig: NextConfig = {
   // Corner badges overlap the phone navigation and preview actions.

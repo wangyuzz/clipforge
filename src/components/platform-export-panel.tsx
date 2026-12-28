@@ -5,6 +5,7 @@ import { LuDownload, LuLoaderCircle, LuSmartphone } from "react-icons/lu";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useLocale, useT } from "@/lib/i18n";
+import { PlatformPreview } from "@/components/platform-preview";
 import { PLATFORM_SPECS } from "@/lib/platform-specs";
 import { DEFAULT_VIDEO_FRAMING, type VideoFraming } from "@/lib/video-framing";
 
@@ -26,7 +27,13 @@ export function PlatformExportPanel({ projectId, compositions, initialCompositio
   const [framing, setFraming] = useState<VideoFraming>({ ...DEFAULT_VIDEO_FRAMING });
   const [selected, setSelected] = useState<string[]>(platformKeys);
   const [previewPlatform, setPreviewPlatform] = useState("douyin");
-  const [time, setTime] = useState(0);
+  const [sourceRatio, setSourceRatio] = useState(0);
+  const [guide, setGuide] = useState(true);
+  const spec = PLATFORM_SPECS[previewPlatform];
+  const cropAxis = !sourceRatio || sourceRatio === spec.w / spec.h ? null
+    : sourceRatio > spec.w / spec.h ? "positionX" : "positionY";
+  const zh = locale === "zh";
+  const platformName = t(nameKeys[previewPlatform]);
   const [preview, setPreview] = useState<{ image: string; time: number } | null>(null);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [busy, setBusy] = useState<"preview" | "export" | null>(null);
@@ -41,7 +48,7 @@ export function PlatformExportPanel({ projectId, compositions, initialCompositio
     const response = await fetch(`/api/project/${projectId}/export-platform`, {
       method: "POST", signal,
       headers: { "Content-Type": "application/json", "Accept-Language": locale },
-      body: JSON.stringify({ compositionId, platform, framing, ...(previewOnly ? { preview: true, previewTime: time } : {}) }),
+      body: JSON.stringify({ compositionId, platform, framing, ...(previewOnly ? { preview: true, previewTime: video.current?.currentTime ?? 0 } : {}) }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || t("exportFailed"));
@@ -51,10 +58,14 @@ export function PlatformExportPanel({ projectId, compositions, initialCompositio
     if (controller.current || !source?.url) return;
     const active = new AbortController();
     controller.current = active;
+    video.current?.pause();
+    const time = video.current?.currentTime;
     setBusy("preview"); setMessage(null); setPreview(null);
     try {
       const data = await request(previewPlatform, active.signal, true);
-      setPreview({ image: data.preview, time: data.previewTime });
+      if (!active.signal.aborted && video.current?.paused && video.current.currentTime === time) {
+        setPreview({ image: data.preview, time: data.previewTime });
+      }
     } catch (error) {
       setMessage(active.signal.aborted ? { kind: "cancelled" } : { kind: "error", text: error instanceof Error ? error.message : t("exportFailed") });
     } finally { controller.current = null; setBusy(null); }
@@ -92,7 +103,7 @@ export function PlatformExportPanel({ projectId, compositions, initialCompositio
       <fieldset disabled={busy !== null} className="space-y-4 disabled:opacity-70">
         <label className="block text-sm space-y-1.5">
           <span>{t("framingSource")}</span>
-          <select className="w-full min-h-11 rounded-md border border-border bg-background px-3" value={compositionId} onChange={(event) => { reset(); setCompositionId(event.target.value); setTime(0); }}>
+          <select className="w-full min-h-11 rounded-md border border-border bg-background px-3" value={compositionId} onChange={(event) => { reset(); setSourceRatio(0); setCompositionId(event.target.value); }}>
             {compositions.map((item, index) => <option key={item.id} value={item.id}>{index + 1}. {item.label || t("historyUnlabeled")} · {item.createdAt ? new Date(item.createdAt).toLocaleString(locale === "en" ? "en-US" : "zh-CN") : item.id}</option>)}
           </select>
         </label>
@@ -102,38 +113,64 @@ export function PlatformExportPanel({ projectId, compositions, initialCompositio
             {t(`framingMode_${mode}`)}
           </label>)}
         </div>
-        {framing.mode === "crop" && <div className="rounded-lg border border-border p-3 space-y-3">
-          <p className="text-sm text-muted-foreground">{t("framingCropHint")}</p>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {(["positionX", "positionY"] as const).map((axis) => <label key={axis} className="block text-sm">
-              <span>{t(axis === "positionX" ? "framingHorizontal" : "framingVertical")} · {Math.round(framing[axis] * 100)}%</span>
-              <input type="range" min="0" max="100" step="1" value={Math.round(framing[axis] * 100)} onChange={(event) => updateFraming({ ...framing, [axis]: Number(event.target.value) / 100 })} className="block w-full h-11 accent-primary" />
-            </label>)}
-          </div>
-        </div>}
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+            {t("framingPreviewPlatform")}
+            <select className="h-10 rounded-md border border-border bg-background px-2" value={previewPlatform}
+              onChange={event => { setPreview(null); setMessage(null); setPreviewPlatform(event.target.value); }}>
+              {platformKeys.map(key => <option key={key} value={key}>{t(nameKeys[key])}</option>)}
+            </select>
+          </label>
+          <label className="flex min-h-10 items-center gap-2 text-sm">
+            <input type="checkbox" checked={guide} onChange={event => setGuide(event.target.checked)} />
+            {zh ? "显示安全区" : "Show safe area"}
+          </label>
+          <Button variant="outline" disabled={!source?.url} className="h-10 sm:ml-auto" onClick={() => void previewFrame()}>
+            {busy === "preview" && <LuLoaderCircle aria-hidden="true" className="size-4 animate-spin" />}
+            {zh ? "核对当前导出帧" : "Check exact frame"}
+          </Button>
+        </div>
+        {sourceRatio > 0 && !cropAxis && <p className="text-xs text-muted-foreground">
+          {zh ? "原片与预览平台比例相同，三种构图效果一致。原片自带的黑边会保留。" : "Source and target ratios match. All modes preserve the frame, including existing black bars."}
+        </p>}
+        {framing.mode === "crop" && cropAxis && <label className="block text-sm">
+          <span>{t(cropAxis === "positionX" ? "framingHorizontal" : "framingVertical")} · {Math.round(framing[cropAxis] * 100)}%</span>
+          <input type="range" min="0" max="100" step="1" value={Math.round(framing[cropAxis] * 100)} onChange={(event) => updateFraming({ ...framing, [cropAxis]: Number(event.target.value) / 100 })} className="block w-full h-9 accent-primary" />
+          <span className="text-xs text-muted-foreground">{t("framingCropHint")}</span>
+        </label>}
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-2">
-            <p className="text-sm font-medium">{t("framingOriginal")}</p>
-            {source?.url && <video key={source.id} ref={video} src={source.url} controls preload="metadata" aria-label={t("framingOriginal")} className="w-full max-h-64 rounded-lg bg-black" />}
-            <p className="text-xs text-muted-foreground">{t("framingOriginalHint")}</p>
+          <div className="min-w-0 space-y-2">
+            <p className="flex min-h-8 items-center text-sm font-medium">{t("framingOriginal")}</p>
+            {source?.url && <video key={source.id} ref={video} src={source.url} controls playsInline preload="auto"
+              onLoadedMetadata={({ currentTarget }) => setSourceRatio(currentTarget.videoWidth / currentTarget.videoHeight)}
+              onPlay={() => setPreview(null)} onSeeking={() => setPreview(null)}
+              aria-label={t("framingOriginal")} className="h-80 w-full rounded-lg bg-black object-contain sm:h-96" />}
+            <p className="text-xs leading-5 text-muted-foreground">
+              {zh ? "播放或拖动原片，平台画面同步更新。核对导出帧会暂停播放，使用本地导出引擎生成这一帧。" :
+                "Play or seek to update both views. Check exact frame pauses playback and renders a local still."}
+            </p>
           </div>
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block text-sm space-y-1"><span>{t("framingPreviewPlatform")}</span><select className="w-full min-h-11 rounded-md border border-border bg-background px-2" value={previewPlatform} onChange={(event) => { setPreview(null); setPreviewPlatform(event.target.value); }}>
-                {platformKeys.map((key) => <option key={key} value={key}>{t(nameKeys[key])}</option>)}
-              </select></label>
-              <label className="block text-sm space-y-1"><span>{t("framingTime")}</span><input type="number" min="0" step="0.1" value={time} onChange={(event) => { setPreview(null); setTime(Math.max(0, Number(event.target.value) || 0)); }} className="w-full min-h-11 rounded-md border border-border bg-background px-2" /></label>
+          <div className="min-w-0 space-y-2">
+            <div className="flex min-h-8 flex-wrap items-center justify-between gap-1">
+              <strong className="text-sm">{platformName} · {spec.ratio}</strong>
+              <span className="text-xs tabular-nums text-muted-foreground">{spec.w} × {spec.h} · ≤ {spec.maxFps} fps · {spec.maxVideoKbps / 1000} Mbps</span>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" className="min-h-11" onClick={() => { setTime(Math.round((video.current?.currentTime ?? 0) * 10) / 10); setPreview(null); }}>{t("framingUseTime")}</Button>
-              <Button variant="outline" className="min-h-11" disabled={!source?.url} onClick={() => void previewFrame()}>{busy === "preview" && <LuLoaderCircle aria-hidden="true" className="size-4 animate-spin" />}{t("framingPreview")}</Button>
+            <div className="flex h-80 items-center justify-center overflow-hidden rounded-lg bg-zinc-900 [container-type:size] sm:h-96">
+              <PlatformPreview video={video} platform={previewPlatform} sourceId={compositionId} framing={framing}
+                guide={guide} still={preview?.image} label={platformName + " · " + t("framingPreviewAlt")} />
             </div>
-            {preview ? <figure className="space-y-1">
-              {/* 单帧由本地导出引擎生成，data URL 无需图片优化。 */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={preview.image} alt={t("framingPreviewAlt")} className="mx-auto max-h-80 max-w-full rounded-lg" />
-              <figcaption className="text-center text-xs text-muted-foreground">{t("framingPreviewAt", { time: preview.time.toFixed(1) })}</figcaption>
-            </figure> : <p className="text-sm text-muted-foreground">{t("framingPreviewHint")}</p>}
+            {preview && <p className="text-xs text-emerald-700 dark:text-emerald-400">{t("framingPreviewAt", { time: preview.time.toFixed(1) })}</p>}
+            <p className="text-xs leading-5 text-muted-foreground">
+              {guide && (zh ? "暗区可能被平台按钮或文案遮挡，辅助线不会导出。" : "Shaded areas may be covered by app controls. Guides are not exported. ")}
+              {zh ? "相同比例的平台构图一致，预览不改变下方批量选择。" : "Same ratios share framing. Preview does not change the batch selection."}
+            </p>
+            <Button disabled={!source?.url} onClick={() => void exportPlatforms([previewPlatform])} className="h-10 w-full">
+              <LuDownload />{t("exportPlatform", { platform: platformName })}
+            </Button>
+            {results[previewPlatform]?.url && <a className="block text-center text-sm underline" download href={`${results[previewPlatform].url}?download=1`}>
+              {t("downloadPlatform", { platform: platformName })}
+            </a>}
+            {results[previewPlatform]?.error && <p role="alert" className="text-xs text-destructive">{results[previewPlatform].error}</p>}
           </div>
         </div>
       </fieldset>

@@ -1,6 +1,6 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { assets, scripts, type Shot } from "@/lib/db/schema";
+import { assets, projects, scripts, type Shot } from "@/lib/db/schema";
 
 type Reader = Pick<ReturnType<typeof getDb>, "select">;
 
@@ -29,6 +29,17 @@ export function writableShot(projectId: string, scriptId: string | null | undefi
   if (!shot || !script) throw new ShotConflict("此脚本中没有该分镜 / Shot not found in script");
   if (referenceLocked(shot)) throw new ShotConflict("请先解锁此参考镜头 / Unlock this reference shot first");
   return script.id;
+}
+
+// Keep the stored stage in sync for consumers outside the project API.
+export function markAssetProgress(tx: Pick<ReturnType<typeof getDb>, "select" | "update">, projectId: string, scriptId: string) {
+  const active = tx.select({ id: scripts.id }).from(scripts)
+    .where(eq(scripts.projectId, projectId))
+    .orderBy(desc(scripts.selected), desc(scripts.createdAt), desc(scripts.id)).get();
+  if (active?.id !== scriptId) return;
+  tx.update(projects).set({ status: "assets", updatedAt: new Date() }).where(and(
+    eq(projects.id, projectId), inArray(projects.status, ["draft", "scripting", "assets"]),
+  )).run();
 }
 
 export function sameShot(projectId: string, scriptId: string, shotId: number) {

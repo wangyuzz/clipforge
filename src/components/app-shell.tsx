@@ -111,7 +111,7 @@ function RecentProjects({ recent }: Pick<ReturnType<typeof useProjectList>, "rec
           {recent.map(project => (
             <Link key={project.id} aria-current={pathname.startsWith(`/project/${project.id}/`) ? "page" : undefined} href={`/project/${project.id}/${stepFor(project.status)}`}>
               <span>{project.name || project.productName || t("untitledProject")}</span>
-              {project.status !== "done" && <i aria-label={t(stageKeyFor(project.status))} />}
+              <small className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{t(stageKeyFor(project.status))}{project.status === "assets" && project.savedShots > 0 ? ` ${project.savedShots}/${project.totalShots}` : ""}</small>
             </Link>
           ))}
         </div>

@@ -8,7 +8,6 @@ import { existsSync } from "fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, rm, writeFile } from "fs/promises";
-import { apiError } from "@/lib/api-error";
 import { hasTTSConfig } from "@/lib/tts-presets";
 import { generateSpeech, estimateSpeechSeconds, type TTSConfig } from "@/lib/tts";
 import { stripPauseMarks } from "@/lib/voice-markup";
@@ -16,7 +15,7 @@ import { resolveUploadFilePath } from "@/lib/remote-image";
 import { LOCAL_SHOWCASE_IDS, SAAS_TEMPLATE_ID, PODCAST_TEMPLATE_ID } from "@/lib/examples";
 import { shotEmotion, EMOTION_TTS } from "@/lib/emotion-acting";
 import type { TTSWord } from "@/lib/edge-tts";
-import { resolveRenderProfile, isRenderPreset } from "@/lib/compose-presets";
+import { resolveRenderProfile } from "@/lib/compose-presets";
 import { isCaptionPreset, captionPresetOverrides, CAPTION_PRESETS } from "@/lib/caption-presets";
 import { getDb } from "@/lib/db";
 import { scripts as scriptsTable, assets as assetsTable, projects, compositions } from "@/lib/db/schema";
@@ -114,6 +113,7 @@ export async function GET(
 }
 
 class ReferenceExportError extends Error {}
+class NarrationError extends Error {}
 
 /** 把 /api/files/{pid}/{file} 形式的访问路径还原为本地磁盘绝对路径 */
 function toLocalPath(fileRef: string | undefined): string | undefined {
@@ -152,7 +152,7 @@ export async function POST(
       : {};
     if (body.ttsConfig) {
       const denied = authorize(req, body, "audio");
-    if (denied) return denied;
+      if (denied) return denied;
     }
     const exportAudioStems = body.exportAudioStems === true;
     const db = getDb();
@@ -210,10 +210,13 @@ export async function POST(
         ? body.ttsConfig
         : undefined;
     const ttsDir = join(getDataDir(), "uploads", id, "tts", shots[0].dubLanguage ? selected.id : "");
+    if (body.ttsConfig && !ttsConfig) {
+      return NextResponse.json({ error: errText(req, "配音配置不完整，请检查模型和音色。", "Check the narration model and voice.") }, { status: 400 });
+    }
     if (ttsConfig) await mkdir(ttsDir, { recursive: true });
 
     const probeFile = promisify(execFile);
-    /** 探测视频文件是否带「可听见」的音轨（自带语音/音效）；仅静音/空轨不算，让免费 TTS 旁白照常生效 */
+    /** 视频有原声时保留原声，静音轨仍允许配音。 */
     async function videoHasAudio(filePath: string): Promise<boolean> {
       try {
         // 1) 先看有没有音频流
@@ -239,16 +242,9 @@ export async function POST(
 
     // Structured degradation log for this render (in-memory for now; persisted into the
     // .timeline.json sidecar so tooling can surface which shots degraded and why)
-    const composeWarnings: { code: "tts_fallback_free" | "tts_failed" | "ecommerce_overlay_raster_unavailable"; shotId: number }[] = [];
+    const composeWarnings: { code: "ecommerce_overlay_raster_unavailable"; shotId: number }[] = [];
 
-    /**
-     * 为某分镜生成配音并落地为本地 mp3；失败返回 undefined（不阻断合成）。
-     * 返回 { file, words }：words 为免费 Edge 引擎回传的词级时间戳（卡拉OK真同步用），付费引擎无词数据。
-     * 付费 TTS 抛错时回退免费 Edge（同文案照常出声）并记录 tts_fallback_free 警告——
-     * 哑镜是最刺耳的成片缺陷，免费兜底链永远比静音好。
-     * characterVoice：剧情脚本中该镜说话角色的专属音色（仅免费 Edge 路径生效——付费 TTS 配置是
-     * 单音色的，保持旁白音色以免半路换声）。
-     */
+    // Never silently drop explicitly requested narration or switch providers.
     async function buildVoiceover(
       shotId: number,
       text: string,
@@ -263,14 +259,15 @@ export async function POST(
       const expressive = emo ? { emotion: EMOTION_TTS[emo].minimax, instruction: EMOTION_TTS[emo].instruction } : {};
       try {
         const audio = await generateSpeech(text, { ...ttsConfig, ...expressive });
+        if (!audio.length) throw new Error("Empty narration audio");
         const file = join(ttsDir, `shot-${shotId}.mp3`);
         await writeFile(file, audio);
         return { file };
       } catch (e) {
-        if (ttsConfig?.provider === "kitten") throw e;
-        console.warn(`分镜 ${shotId} 配音生成失败（已跳过）:`, e);
-        composeWarnings.push({ code: "tts_failed", shotId });
-        return undefined;
+        console.warn("Narration failed on shot", shotId, e);
+        throw new NarrationError(errText(req,
+          "第 " + shotId + " 镜配音失败，合成已停止。请检查燃点余额、模型和音色，或关闭本次配音。",
+          "Narration failed on shot " + shotId + ". Check your balance, model and voice, or disable narration."));
       }
     }
 
@@ -283,20 +280,12 @@ export async function POST(
       );
     }
 
-    // 渲染质量预设（快速/标准/高清）→ 分辨率 + 编码参数；只有「合法」预设才顶替 body.resolution，
-    // 否则非法预设字符串会静默把用户显式选的 720p 顶成 1080p。
-    const validPreset = isRenderPreset(body.renderPreset) ? body.renderPreset : undefined;
     // caption style preset (standard/bold/minimal/karaoke); invalid values fall back to the default look
     const captionPresetRaw: unknown = body.captionPreset;
     const captionPreset = isCaptionPreset(captionPresetRaw) ? captionPresetRaw : undefined;
-    const profile = resolveRenderProfile(validPreset);
-    const resolution: "720p" | "1080p" = validPreset
-      ? profile.resolution
-      : body.resolution === "720p"
-        ? "720p"
-        : "1080p";
+    const profile = resolveRenderProfile(body.renderPreset, body.resolution);
     const outputCfg = {
-      resolution,
+      resolution: profile.resolution,
       aspectRatio: (typeof body.aspectRatio === "string" && ["9:16", "16:9", "1:1"].includes(body.aspectRatio) ? body.aspectRatio : "9:16") as "9:16" | "16:9" | "1:1",
       videoPreset: profile.videoPreset,
       crf: profile.crf,
@@ -313,7 +302,7 @@ export async function POST(
     // 立即建合成记录(composing)并返回；重活(TTS+FFmpeg)后台异步跑，前端轮询 GET 获取结果
     const [comp] = await db
       .insert(compositions)
-      .values({ projectId: id, scriptId: selected.id, resolution: outputCfg.resolution, aspectRatio: outputCfg.aspectRatio, aigcBadge, ...(label && { label }), status: "composing" })
+      .values({ projectId: id, scriptId: selected.id, ttsEnabled: Boolean(ttsConfig), resolution: outputCfg.resolution, aspectRatio: outputCfg.aspectRatio, aigcBadge, ...(label && { label }), status: "composing" })
       .returning();
     await db.update(projects).set({ status: "composing", updatedAt: new Date() }).where(eq(projects.id, id));
 
@@ -665,7 +654,7 @@ export async function POST(
         await db.update(projects).set({ status: "done", updatedAt: new Date() }).where(eq(projects.id, id));
       } catch (e) {
         console.error("后台合成失败:", e);
-        await db.update(compositions).set({ status: "failed", failureReason: e instanceof ReferenceExportError ? e.message : null }).where(eq(compositions.id, comp.id)).catch(() => {});
+        await db.update(compositions).set({ status: "failed", failureReason: e instanceof ReferenceExportError || e instanceof NarrationError ? e.message : null }).where(eq(compositions.id, comp.id)).catch(() => {});
         await db.update(projects).set({ status: "video", updatedAt: new Date() }).where(eq(projects.id, id)).catch(() => {});
       }
     })();

@@ -1,4 +1,4 @@
-import { writableShot, sameShot } from "@/lib/shot-ownership";
+import { writableShot, sameShot, markAssetProgress } from "@/lib/shot-ownership";
 import { lookup } from "dns/promises";
 import { existsSync } from "fs";
 import { mkdir, writeFile } from "fs/promises";
@@ -259,6 +259,7 @@ export async function saveAssetCandidate(input: SaveAssetCandidateInput) {
       selected: true,
       status: "done",
     }).returning().all();
+    markAssetProgress(transaction, input.projectId, scriptId);
     if (task) transaction.update(aiTasks).set({ deliveredAssetId: inserted[0].id, awaitingAsset: false, status: "completed" }).where(eq(aiTasks.id, task.id)).run();
     return inserted;
   });

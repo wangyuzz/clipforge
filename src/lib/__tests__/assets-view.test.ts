@@ -80,6 +80,11 @@ describe("buildAssetRows", () => {
     expect(rows[0].thumbnailUrl).toBe("/uploads/prod.jpg");
   });
 
+  it("缺失商品原图的分镜不算就绪", () => {
+    const rows = buildAssetRows([shot({ shotId: 1, visualSource: "product_image" })], [], []);
+    expect(rows[0].status).toBe("pending");
+  });
+
   it("普通 AI 分镜无素材 → 待生成", () => {
     const shots = [shot({ shotId: 1, visualSource: "ai_generate" })];
     const rows = buildAssetRows(shots, [], []);

@@ -271,7 +271,7 @@ export function LocalMaterialLibrary({
           aria-hidden="true"
         />
         <span className="min-w-0 flex-1 font-medium">{t("title")}</span>
-        <span className="text-xs text-muted-foreground">{items.length}</span>
+        <span className="text-xs text-muted-foreground">{items.length ? t("count", { count: items.length }) : t("upload")}</span>
         <LuChevronDown className="size-4 shrink-0" aria-hidden="true" />
       </summary>
       <div className="space-y-4 border-t border-border p-4">

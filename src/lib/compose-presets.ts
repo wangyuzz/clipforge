@@ -34,13 +34,15 @@ const VALID_X264_PRESETS = new Set([
 ]);
 
 /** Returns the render profile for a preset name (falls back to default for invalid values); result is always a safe, whitelisted parameter set. */
-export function resolveRenderProfile(preset: string | undefined): RenderProfile {
-  return RENDER_PRESETS[preset as RenderPreset] ?? RENDER_PRESETS[DEFAULT_RENDER_PRESET];
+export function resolveRenderProfile(preset: unknown, resolution?: unknown): RenderProfile {
+  const profile = RENDER_PRESETS[isRenderPreset(preset) ? preset : DEFAULT_RENDER_PRESET];
+  // Keep preset defaults for older callers that omit the output size.
+  return resolution === "720p" || resolution === "1080p" ? { ...profile, resolution } : profile;
 }
 
 /** Returns whether a value is a valid render preset — used to distinguish "a preset was genuinely selected" from "an invalid string was passed" (the latter must not override the user's explicit resolution). */
 export function isRenderPreset(v: unknown): v is RenderPreset {
-  return typeof v === "string" && v in RENDER_PRESETS;
+  return typeof v === "string" && Object.hasOwn(RENDER_PRESETS, v);
 }
 
 export interface ContentSignals {

@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 
 interface RecentProject {
@@ -8,6 +8,8 @@ interface RecentProject {
   productName: string | null;
   productImages?: string[] | null;
   status: string;
+  savedShots: number;
+  totalShots: number;
   updatedAt: string | null;
 }
 
@@ -74,11 +76,12 @@ export function useProjectList() {
     };
   }, [pathname, revision]);
 
+  const refreshProjects = useCallback(() => setRevision((n) => n + 1), []);
   return {
     recent,
     recentStatus,
     inProgress,
-    refreshProjects: () => setRevision((n) => n + 1),
+    refreshProjects,
   };
 }
 export const ProjectListContext = createContext<ReturnType<

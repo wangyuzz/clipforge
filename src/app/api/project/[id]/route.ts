@@ -1,3 +1,4 @@
+import { projectsWithProgress } from "@/lib/project-progress";
 import { NextRequest, NextResponse } from "next/server";
 import { rm } from "fs/promises";
 import { join } from "path";
@@ -47,8 +48,7 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const db = getDb();
-    const result = await db.select().from(projects).where(eq(projects.id, id));
+    const result = projectsWithProgress(id);
 
     if (result.length === 0) {
       return apiError(req, "项目不存在", "Project not found", 404);

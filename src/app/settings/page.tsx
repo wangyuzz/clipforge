@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useT } from "@/lib/i18n";
 import { useBrandStore } from "@/lib/stores/brand-store";
+import { NarrationControl } from "@/components/narration-control";
 import { GenerationSettings } from "@/components/generation-settings";
 import { PresenterManager } from "@/components/presenter-manager";
 import {
@@ -235,13 +236,7 @@ export default function SettingsPage() {
                   )}
                 {tab === "tts" && (
                   <>
-                    <div className="flex justify-between">
-                      启用配音
-                      <Toggle
-                        checked={tts.enabled}
-                        onChange={(enabled) => s.setTTS({ ...tts, enabled })}
-                      />
-                    </div>
+                    <NarrationControl global checked={tts.enabled} onChange={enabled => s.setTTS({ ...tts, enabled })} />
                     {picker("配音模型", catalog.audio, tts.model, (model) =>
                       s.setTTS({ ...tts, model }),
                     )}

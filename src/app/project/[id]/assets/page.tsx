@@ -1,14 +1,15 @@
 "use client";
 
+import { useRecentProjects } from "@/components/recent-projects";
 import { useModelCatalog } from "@/lib/hooks/use-model-catalog";
 import { ModelCatalogStatus } from "@/components/model-catalog-status";
 
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { LuZap, LuCheck, LuCircleX, LuImage, LuArrowRight, LuLoaderCircle, LuTriangleAlert, LuUpload, LuScissors, LuMaximize2, LuPlay, LuChevronLeft, LuChevronRight, LuDownload, LuX } from "react-icons/lu";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useSettingsStore, isProviderReady } from "@/lib/stores/settings-store";
 import { mergeCustomModels, buildImageOptions, buildVideoOptions, filmVideoRequest, toEditVariant } from "@/lib/gen-params";
@@ -190,10 +191,24 @@ export default function AssetsPage() {
     }
   }, [t]);
 
+  const [uploadingShot, setUploadingShot] = useState<number | null>(null);
+  const router = useRouter();
+  const { refreshProjects } = useRecentProjects();
   const doneCount = assets.filter((a) => a.status === "done").length;
   const isReference = Boolean(assets[0]?.referenceCut);
   const canCompose = assets.length > 0 && assets.every((a) => a.status === "done" || Boolean(a.referenceCut?.productImage));
-  const allDone = assets.length > 0 && doneCount === assets.length;
+  const busy = isBatchGenerating || isGridGenerating || isFilmGenerating || isFillingStock ||
+    uploadingShot !== null || motionShots.size > 0 || assets.some(a => a.status === "generating");
+  const videoCount = assets.filter(a => a.status === "done" && a.isVideo).length;
+  const composeLink = canCompose && !busy && !loadError && !loading ? (
+    <Link className={buttonVariants({ size: "lg" })} href={`/project/${id}/video?scriptId=${encodeURIComponent(scriptId)}`}>
+      {t("nextCompose")} <LuArrowRight />
+    </Link>
+  ) : null;
+  // The sidebar remains mounted when a shot is saved. Refresh after writes settle.
+  useEffect(() => {
+    if (!loading && !busy && !loadError && doneCount) refreshProjects();
+  }, [loading, busy, loadError, doneCount, refreshProjects]);
   // real/AI mix metering (duration-weighted) — Douyin tilts traffic toward hybrid content at ≥50% real
   const mix = realMixFromRows(assets);
   const enabledCatalogProviders = Object.entries(providers).filter(([name, p]) => isProviderReady(name, p)).map(([name, p]) => ({ name, apiKey: p.apiKey, baseUrl: p.baseUrl }));
@@ -215,96 +230,81 @@ export default function AssetsPage() {
   const Tools = isReference ? "details" : "div";
   const showModelWarning = !isReference && !loading && needsImageModelWarning(assets, modelTarget !== null);
 
-  // load real data: project info + selected script shots + resolve the provider for the default image model
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      setLoading(true);
-      setLoadError(null);
-      try {
-        const [projectRes, scriptsRes, assetsRes] = await Promise.all([
-          fetch(`/api/project/${id}`),
-          fetch(`/api/project/${id}/scripts`),
-          fetch(`/api/project/${id}/assets?allScripts=1`),
-        ]);
-
-        const project = projectRes.ok ? await projectRes.json() : null;
-        const scripts = scriptsRes.ok ? await scriptsRes.json() : [];
-        const savedAssets = assetsRes.ok ? await assetsRes.json() : [];
-        if (cancelled) return;
-
-        const imgs: string[] = project && Array.isArray(project.productImages) ? project.productImages : [];
-        if (project) {
-          setProjectName(project.name ?? project.productName ?? "");
-          setProductImages(imgs);
-          setReferencePath(project.sourceVideoUrl ?? "");
-          setContentType(typeof project.contentType === "string" ? project.contentType : "");
-          setProjectCategory(typeof project.productCategory === "string" ? project.productCategory : "");
-          setProjectCreativeIntent(sanitizeCreativeIntent(project.creativeIntent));
-          setProjectVisualBible(sanitizeVisualBible(project.visualBible));
-          if (Array.isArray(project.productionWorkflow)) {
-            const motionStage = project.productionWorkflow.find((stage: { id?: unknown }) => stage.id === "motion");
-            if (motionStage) setAutoMotion(motionStage.enabled !== false);
-          }
-        }
-
-        // use the selected script (fall back to the first one if none is marked selected)
-        const selected = Array.isArray(scripts)
-          ? scripts.find((s: { selected?: boolean }) => s.selected) ?? scripts[0]
-          : null;
-
-        if (!selected || !Array.isArray(selected.shots) || selected.shots.length === 0) {
-          setAssets([]);
-          setLoadError(t("errorNoScript"));
-          return;
-        }
-        // remember which script row the view came from — camera edits PATCH back into it
-        setVersions(scripts.filter((s: {shots?: Shot[]}) => s.shots?.[0]?.referenceCut));
-        displayedScript.current = selected.id;
-        setScriptId(selected.id);
-        lastFrameByShot.current.clear();
-        setReuseRows((Array.isArray(savedAssets) ? savedAssets : []).filter(row => row.scriptId !== selected.id && row.filePath && row.status === "done").map(row => ({ ...row, scriptTitle: scripts.find((script: {id:string}) => script.id === row.scriptId)?.title })));
-
-        // selected script shots + persisted assets → view rows (shared pure function used by "refresh after filling visuals")
-        const rows = buildAssetRows(selected.shots as Shot[], Array.isArray(savedAssets) ? savedAssets.filter(row => row.scriptId === selected.id) : [], imgs);
-        for (const row of rows) if (row.lastFrameUrl) lastFrameByShot.current.set(row.shotId, row.lastFrameUrl);
-        setAssets(rows);
-      } catch (e) {
-        if (!cancelled) setLoadError(e instanceof Error ? e.message : t("errorLoadFailed"));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [id, t]);
-
-  // re-fetch project / scripts / assets and rebuild view rows (refresh thumbnails after filling visuals, reuses the same pure function)
-  const reloadAssets = useCallback(async () => {
+  // Use the same active script and take selection on entry and after edits.
+  const loadRevision = useRef({ value: 0 });
+  const reloadAssets = useCallback(async (initial = false) => {
+    const revision = ++loadRevision.current.value;
     const [projectRes, scriptsRes, assetsRes] = await Promise.all([
       fetch(`/api/project/${id}`),
       fetch(`/api/project/${id}/scripts`),
       fetch(`/api/project/${id}/assets?allScripts=1`),
     ]);
-    const project = projectRes.ok ? await projectRes.json() : null;
-    const scripts = scriptsRes.ok ? await scriptsRes.json() : [];
-    const savedAssets = assetsRes.ok ? await assetsRes.json() : [];
-    const imgs: string[] = project && Array.isArray(project.productImages) ? project.productImages : [];
-    const selected = Array.isArray(scripts)
-      ? scripts.find((s: { selected?: boolean }) => s.selected) ?? scripts[0]
-      : null;
-    if (selected && Array.isArray(selected.shots)) {
-      setVersions(scripts.filter((s: {shots?: Shot[]}) => s.shots?.[0]?.referenceCut));
-      displayedScript.current = selected.id;
-      setScriptId(selected.id);
-        lastFrameByShot.current.clear();
-        setReuseRows((Array.isArray(savedAssets) ? savedAssets : []).filter(row => row.scriptId !== selected.id && row.filePath && row.status === "done").map(row => ({ ...row, scriptTitle: scripts.find((script: {id:string}) => script.id === row.scriptId)?.title })));
-      const rows = buildAssetRows(selected.shots as Shot[], Array.isArray(savedAssets) ? savedAssets.filter(row => row.scriptId === selected.id) : [], imgs);
-      for (const row of rows) if (row.lastFrameUrl) lastFrameByShot.current.set(row.shotId, row.lastFrameUrl);
-      setAssets(rows);
+
+    if (!projectRes.ok || !scriptsRes.ok || !assetsRes.ok) throw new Error(t("errorLoadFailed"));
+    const [project, scripts, savedAssets] = await Promise.all([
+      projectRes.json(), scriptsRes.json(), assetsRes.json(),
+    ]);
+    if (revision !== loadRevision.current.value) return;
+
+    if (!project || !Array.isArray(scripts) || !Array.isArray(savedAssets)) throw new Error(t("errorLoadFailed"));
+    const imgs: string[] = Array.isArray(project.productImages) ? project.productImages : [];
+    if (initial) {
+      setProjectName(project.name ?? project.productName ?? "");
+      setProductImages(imgs);
+      setReferencePath(project.sourceVideoUrl ?? "");
+      setContentType(typeof project.contentType === "string" ? project.contentType : "");
+      setProjectCategory(typeof project.productCategory === "string" ? project.productCategory : "");
+      setProjectCreativeIntent(sanitizeCreativeIntent(project.creativeIntent));
+      setProjectVisualBible(sanitizeVisualBible(project.visualBible));
+      if (Array.isArray(project.productionWorkflow)) {
+        const motionStage = project.productionWorkflow.find((stage: { id?: unknown }) => stage.id === "motion");
+        if (motionStage) setAutoMotion(motionStage.enabled !== false);
+      }
     }
-  }, [id]);
+
+    // use the selected script (fall back to the first one if none is marked selected)
+    const selected = scripts.find(s => s.selected) ?? scripts[0];
+
+    if (!selected || !Array.isArray(selected.shots) || selected.shots.length === 0) {
+      setAssets([]);
+      setLoadError(t("errorNoScript"));
+      return;
+    }
+    // remember which script row the view came from — camera edits PATCH back into it
+    setVersions(scripts.filter((s: {shots?: Shot[]}) => s.shots?.[0]?.referenceCut));
+    displayedScript.current = selected.id;
+    setScriptId(selected.id);
+    lastFrameByShot.current.clear();
+    setReuseRows(savedAssets
+      .filter(row => row.scriptId !== selected.id && row.filePath && row.status === "done")
+      .map(row => ({ ...row, scriptTitle: scripts.find(script => script.id === row.scriptId)?.title })));
+
+    // selected script shots + persisted assets → view rows (shared pure function used by "refresh after filling visuals")
+    const rows = buildAssetRows(selected.shots as Shot[], savedAssets.filter(row => row.scriptId === selected.id), imgs);
+    for (const row of rows) if (row.lastFrameUrl) lastFrameByShot.current.set(row.shotId, row.lastFrameUrl);
+    setAssets(rows);
+    setLoadError(null);
+  }, [id, t]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const revision = loadRevision.current;
+    const load = async () => {
+      setLoading(true);
+      try {
+        await reloadAssets(true);
+      } catch (e) {
+        if (!cancelled) setLoadError(e instanceof Error ? e.message : t("errorLoadFailed"));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+      revision.value++;
+    };
+  }, [reloadAssets, t]);
 
   // persist a per-shot camera edit into the selected script (scripts PATCH whitelists `camera`),
   // then mirror it into the view rows so the next generateMotion call picks it up immediately
@@ -370,7 +370,7 @@ export default function AssetsPage() {
   // and lets users replace an AI/stock visual with their own footage.
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const pendingUploadShot = useRef<number | null>(null);
-  const [uploadingShot, setUploadingShot] = useState<number | null>(null);
+
   const shotUploadAbort = useRef<AbortController | null>(null);
   const [shotUploadProgress, setShotUploadProgress] = useState<MaterialUploadProgress | null>(null);
   const [materialLibraryRevision, setMaterialLibraryRevision] = useState(0);
@@ -507,6 +507,7 @@ export default function AssetsPage() {
             ? {
                 ...a,
                 status: "done",
+                mediaUrl: savedUrl,
                 thumbnailUrl: keyframeUrl ?? savedUrl,
                 isVideo: true,
                 keyframeUrl,
@@ -558,7 +559,7 @@ export default function AssetsPage() {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || t("taskResumeFailed"));
         if (data.compositionId && task.purpose === "replicate") {
-          window.location.assign(`/project/${id}/export`);
+          router.push(`/project/${id}/export?compositionId=${encodeURIComponent(data.compositionId)}`);
           return;
         }
         if (data.status === "completed" && data.videoUrls?.[0]) {
@@ -594,7 +595,7 @@ export default function AssetsPage() {
         });
       }
     },
-    [providers, assets, scriptId, locale, saveVideoAsset, reloadAssets, reloadPendingTasks, id, t]
+    [providers, assets, scriptId, locale, saveVideoAsset, reloadAssets, reloadPendingTasks, id, t, router]
   );
 
   // convert to motion shot: use the already-generated image for this shot as the first frame, call the image-to-video model, and save the result as the shot's asset (video).
@@ -780,13 +781,23 @@ export default function AssetsPage() {
   const generateOne = useCallback(
     async (shotId: number, opts?: { skipMotion?: boolean; referenceFrame?: string }): Promise<string | undefined> => {
       const asset = assets.find((a) => a.shotId === shotId);
-      if (!asset || asset.referenceCut?.locked) return undefined;
+      if (!asset || asset.referenceCut?.locked || asset.status === "generating") return undefined;
+      // A failed retake must leave the saved take usable.
+      const fail = (error: string) => {
+        if (displayedScript.current !== scriptId) return;
+        setAssets(prev => prev.map(row => row.shotId === shotId
+          ? { ...asset, status: asset.status === "done" ? "done" : "failed", error }
+          : row));
+      };
       const productRef = asset.referenceCut?.productImage ?? productImages[0];
 
       // product image shot: use the product photo directly, no AI call needed (persisted for the composer to read)
       if (asset.visualSource === "product_image") {
         const photo = productImages[0];
-        if (!photo) return undefined;
+        if (!photo) {
+          fail(locale === "zh" ? "缺少商品图，请上传素材。" : "Missing product image. Upload media for this shot.");
+          return undefined;
+        }
         try {
           const response = await fetch(`/api/project/${id}/assets`, {
             method: "POST", headers: { "Content-Type": "application/json" },
@@ -806,13 +817,7 @@ export default function AssetsPage() {
 
       // AI-generated shot: requires a default image model to be configured
       if (!modelTarget) {
-        setAssets((prev) =>
-          prev.map((a) =>
-            a.shotId === shotId
-              ? { ...a, status: "failed", error: t("errorNoImageModel") }
-              : a
-          )
-        );
+        fail(t("errorNoImageModel"));
         return undefined;
       }
 
@@ -826,7 +831,7 @@ export default function AssetsPage() {
       if (opts?.referenceFrame && !(modelTarget.provider === "randian" || modelTarget.provider === "atlas-cloud" || modelTarget.provider === "volcengine" ||
           (modelTarget.provider === "openai" && genModel.startsWith("gpt-image")) ||
           (modelTarget.provider === "fal-ai" && (genModel.includes("/edit") || genModel.includes("/image-to-image") || genModel.includes("/flare/"))))) {
-        setAssets((prev) => prev.map((a) => a.shotId === shotId ? { ...a, error: locale === "en" ? "Choose an image model with multi-reference editing." : "请先选择支持多图编辑的图像模型。" } : a));
+        fail(locale === "en" ? "Choose an image model with multi-reference editing." : "请先选择支持多图编辑的图像模型。");
         return undefined;
       }
       const basePrompt = opts?.referenceFrame
@@ -854,7 +859,7 @@ export default function AssetsPage() {
       const genPrompt = projectDirection.prompt ? `${shotPrompt}. Project direction: ${projectDirection.prompt}` : shotPrompt;
       const consistencyFailure = checkPromptConsistency(genPrompt, projectVisualBible).find((issue) => issue.severity === "fail");
       if (consistencyFailure) {
-        setAssets((prev) => prev.map((item) => item.shotId === shotId ? { ...item, status: "failed", error: t("visualBibleBlocked", { anchor: consistencyFailure.anchor }) } : item));
+        fail(t("visualBibleBlocked", { anchor: consistencyFailure.anchor }));
         return undefined;
       }
 
@@ -899,17 +904,18 @@ export default function AssetsPage() {
         } else throw new Error((await saveRes.json()).error || t("taskResumeFailed"));
         if (displayedScript.current !== scriptId) return;
         setAssets((prev) =>
-          prev.map((a) => (a.shotId === shotId ? { ...a, status: "done", thumbnailUrl: savedUrl } : a))
+          prev.map((a) => (a.shotId === shotId ? {
+            ...a, status: "done", thumbnailUrl: savedUrl, mediaUrl: savedUrl,
+            isVideo: false, keyframeUrl: undefined, lastFrameUrl: undefined,
+            assetType: "ai_generated", assetProvider: modelTarget.provider,
+          } : a))
         );
+        lastFrameByShot.current.delete(shotId);
         // auto motion: use the freshly generated image as the first frame and run image-to-video (real camera moves replace fake Ken-Burns); falls back to static image on failure
         if (!opts?.skipMotion && autoMotion && videoModelTarget) await generateMotion(shotId, savedUrl);
         return savedUrl;
       } catch (e) {
-        setAssets((prev) =>
-          prev.map((a) =>
-            a.shotId === shotId ? { ...a, status: "failed", error: e instanceof Error ? e.message : t("errorGenerateFailed") } : a
-          )
-        );
+        fail(e instanceof Error ? e.message : t("errorGenerateFailed"));
         return undefined;
       }
     },
@@ -1019,37 +1025,41 @@ export default function AssetsPage() {
   // With auto-motion on, this runs TWO passes: (1) every static keyframe, (2) keyframe-chained i2v per shot —
   // chaining needs the NEXT shot's keyframe to exist, which a single interleaved pass can't provide.
   const generateAll = useCallback(async () => {
-    const pending = assets.filter((a) => !a.referenceCut?.locked && (a.status === "pending" || a.status === "failed"));
+    const pending = assets.filter(a => !a.referenceCut?.locked &&
+      (a.status === "pending" || a.status === "failed") && a.visualSource !== "user_upload");
     if (pending.length === 0) return;
     setIsBatchGenerating(true);
     const chained = autoMotion && !!videoModelTarget;
-    // freshly saved keyframes by shot — React state in this closure is stale during the loop
-    const savedByShot = new Map<number, string>();
-    for (const asset of pending) {
-      const url = await generateOne(asset.shotId, { skipMotion: chained });
-      if (url) savedByShot.set(asset.shotId, url);
-    }
-    if (chained) {
-      // pass 2: i2v in script order; each shot chains into the next shot's keyframe when available.
-      // Existing static keyframes (generated in earlier sessions) participate too.
-      const staticFrameOf = (a: AssetItem): string | undefined =>
-        savedByShot.get(a.shotId) ?? (a.status === "done" && !a.isVideo ? a.thumbnailUrl : undefined);
-      for (let i = 0; i < assets.length; i++) {
-        const row = assets[i];
-        if (row.referenceCut?.locked || row.isVideo) continue; // already a motion/stock video — don't re-bill
-        // tail mode: sequential continuation — the previous shot's real tail frame (captured at
-        // save time in this very loop) beats the shot's own keyframe as the first frame
-        const tailFrame = chainMode === "tail" && i > 0 ? assets[i - 1].lastFrameUrl ?? lastFrameByShot.current.get(assets[i - 1].shotId) : undefined;
-        const firstFrame = tailFrame ?? staticFrameOf(row);
-        if (!firstFrame) continue;
-        const next = assets[i + 1];
-        // pin mode pins the next keyframe as the last frame; tail/off modes never pin
-        const lastFrame = chainMode === "pin" && next && chainByDefault(row.type) ? staticFrameOf(next) : undefined;
-        // null = explicitly no chain (last shot / next frame unavailable)
-        await generateMotion(row.shotId, firstFrame, lastFrame ?? null);
+    try {
+      // freshly saved keyframes by shot — React state in this closure is stale during the loop
+      const savedByShot = new Map<number, string>();
+      for (const asset of pending) {
+        const url = await generateOne(asset.shotId, { skipMotion: chained });
+        if (url) savedByShot.set(asset.shotId, url);
       }
+      if (chained) {
+        // pass 2: i2v in script order; each shot chains into the next shot's keyframe when available.
+        // Existing static keyframes (generated in earlier sessions) participate too.
+        const staticFrameOf = (a: AssetItem): string | undefined =>
+          savedByShot.get(a.shotId) ?? (a.status === "done" && !a.isVideo ? a.thumbnailUrl : undefined);
+        for (let i = 0; i < assets.length; i++) {
+          const row = assets[i];
+          if (!savedByShot.has(row.shotId)) continue; // Existing takes can guide chaining, never re-bill them.
+          // tail mode: sequential continuation — the previous shot's real tail frame (captured at
+          // save time in this very loop) beats the shot's own keyframe as the first frame
+          const tailFrame = chainMode === "tail" && i > 0 ? assets[i - 1].lastFrameUrl ?? lastFrameByShot.current.get(assets[i - 1].shotId) : undefined;
+          const firstFrame = tailFrame ?? staticFrameOf(row);
+          if (!firstFrame) continue;
+          const next = assets[i + 1];
+          // pin mode pins the next keyframe as the last frame; tail/off modes never pin
+          const lastFrame = chainMode === "pin" && next && chainByDefault(row.type) ? staticFrameOf(next) : undefined;
+          // null = explicitly no chain (last shot / next frame unavailable)
+          await generateMotion(row.shotId, firstFrame, lastFrame ?? null);
+        }
+      }
+    } finally {
+      setIsBatchGenerating(false);
     }
-    setIsBatchGenerating(false);
   }, [assets, generateOne, generateMotion, autoMotion, videoModelTarget, chainMode]);
 
   return (
@@ -1066,7 +1076,7 @@ export default function AssetsPage() {
         onChange={onUploadFileChange}
       />
 
-      <main className={isReference ? "mx-auto max-w-[1520px] px-3 py-4 sm:px-5 xl:px-7" : "mx-auto max-w-4xl px-6 py-8"}>
+      <main className={isReference ? "mx-auto max-w-[1520px] px-3 py-4 sm:px-5 xl:px-7" : "mx-auto max-w-6xl px-4 py-6 sm:px-6"}>
             {assets[0]?.referenceCut && referencePath && (
               <ReferenceEditor key={id} projectId={id} scriptId={scriptId} versions={versions} source={referencePath} modelName={modelTarget?.model}
                 assets={assets} products={productImages} reload={reloadAssets} busy={isBatchGenerating || isGridGenerating || isFilmGenerating || assets.some((a) => a.status === "generating")}
@@ -1075,14 +1085,19 @@ export default function AssetsPage() {
 
         <Tools className={isReference ? "mt-5 border-y border-border py-3" : undefined}>
           {isReference && <summary className="cursor-pointer text-sm font-medium">{locale === "en" ? "Media library and batch tools" : "素材库与批量工具"}</summary>}
-        <ModelCatalogStatus statuses={catalog.statuses} pending={catalog.pending} onRetry={catalog.retry} />
+
         {/* Action bar: title + generation ACTIONS only. Creative settings live in the
             director panel below so this row stays a stable, scannable set of verbs. */}
         <div className="flex flex-wrap items-center justify-between gap-y-3 mb-4">
           <div>
-            <h2 className="text-lg font-semibold">{t("title")}</h2>
-            <p className="text-sm text-muted-foreground mt-0.5">
+            <h2 className="text-xl font-semibold">{locale === "zh" ? "分镜素材" : "Shot media"}</h2>
+            <p className="text-sm text-muted-foreground mt-0.5" role="status">
               {loading ? tc("loading") : isReference ? (locale === "en" ? `${assets.filter(a => a.thumbnailUrl || a.referenceCut?.productImage).length} of ${assets.length} shots have media` : `${assets.filter(a => a.thumbnailUrl || a.referenceCut?.productImage).length}/${assets.length} 镜已有可合成画面`) : t("assetsReady", { done: doneCount, total: assets.length })}
+              {!loading && !isReference && doneCount > 0 && (
+                <span className="ml-3 text-xs tabular-nums">
+                  {locale === "zh" ? `${videoCount} 段视频 · ${doneCount - videoCount} 张图片` : `${videoCount} videos · ${doneCount - videoCount} images`}
+                </span>
+              )}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1092,7 +1107,7 @@ export default function AssetsPage() {
             {offerStockFill && (
               <Button
                 onClick={() => void fillStock()}
-                disabled={isFillingStock}
+                disabled={busy}
                 variant="outline"
                 size="sm"
                 className="text-xs border-primary/50 text-primary hover:bg-primary/10"
@@ -1125,7 +1140,7 @@ export default function AssetsPage() {
                   {uiMode === "pro" && (
                   <Button
                     onClick={runStoryboardGrid}
-                    disabled={!gridReady || isGridGenerating || isBatchGenerating}
+                    disabled={!gridReady || busy}
                     variant="outline"
                     className="text-xs"
                     title={gridReason}
@@ -1142,7 +1157,7 @@ export default function AssetsPage() {
                   )}
                   <Button
                     onClick={previewStoryboardFilm}
-                    disabled={!filmReady || isFilmGenerating || isGridGenerating || isBatchGenerating}
+                    disabled={!filmReady || busy}
                     variant="outline"
                     className="text-xs border-primary/50 text-primary hover:bg-primary/10 disabled:border-border/60 disabled:text-muted-foreground"
                     title={filmReason}
@@ -1159,26 +1174,26 @@ export default function AssetsPage() {
                 </>
               );
             })()}
-            <Button
-              onClick={generateAll}
-              disabled={isBatchGenerating || allDone || assets.length === 0}
-              variant={isReference ? "outline" : "default"}
-              className={isReference ? "text-xs" : "brand-gradient text-white text-xs"}
-            >
-              {isBatchGenerating ? (
-                <>
-                  <LuLoaderCircle className="animate-spin mr-1.5 h-3.5 w-3.5" />
-                  {t("generatingAll")}
-                </>
-              ) : allDone ? (
-                t("allDone")
-              ) : (
-                <>
-                  <LuZap className="w-3.5 h-3.5 mr-1" />
-                  {t("generateAll")}
-                </>
-              )}
-            </Button>
+            {composeLink ?? (!loading && !loadError && (!canCompose || isBatchGenerating) && (
+              <Button
+                onClick={generateAll}
+                disabled={busy || !assets.some(a => !a.referenceCut?.locked && a.visualSource !== "user_upload" && (a.status === "pending" || a.status === "failed"))}
+                variant={isReference ? "outline" : "default"}
+                className={isReference ? "text-xs" : "brand-gradient text-white text-xs"}
+              >
+                {isBatchGenerating ? (
+                  <>
+                    <LuLoaderCircle className="animate-spin mr-1.5 h-3.5 w-3.5" />
+                    {t("generatingAll")}
+                  </>
+                ) : (
+                  <>
+                    <LuZap className="w-3.5 h-3.5 mr-1" />
+                    {doneCount ? (locale === "zh" ? "补齐缺失素材" : "Generate missing media") : t("generateAll")}
+                  </>
+                )}
+              </Button>
+            ))}
           </div>
         </div>
 
@@ -1421,7 +1436,7 @@ export default function AssetsPage() {
         <LocalMaterialLibrary key={id} projectId={id} refreshKey={materialLibraryRevision}
           shots={assets.filter((asset) => asset.visualSource !== "product_image").map((asset) => ({ shotId: asset.shotId, description: asset.description || "" }))}
           canFill={assets.some((asset) => asset.visualSource !== "product_image" && asset.status !== "done")}
-          busy={isBatchGenerating || isGridGenerating || isFilmGenerating || isFillingStock || uploadingShot !== null || motionShots.size > 0 || assets.some((asset) => asset.status === "generating")}
+          busy={busy}
           onUse={applyLocalMaterial} onFill={() => fillStock(true)} />
 
         {/* cloud paid-task recovery (issue #16): submitted tasks whose results were never
@@ -1451,13 +1466,13 @@ export default function AssetsPage() {
             <div className="flex items-start gap-3">
               <LuLoaderCircle className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
               <div className="flex-1">
-                <p className="text-sm font-medium text-blue-200">
+                <p className="text-sm font-medium text-blue-800 dark:text-blue-200">
                   {t("pendingTasksTitle", { n: pendingTasks.length })}
                 </p>
-                <p className="text-xs text-blue-300/80 mt-0.5">{t("pendingTasksDesc")}</p>
+                <p className="text-xs text-blue-700 dark:text-blue-300 mt-0.5">{t("pendingTasksDesc")}</p>
                 <div className="mt-2 space-y-1.5">
                   {pendingTasks.map((task) => (
-                    <div key={task.id} className="flex items-center gap-2 text-xs text-blue-200/90">
+                    <div key={task.id} className="flex items-center gap-2 text-xs text-blue-800 dark:text-blue-200">
                       <span className="truncate">
                         {t("taskLabel", { shot: task.shotId ?? "-", model: task.model, taskId: task.taskId })}
                       </span>
@@ -1466,7 +1481,7 @@ export default function AssetsPage() {
                         disabled={resumingTasks.has(task.id)}
                         variant="outline"
                         size="sm"
-                        className="h-6 px-2 text-[11px] border-blue-500/40 text-blue-300 hover:bg-blue-500/15 shrink-0"
+                        className="h-6 px-2 text-[11px] border-blue-500/40 text-blue-700 dark:text-blue-300 hover:bg-blue-500/15 shrink-0"
                       >
                         {resumingTasks.has(task.id) ? (
                           <>
@@ -1480,7 +1495,7 @@ export default function AssetsPage() {
                     </div>
                   ))}
                 </div>
-                {taskMsg && <p className="text-xs text-blue-300/80 mt-2">{taskMsg}</p>}
+                {taskMsg && <p className="text-xs text-blue-700 dark:text-blue-300 mt-2">{taskMsg}</p>}
               </div>
             </div>
           </div>
@@ -1491,8 +1506,8 @@ export default function AssetsPage() {
           <div className="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3">
             <LuTriangleAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
             <div>
-              <p className="text-sm font-medium text-amber-200">{t("noModelTitle")}</p>
-              <p className="text-xs text-amber-300/80 mt-0.5">
+              <p className="text-sm font-medium text-amber-800 dark:text-amber-200">{t("noModelTitle")}</p>
+              <p className="text-xs text-amber-700 dark:text-amber-300 mt-0.5">
                 {t("noModelDesc")}
                 <Link href="/settings?tab=image" className="underline ml-1">{t("goToSettings")}</Link>
               </p>
@@ -1509,7 +1524,8 @@ export default function AssetsPage() {
         ) : loadError ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <LuImage className="w-10 h-10 text-muted-foreground/40 mb-3" />
-            <p className="text-sm text-muted-foreground mb-4">{loadError}</p>
+            <p role="alert" className="text-sm text-muted-foreground mb-4">{loadError}</p>
+            <Button className="mb-2" onClick={() => window.location.reload()}>{tc("retry")}</Button>
             <Link href={`/project/${id}/script`}>
               <Button variant="outline" size="sm">{t("backToScriptStep")}</Button>
             </Link>
@@ -1518,14 +1534,14 @@ export default function AssetsPage() {
           <>
             {/* progress bar */}
             <div className="mb-6">
-              <div className="h-2 bg-muted/30 rounded-full overflow-hidden">
+              <div className="h-1 bg-muted rounded-full overflow-hidden">
                 <div
-                  className="h-full brand-gradient transition-all duration-700 rounded-full"
+                  className="h-full bg-emerald-500 rounded-full"
                   style={{ width: `${assets.length ? (doneCount / assets.length) * 100 : 0}%` }}
                 />
               </div>
               {/* real/AI mix meter — Douyin tilts traffic toward hybrid content at ≥50% real (duration-weighted) */}
-              {mix.realRatio != null && (
+              {uiMode === "pro" && mix.realRatio != null && (
                 <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground" title={t("mixTiltTip")}>
                   <span className="shrink-0">{t("mixLabel")}</span>
                   <div className="h-1.5 w-32 rounded-full overflow-hidden bg-muted/30 flex shrink-0">
@@ -1551,39 +1567,65 @@ export default function AssetsPage() {
                   done: asset.status === "done",
                 });
                 return (
-                  <Card key={asset.shotId} className="glass-card overflow-hidden">
+                  <Card key={asset.shotId} className="p-0 shadow-none">
                     <CardContent className="p-0"><fieldset disabled={Boolean(asset.referenceCut?.locked)} className="min-w-0 disabled:opacity-65">
-                      <div className="flex">
-                        {/* left-side index */}
-                        <div className="flex flex-col items-center justify-center w-16 py-4 border-r border-border/50 shrink-0">
-                          <span className="text-lg font-bold text-muted-foreground/50">
-                            {String(asset.shotId).padStart(2, "0")}
-                          </span>
-                          <Badge className={`${typeInfo.color} border-0 text-[10px] mt-1`}>
-                            {t(typeInfo.key)}
-                          </Badge>
-                          <span className="text-[10px] text-muted-foreground mt-1">{asset.duration}s</span>
-                          {reality && (
-                            <span
-                              className={`text-[9px] mt-1 px-1 rounded ${
-                                reality === "real"
-                                  ? "bg-emerald-500/15 text-emerald-600"
-                                  : "bg-violet-500/15 text-violet-600"
-                              }`}
-                            >
-                              {reality === "real" ? t("badgeReal") : t("badgeAi")}
+                      <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-start gap-x-4 gap-y-2 p-3 sm:grid-cols-[8rem_minmax(0,1fr)] sm:grid-rows-[auto_1fr_auto] sm:gap-x-5 sm:p-4">
+                          {/* thumbnail area (click to open full-size image / video lightbox) */}
+                          <div className="relative row-span-2 sm:row-span-3 aspect-[3/4] w-full bg-muted rounded-lg flex items-center justify-center border border-border/30 overflow-hidden">
+                            {asset.status === "done" && asset.thumbnailUrl ? (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewShotId(asset.shotId)}
+                                title={locale === "zh" ? "点击查看大图/视频" : "Click to preview full size"}
+                                aria-label={locale === "zh" ? `查看镜头 ${asset.shotId} 大图` : `Preview shot ${asset.shotId}`}
+                                className="group relative w-full h-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                              >
+                                {asset.isVideo && /\.(mp4|webm|mov)(\?|$)/i.test(asset.thumbnailUrl) ? (
+                                  <video src={asset.thumbnailUrl} muted playsInline className="w-full h-full object-cover" />
+                                ) : (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img src={asset.thumbnailUrl} alt={t("assetPreviewAlt")} className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105" />
+                                )}
+                                <span className="pointer-events-none absolute inset-0 flex items-center justify-center transition-colors group-hover:bg-black/25">
+                                  <span className={`flex size-9 items-center justify-center rounded-full bg-black/60 text-white transition-opacity ${asset.isVideo ? "" : "opacity-0 group-hover:opacity-100"}`}>
+                                    {asset.isVideo ? <LuPlay className="w-3.5 h-3.5" /> : <LuMaximize2 className="w-3.5 h-3.5" />}
+                                  </span>
+                                </span>
+                              </button>
+                            ) : asset.status === "done" ? (
+                              <div className="w-full h-full bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center">
+                                <LuCheck className="w-5 h-5 text-primary" />
+                              </div>
+                            ) : asset.status === "generating" ? (
+                              <LuLoaderCircle className="animate-spin h-5 w-5 text-primary" />
+                            ) : asset.status === "failed" ? (
+                              <LuCircleX className="w-5 h-5 text-destructive" />
+                            ) : (
+                              <LuImage className="w-4 h-4 text-muted-foreground/40" />
+                            )}
+                          </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                          <strong className="text-sm tabular-nums text-foreground">{String(asset.shotId).padStart(2, "0")}</strong>
+                          {typeInfo && <Badge className={`${typeInfo.color} border-0 text-[11px]`}>{t(typeInfo.key)}</Badge>}
+                          <span>{asset.duration}s</span>
+                          {reality && <span>{reality === "real" ? t("badgeReal") : t("badgeAi")}</span>}
+                          {asset.status === "done" && (
+                            <span className="ml-auto inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                              <LuCheck />{asset.isVideo ? (locale === "zh" ? "视频" : "Video") : (locale === "zh" ? "图片" : "Image")}
                             </span>
                           )}
                         </div>
 
                         {/* center content */}
-                        <div className="flex-1 p-4">
-                          <p className="text-sm leading-relaxed mb-2">{asset.description}</p>
+                        <div className="min-w-0 [overflow-wrap:anywhere]">
+                          {asset.voiceover && <p className="mb-1 text-sm font-medium">{asset.voiceover}</p>}
+                          <p className="mb-2 text-[13px] leading-relaxed text-muted-foreground">{asset.description}</p>
                           {/* per-shot camera move: named-preset picker + inline free-text edit
                               (curated moves instead of prompt guessing).
                               Edits persist into the script and apply on the next motion generation */}
                           {uiMode === "pro" && (
-                          <div className="flex items-center gap-1.5 mb-2 text-xs min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 mb-2 text-xs min-w-0">
                             <span className="shrink-0 text-muted-foreground/70">🎥</span>
                             {editingCameraShot === asset.shotId ? (
                               <input
@@ -1665,11 +1707,12 @@ export default function AssetsPage() {
                           </div>
                           )}
                           {asset.prompt && (
-                            <p className="text-xs text-muted-foreground bg-muted/20 rounded px-2 py-1.5 mb-2 line-clamp-2">
-                              {t("promptLabel", { prompt: asset.prompt })}
-                            </p>
+                            <details className="mb-2 text-xs leading-relaxed text-muted-foreground">
+                              <summary className="w-fit cursor-pointer hover:text-foreground">{locale === "zh" ? "画面提示词" : "Visual prompt"}</summary>
+                              <p className="mt-1 select-text">{asset.prompt}</p>
+                            </details>
                           )}
-                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                          {uiMode === "pro" && <div className="text-xs text-muted-foreground">
                             <span>
                               {asset.assetProvider === "local"
                                 ? tm("title")
@@ -1683,10 +1726,10 @@ export default function AssetsPage() {
                                 ? t("sourceAiGenerate")
                                 : t("sourceUserUpload")}
                             </span>
-                          </div>
+                          </div>}
                           {/* single error slot for the whole card: generation failures AND
                               non-fatal errors (camera save / i2v) that keep status "done" */}
-                          {!asset.isVideo && keyframeStaticWarnings(asset.prompt || asset.description).length > 0 && (
+                          {uiMode === "pro" && !asset.isVideo && keyframeStaticWarnings(asset.prompt || asset.description).length > 0 && (
                             <p className="text-xs text-amber-600 dark:text-amber-500 mt-2">
                               {t("keyframeStaticWarn", { words: keyframeStaticWarnings(asset.prompt || asset.description).join("、") })}
                             </p>
@@ -1696,50 +1739,14 @@ export default function AssetsPage() {
                           )}
                         </div>
 
-                        {/* right-side preview + actions */}
-                        <div className="flex flex-col items-center justify-center gap-2 p-4 shrink-0">
-                          {/* thumbnail area (click to open full-size image / video lightbox) */}
-                          <div className="w-24 h-16 bg-muted/30 rounded-md flex items-center justify-center border border-border/30 overflow-hidden">
-                            {asset.status === "done" && asset.thumbnailUrl ? (
-                              <button
-                                type="button"
-                                onClick={() => setPreviewShotId(asset.shotId)}
-                                title={locale === "zh" ? "点击查看大图/视频" : "Click to preview full size"}
-                                aria-label={locale === "zh" ? `查看镜头 ${asset.shotId} 大图` : `Preview shot ${asset.shotId}`}
-                                className="group relative w-full h-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                              >
-                                {asset.isVideo && /\.(mp4|webm|mov)(\?|$)/i.test(asset.thumbnailUrl) ? (
-                                  <video src={asset.thumbnailUrl} muted playsInline className="w-full h-full object-cover" />
-                                ) : (
-                                  // eslint-disable-next-line @next/next/no-img-element
-                                  <img src={asset.thumbnailUrl} alt={t("assetPreviewAlt")} className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105" />
-                                )}
-                                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/35">
-                                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100">
-                                    {asset.isVideo ? <LuPlay className="w-3.5 h-3.5" /> : <LuMaximize2 className="w-3.5 h-3.5" />}
-                                  </span>
-                                </span>
-                              </button>
-                            ) : asset.status === "done" ? (
-                              <div className="w-full h-full bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center">
-                                <LuCheck className="w-5 h-5 text-primary" />
-                              </div>
-                            ) : asset.status === "generating" ? (
-                              <LuLoaderCircle className="animate-spin h-5 w-5 text-primary" />
-                            ) : asset.status === "failed" ? (
-                              <LuCircleX className="w-5 h-5 text-destructive" />
-                            ) : (
-                              <LuImage className="w-4 h-4 text-muted-foreground/40" />
-                            )}
-                          </div>
-
+                        <div className="col-span-2 flex flex-wrap items-center gap-1.5 sm:col-span-1 sm:col-start-2">
                           {/* action buttons (AI-generated shots can be manually generated or retried) */}
                           {asset.visualSource === "ai_generate" && (
                             <Button
                               variant="outline"
                               size="sm"
-                              className="text-xs w-24"
-                              disabled={asset.status === "generating" || motionShots.has(asset.shotId)}
+                              className="text-xs"
+                              disabled={busy}
                               onClick={() => generateOne(asset.shotId)}
                             >
                               {asset.status === "generating"
@@ -1752,12 +1759,12 @@ export default function AssetsPage() {
                             </Button>
                           )}
                           {/* Upload the creator's own image or video for a non-product shot. */}
-                          {asset.visualSource !== "product_image" && (
+                          {(asset.visualSource !== "product_image" || !asset.thumbnailUrl) && (
                             <Button
                               variant={asset.visualSource === "user_upload" && asset.status !== "done" ? "outline" : "ghost"}
                               size="sm"
-                              className="text-xs w-24 text-muted-foreground hover:text-primary"
-                              disabled={uploadingShot !== null || isBatchGenerating || asset.status === "generating"}
+                              className="text-xs text-muted-foreground hover:text-primary"
+                              disabled={busy}
                               onClick={() => openUploadFor(asset.shotId)}
                             >
                               {uploadingShot === asset.shotId ? (
@@ -1772,8 +1779,8 @@ export default function AssetsPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              className="text-xs w-24 text-muted-foreground hover:text-primary"
-                              disabled={motionShots.has(asset.shotId)}
+                              className="text-xs text-muted-foreground hover:text-primary"
+                              disabled={busy}
                               onClick={() => generateMotion(asset.shotId)}
                               // pre-call transparency (issue #16): show which provider/model this
                               // paid call actually uses, so a t2v/i2v mix-up is visible up front
@@ -1786,9 +1793,7 @@ export default function AssetsPage() {
                               {motionShots.has(asset.shotId) ? t("btnConvertingMotion") : t("btnConvertMotion")}
                             </Button>
                           )}
-                          {asset.isVideo && (
-                            <span className="text-[10px] text-primary">{t("motionDone")}</span>
-                          )}
+
                           {/* per-shot fallback (commercial "regenerate one shot" mechanism): re-run ONLY
                               the i2v from the preserved keyframe — never throws away the whole batch.
                               Full keyframe+motion redo stays available via the regenerate button above */}
@@ -1796,8 +1801,8 @@ export default function AssetsPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              className="text-xs w-24 text-muted-foreground hover:text-primary"
-                              disabled={motionShots.has(asset.shotId)}
+                              className="text-xs text-muted-foreground hover:text-primary"
+                              disabled={busy}
                               onClick={() => generateMotion(asset.shotId, asset.keyframeUrl)}
                               title={`${t("redoMotionTip")}\n${videoModelTarget.provider} · ${videoModelTarget.model}`}
                             >
@@ -1809,7 +1814,7 @@ export default function AssetsPage() {
                           {asset.isVideo && asset.keyframeUrl && videoModelTarget && (
                             <select
                               className="h-7 w-24 rounded-md border border-border/60 bg-background px-1 text-[11px] text-muted-foreground"
-                              disabled={motionShots.has(asset.shotId)}
+                              disabled={busy}
                               value=""
                               title={t("retakeDiagTip")}
                               onChange={(e) => {
@@ -1834,17 +1839,10 @@ export default function AssetsPage() {
               })}
             </div>
 
-            {/* bottom action */}
-            <div className="mt-8 flex justify-end">
-              <Link href={canCompose ? `/project/${id}/video?scriptId=${encodeURIComponent(scriptId)}` : "#"}>
-                <Button className="brand-gradient text-white text-sm" disabled={!canCompose}>
-                  {t("nextCompose")}
-                  <LuArrowRight className="w-4 h-4 ml-1" />
-                </Button>
-              </Link>
-            </div>
+            {composeLink && <div className="mt-6 flex justify-end">{composeLink}</div>}
           </>
         )}
+        <ModelCatalogStatus statuses={catalog.statuses} pending={catalog.pending} onRetry={catalog.retry} />
         </Tools>
       </main>
 
@@ -1855,7 +1853,8 @@ export default function AssetsPage() {
         const currentIndex = previewable.findIndex((a) => a.shotId === previewShotId);
         const current = currentIndex >= 0 ? previewable[currentIndex] : assets.find((a) => a.shotId === previewShotId);
         if (!current || !current.thumbnailUrl) return null;
-        const isVideoAsset = current.isVideo && /\.(mp4|webm|mov)(\?|$)/i.test(current.thumbnailUrl);
+        const mediaUrl = current.mediaUrl || current.thumbnailUrl;
+        const isVideoAsset = current.isVideo;
         const hasPrev = currentIndex > 0;
         const hasNext = currentIndex >= 0 && currentIndex < previewable.length - 1;
         return (
@@ -1882,7 +1881,7 @@ export default function AssetsPage() {
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <a
-                    href={current.thumbnailUrl}
+                    href={mediaUrl}
                     download
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/15 px-3 text-xs font-medium text-white hover:bg-white/25"
                   >
@@ -1914,8 +1913,8 @@ export default function AssetsPage() {
 
                 {isVideoAsset ? (
                   <video
-                    key={current.thumbnailUrl}
-                    src={current.thumbnailUrl}
+                    key={mediaUrl}
+                    src={mediaUrl}
                     controls
                     autoPlay
                     playsInline
@@ -1924,7 +1923,7 @@ export default function AssetsPage() {
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={current.thumbnailUrl}
+                    src={mediaUrl}
                     alt={current.description || t("assetPreviewAlt")}
                     className="max-h-[78vh] max-w-full rounded-xl object-contain shadow-2xl"
                   />

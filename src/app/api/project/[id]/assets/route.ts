@@ -1,4 +1,4 @@
-import { scriptForProject, writableShot, sameShot, ShotConflict } from "@/lib/shot-ownership";
+import { scriptForProject, writableShot, sameShot, ShotConflict, markAssetProgress } from "@/lib/shot-ownership";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { assets } from "@/lib/db/schema";
@@ -117,6 +117,7 @@ export async function PATCH(
     const selected = db.transaction((tx) => {
       const scriptId = writableShot(id, destinationId, shotId, tx);
       if (target.scriptId !== scriptId && !body.reuse) throw new ShotConflict("请明确选择跨脚本复用 / Explicit reuse is required");
+      markAssetProgress(tx, id, scriptId);
       tx.update(assets).set({ selected: false }).where(sameShot(id, scriptId, shotId)).run();
       if (body.reuse && (target.scriptId !== scriptId || target.shotId !== shotId)) {
         return tx.insert(assets).values({ ...target, id: crypto.randomUUID(), scriptId, shotId, selected: true, createdAt: new Date() }).returning().get();

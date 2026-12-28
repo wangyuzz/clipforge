@@ -1,6 +1,6 @@
 "use client";
 
-import { useRecentProjects } from "@/components/recent-projects";
+import { stepFor, useRecentProjects } from "@/components/recent-projects";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
@@ -30,14 +30,6 @@ interface WorkRow {
   createdAt: string | null;
   url: string;
   thumbnailUrl: string | null;
-}
-
-// project status → the pipeline step to resume at (done lands on export where the film lives)
-function stepFor(status: string): string {
-  if (status === "done") return "export";
-  if (status === "composing" || status === "video") return "video";
-  if (status === "assets") return "assets";
-  return "script";
 }
 
 // project status → common.status* i18n key

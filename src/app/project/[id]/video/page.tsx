@@ -1,12 +1,14 @@
 "use client";
 
+import { useRecentProjects } from "@/components/recent-projects";
 import { formatVersion } from "@/lib/script-version-label";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useParams } from "next/navigation";
 import { LuArrowLeft, LuPlay, LuChevronDown, LuArrowRight, LuLoaderCircle } from "react-icons/lu";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import { PODCAST_TEMPLATE_ID, SAAS_TEMPLATE_ID } from "@/lib/examples";
-import { resolveTTSConfig, isPaidTTSReady } from "@/lib/tts-presets";
+import { NarrationControl } from "@/components/narration-control";
+import { narrationIssue, narrationRequest } from "@/lib/randian-narration";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -41,9 +43,7 @@ interface VideoClipItem {
 
 // 合成配置
 interface ComposeConfig {
-  ttsEnabled: boolean;
-  ttsVoice: string;
-  /** 免费 TTS 音色（未配置付费 TTS 时使用） */
+  ttsEnabled?: boolean;
   bgm: string;
   subtitleSize: number;
   subtitlePosition: "bottom" | "center" | "top";
@@ -117,7 +117,10 @@ export default function VideoPage() {
   const t = useT("video");
   const locale = useLocale();
   const { id } = useParams<{ id: string }>();
-  const { defaultResolution, defaultAspectRatio, tts, providers } = useSettingsStore();
+  const { defaultResolution, defaultAspectRatio, tts, account } = useSettingsStore();
+  const [scriptId, setScriptId] = useState("");
+  const [scriptShots, setScriptShots] = useState<Shot[]>([]);
+  const [projectCategory, setProjectCategory] = useState("");
   const [clips, setClips] = useState<VideoClipItem[]>([]);
   // 分镜缩略图：shotId → 素材文件路径（在时间线里直接预览每段画面）
   const [thumbs, setThumbs] = useState<Record<number, string>>({});
@@ -125,8 +128,6 @@ export default function VideoPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [config, setConfig] = useState<ComposeConfig>({
-    ttsEnabled: true,
-    ttsVoice: "female-gentle",
     bgm: "upbeat",
     subtitleSize: 24,
     subtitlePosition: "bottom",
@@ -143,8 +144,10 @@ export default function VideoPage() {
   });
 
   // 合成状态
-  const [isComposing, setIsComposing] = useState(false);
-  const [composeProgress, setComposeProgress] = useState(0);
+  const { refreshProjects } = useRecentProjects();
+  const [submitting, setSubmitting] = useState(false);
+  const [renderId, setRenderId] = useState("");
+  const isComposing = submitting || Boolean(renderId);
   const [composeDone, setComposeDone] = useState(false);
   const [composeError, setComposeError] = useState<string | null>(null);
   const [outputId, setOutputId] = useState("");
@@ -153,9 +156,8 @@ export default function VideoPage() {
   // 背景音乐
   const [bgm, setBgm] = useState<{ path: string; name: string } | null>(null);
   const [bgmUploading, setBgmUploading] = useState(false);
-  // 是否已配置付费 TTS（否则配音走免费 Edge keyless TTS）
-  const hasPaidVoice = isPaidTTSReady(tts, providers);
-  const paidTtsReady=hasPaidVoice;
+  const withNarration = (config.ttsEnabled ?? tts.enabled) && !narrationIssue(account, tts);
+  const voiceOptions = withNarration ? { ttsConfig: narrationRequest(tts) } : {};
   const uploadBgm = async (file: File) => {
     setBgmUploading(true);
     try {
@@ -184,9 +186,10 @@ export default function VideoPage() {
           fetch(`/api/project/${id}/scripts`),
           fetch(`/api/project/${id}/assets?allScripts=1`),
         ]);
-        const project = projectRes.ok ? await projectRes.json() : null;
-        const scripts = scriptsRes.ok ? await scriptsRes.json() : [];
-        const assets = assetsRes.ok ? await assetsRes.json() : [];
+        if (!projectRes.ok || !scriptsRes.ok || !assetsRes.ok) throw new Error(t("errorLoadFailed"));
+        const project = await projectRes.json();
+        const scripts = await scriptsRes.json();
+        const assets = await assetsRes.json();
         if (cancelled) return;
         if (project) {
           if (project.templateId === PODCAST_TEMPLATE_ID || project.templateId === SAAS_TEMPLATE_ID) {
@@ -204,7 +207,7 @@ export default function VideoPage() {
           setProjectCategory(typeof project.productCategory === "string" ? project.productCategory : "");
           if (Array.isArray(project.productionWorkflow)) {
             const voiceStage = project.productionWorkflow.find((stage: { id?: unknown }) => stage.id === "voice");
-            if (voiceStage) setConfig((current) => ({ ...current, ttsEnabled: voiceStage.enabled !== false }));
+            if (voiceStage?.enabled === false) setConfig(current => ({ ...current, ttsEnabled: false }));
           }
         }
         // 收集每个分镜已生成的画面，作时间线缩略图（已完成且有文件的才算）
@@ -219,7 +222,8 @@ export default function VideoPage() {
           }
         }
         for (const shot of (selected?.shots ?? []) as Shot[]) {
-          if (!thumbMap[shot.shotId] && shot.referenceCut?.productImage) thumbMap[shot.shotId] = shot.referenceCut.productImage;
+          const fallback = shot.referenceCut?.productImage || (shot.visualSource === "product_image" && project.productImages?.[0]);
+          if (!thumbMap[shot.shotId] && fallback) thumbMap[shot.shotId] = fallback;
         }
         setThumbs(thumbMap);
         if (!selected || !Array.isArray(selected.shots) || selected.shots.length === 0) {
@@ -227,6 +231,21 @@ export default function VideoPage() {
           setClips([]);
         } else {
           // raw shots feed the variant matrix (hook rewrites need full Shot objects)
+          if (project.status === "composing" || project.status === "done") {
+            const response = await fetch(`/api/project/${id}/compose`);
+            if (!response.ok) throw new Error(t("errorLoadFailed"));
+            const { composition } = await response.json();
+            if (cancelled) return;
+            if (composition?.scriptId === selected.id) {
+              if (composition.status === "composing") setRenderId(composition.id);
+              if (composition.status === "done" && composition.url) {
+                setOutputId(composition.id);
+                setOutputUrl(composition.url);
+                setComposeDone(true);
+              }
+              if (composition.status === "failed") setComposeError(composition.failureReason || t("errorComposeAssets"));
+            }
+          }
           setScriptId(selected.id);
           setVersionLabel(selected.shots[0]?.referenceCut ? formatVersion(selected.version, locale) : "");
           setScriptShots(selected.shots as Shot[]);
@@ -287,7 +306,7 @@ export default function VideoPage() {
       ...(p.bgm && { bgm: p.bgm }),
       ...(p.bgmVolume !== undefined && { bgmVolume: p.bgmVolume }),
       ...(p.bgmDuck !== undefined && { bgmDuck: p.bgmDuck }),
-      ...(p.quality && { renderPreset: p.quality, resolution: RENDER_PRESETS[p.quality].resolution }),
+      ...(p.quality && { renderPreset: p.quality }),
       ...(p.aspectRatio && { aspectRatio: p.aspectRatio }),
       ...(p.ctaText ? { ctaEnabled: true, ctaText: p.ctaText } : {}),
       ...(p.productCard !== undefined && { productCard: p.productCard }),
@@ -351,9 +370,6 @@ export default function VideoPage() {
   // —— Variant matrix: same assets,
   // hook copy × caption preset × BGM mood combos rendered as separate labeled outputs
   // for A/B testing. Zero extra AI-generation cost — only compose (FFmpeg + TTS) reruns. ——
-  const [scriptId, setScriptId] = useState("");
-  const [scriptShots, setScriptShots] = useState<Shot[]>([]);
-  const [projectCategory, setProjectCategory] = useState("");
   const [matrixOpen, setMatrixOpen] = useState(false);
   const [matrixHooks, setMatrixHooks] = useState<Set<string>>(new Set(["base"]));
   const [matrixCaptions, setMatrixCaptions] = useState<Set<string>>(new Set());
@@ -432,7 +448,7 @@ export default function VideoPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             scriptId,
-          resolution: config.resolution,
+            resolution: config.resolution,
             renderPreset: config.renderPreset,
             aspectRatio: config.aspectRatio,
             label: combo.label,
@@ -445,7 +461,7 @@ export default function VideoPage() {
             ...(!config.voiceGround && { voiceGround: false }),
             // uploaded BGM stays fixed across combos; otherwise the mood dimension picks the free track
             ...(bgm?.path ? { bgmPath: bgm.path } : { freeBgm: true, bgmMood: combo.bgm }),
-            ...(config.ttsEnabled && paidTtsReady && { ttsConfig: resolveTTSConfig(tts, providers) }),
+            ...voiceOptions,
           }),
         });
         const data = await res.json();
@@ -482,19 +498,57 @@ export default function VideoPage() {
     setMatrixRunning(false);
   };
 
-  // 真实合成：调用 compose API 跑 FFmpeg，配乐观进度动画，完成后拿到真实 mp4
+  // Reattach to a render after navigation. Poll only the exact job, never submit again.
+  useEffect(() => {
+    if (!renderId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/project/${id}/compose?compositionId=${encodeURIComponent(renderId)}`, { signal });
+        if (!response.ok) throw new Error();
+        const { composition } = await response.json();
+        if (signal.aborted) return;
+        if (composition?.status === "composing" || composition?.status === "pending") {
+          timer = setTimeout(poll, 2500);
+          return;
+        }
+        if (composition?.status === "done" && composition.url) {
+          setOutputId(renderId);
+          setOutputUrl(composition.url);
+          setComposeDone(true);
+        } else {
+          setComposeError(composition?.failureReason || t("errorComposeAssets"));
+        }
+        setRenderId("");
+        refreshProjects();
+      } catch {
+        if (!signal.aborted) timer = setTimeout(poll, 4000);
+      }
+    };
+    void poll();
+    const timeout = setTimeout(() => {
+      controller.abort();
+      clearTimeout(timer);
+      setComposeError(t("errorComposeTimeout"));
+      setRenderId("");
+      refreshProjects();
+    }, 300000);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      clearTimeout(timeout);
+    };
+  }, [id, renderId, refreshProjects, t]);
+
   const startCompose = async () => {
-    setIsComposing(true);
+    if (isComposing) return;
+    setSubmitting(true);
     setComposeError(null);
     setComposeDone(false);
     setOutputUrl(null);
     setOutputId("");
-    setComposeProgress(0);
-
-    // 乐观进度：先爬到 90%，等真实结果回来再到 100%
-    const timer = setInterval(() => {
-      setComposeProgress((prev) => (prev >= 90 ? 90 : prev + 3));
-    }, 200);
 
     try {
       // 提交合成任务（后台异步），随后轮询状态
@@ -515,52 +569,18 @@ export default function VideoPage() {
           ...(!config.voiceGround && { voiceGround: false }),
           // 没上传 BGM 且选了非 none 的配乐情绪 → 自动取一条该情绪的免费 CC 配乐（之前这里漏发，下拉形同虚设）
           ...(!bgm?.path && config.bgm !== "none" && { freeBgm: true, bgmMood: config.bgm }),
-          ...(config.ttsEnabled && paidTtsReady && {
-            // 解析后的完整配置（含平台、复用的 Key、默认 baseUrl/模型/音色、可选 GroupId）
-            ttsConfig: resolveTTSConfig(tts, providers),
-          }),
+          ...voiceOptions,
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.compositionId) throw new Error(data.error || t("errorComposeFailed"));
 
-      // 轮询合成状态，直到 done / failed（后台任务，避免长视频请求超时）
-      const url: string = await new Promise((resolve, reject) => {
-        const poll = setInterval(async () => {
-          try {
-            const r = await fetch(`/api/project/${id}/compose?compositionId=${encodeURIComponent(data.compositionId)}`);
-            const d = await r.json();
-            const c = d.composition;
-            if (!c) return;
-            if (c.status === "done" && c.url) {
-              clearInterval(poll);
-              resolve(c.url);
-            } else if (c.status === "failed") {
-              clearInterval(poll);
-              reject(new Error(c.failureReason || t("errorComposeAssets")));
-            }
-          } catch {
-            // 单次轮询失败忽略，继续重试
-          }
-        }, 3000);
-        // 兜底超时：5 分钟
-        setTimeout(() => {
-          clearInterval(poll);
-          reject(new Error(t("errorComposeTimeout")));
-        }, 300000);
-      });
-
-      clearInterval(timer);
-      setComposeProgress(100);
-      setOutputUrl(url);
-      setOutputId(data.compositionId);
-      setComposeDone(true);
+      setRenderId(data.compositionId);
+      refreshProjects();
     } catch (e) {
-      clearInterval(timer);
       setComposeError(e instanceof Error ? e.message : t("errorComposeFailed"));
-      setComposeProgress(0);
     } finally {
-      setIsComposing(false);
+      setSubmitting(false);
     }
   };
 
@@ -639,9 +659,9 @@ export default function VideoPage() {
                           {/* 信息 */}
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-1">
-                              <Badge className={`${typeInfo.color} border-0 text-[10px]`}>
+                              {typeInfo?.labelKey && <Badge className={`${typeInfo.color} border-0 text-[10px]`}>
                                 {t(typeInfo.labelKey)}
-                              </Badge>
+                              </Badge>}
                               <span className="text-xs text-muted-foreground">{clip.duration}s</span>
                             </div>
                             <p className="text-xs text-muted-foreground truncate">
@@ -736,19 +756,12 @@ export default function VideoPage() {
               <CardContent className="p-4 space-y-4">
                 <div className="flex items-center justify-between">
                   <Label className="text-sm font-medium">{t("ttsLabel")}</Label>
-                  {!paidTtsReady && <a className="text-sm text-primary" href="/settings?tab=tts">前往燃点 AI 启用配音 →</a>}
+                  <Link className="text-xs text-primary underline-offset-4 hover:underline" href="/settings?tab=tts">
+                    {locale === "zh" ? "配音设置 →" : "Voice settings →"}
+                  </Link>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">{t("ttsEnableLabel")}</span>
-                  <button
-                    disabled={!paidTtsReady} role="switch" aria-checked={paidTtsReady && config.ttsEnabled} aria-label={t("ttsEnableLabel")}
-                    onClick={() => setConfig((c) => ({ ...c, ttsEnabled: !c.ttsEnabled }))}
-                    className={`relative w-10 h-5 rounded-full transition-colors ${paidTtsReady && config.ttsEnabled ? "bg-primary" : "bg-muted"}`}
-                  >
-                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${paidTtsReady && config.ttsEnabled ? "translate-x-5" : "translate-x-0.5"}`} />
-                  </button>
-                </div>
-                {config.ttsEnabled && paidTtsReady && <p className="text-xs text-muted-foreground">燃点 AI · {tts.model} · {tts.voice}</p>}
+                <NarrationControl checked={withNarration} disabled={isComposing || matrixRunning}
+                  onChange={ttsEnabled => setConfig(current => ({ ...current, ttsEnabled }))} />
               </CardContent>
             </Card>
 
@@ -839,6 +852,7 @@ export default function VideoPage() {
                     {(["standard", "bold", "minimal", "karaoke"] as const).map((preset) => (
                       <button
                         key={preset}
+                        aria-pressed={config.captionPreset === preset}
                         onClick={() => setConfig((c) => ({ ...c, captionPreset: preset }))}
                         className={`h-9 rounded-md text-xs border transition-all ${
                           config.captionPreset === preset
@@ -898,15 +912,16 @@ export default function VideoPage() {
             <Card className="glass-card">
               <CardContent className="p-4 space-y-4">
                 <Label className="text-sm font-medium">{t("canvasLabel")}</Label>
-                {/* 渲染质量预设：快速/标准/高清（选中同步分辨率） */}
+                {/* Encoding and frame dimensions are independent. */}
                 <div className="space-y-2">
                   <span className="text-xs text-muted-foreground">{t("renderQualityLabel")}</span>
                   <div className="grid grid-cols-3 gap-2">
                     {(["fast", "standard", "hd"] as const).map((preset) => (
                       <button
                         key={preset}
+                        aria-pressed={config.renderPreset === preset}
                         onClick={() =>
-                          setConfig((c) => ({ ...c, renderPreset: preset, resolution: RENDER_PRESETS[preset].resolution }))
+                          setConfig((c) => ({ ...c, renderPreset: preset }))
                         }
                         className={`flex flex-col items-center gap-0.5 rounded-md py-1.5 text-xs border transition-all ${
                           config.renderPreset === preset
@@ -915,7 +930,6 @@ export default function VideoPage() {
                         }`}
                       >
                         <span className="font-medium">{t(`renderPreset_${preset}`)}</span>
-                        <span className="text-[10px] opacity-70">{RENDER_PRESETS[preset].resolution}</span>
                       </button>
                     ))}
                   </div>
@@ -947,6 +961,7 @@ export default function VideoPage() {
                     {(["720p", "1080p"] as const).map((res) => (
                       <button
                         key={res}
+                        aria-pressed={config.resolution === res}
                         onClick={() => setConfig((c) => ({ ...c, resolution: res }))}
                         className={`h-9 rounded-md text-xs border transition-all ${
                           config.resolution === res
@@ -979,20 +994,7 @@ export default function VideoPage() {
                 </label>
               </div>
 
-              {/* 合成进度 */}
-              {(isComposing || composeDone) && (
-                <div>
-                  <div className="h-2 bg-muted/30 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-200 ${composeDone ? "bg-emerald-500" : "brand-gradient"}`}
-                      style={{ width: `${composeProgress}%` }}
-                    />
-                  </div>
-                  <p className="text-xs text-muted-foreground text-center mt-2">
-                    {composeDone ? t("composeDoneMsg") : t("composingMsg", { progress: composeProgress })}
-                  </p>
-                </div>
-              )}
+              {composeDone && <p role="status" className="text-center text-sm text-emerald-600">{t("composeDoneMsg")}</p>}
 
               {/* 合成失败提示 */}
               {composeError && (
@@ -1004,14 +1006,13 @@ export default function VideoPage() {
               {/* 成片预览 */}
               {composeDone && outputUrl && (
                 <div className="rounded-lg overflow-hidden border border-border/50 bg-black">
-                  {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
                   <video src={outputUrl} controls className="w-full max-h-[360px]" />
                 </div>
               )}
 
               <Button
                 onClick={startCompose}
-                disabled={isComposing || clips.length === 0}
+                disabled={isComposing || matrixRunning || clips.length === 0}
                 className="w-full brand-gradient text-white"
               >
                 {isComposing ? (

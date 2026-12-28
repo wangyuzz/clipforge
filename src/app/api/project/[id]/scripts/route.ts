@@ -1,8 +1,8 @@
 import { referenceLocked } from "@/lib/shot-ownership";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { scripts } from "@/lib/db/schema";
-import { eq, desc } from "drizzle-orm";
+import { projects, scripts } from "@/lib/db/schema";
+import { and, eq, desc, inArray } from "drizzle-orm";
 import { apiError, errText } from "@/lib/api-error";
 
 // Fetch all script variants for a project (the script page / assets page reads real data by projectId)
@@ -17,7 +17,7 @@ export async function GET(
       .select()
       .from(scripts)
       .where(eq(scripts.projectId, id))
-      .orderBy(desc(scripts.createdAt));
+      .orderBy(desc(scripts.createdAt), desc(scripts.id));
     return NextResponse.json(rows);
   } catch (error) {
     console.error("Failed to fetch scripts:", error);
@@ -98,6 +98,14 @@ export async function PATCH(
     const rows = await db.select().from(scripts).where(eq(scripts.projectId, id));
     if (!rows.some(row => row.id === selectedId)) return apiError(req, "脚本不存在", "Script not found", 404);
     db.transaction(tx => {
+      // A different variant has its own takes. The read model promotes it
+      // back to assets when it has saved shots, even in older databases.
+      const target = rows.find(row => row.id === selectedId);
+      if (target && !target.selected) {
+        tx.update(projects).set({
+          status: target.shots?.[0]?.referenceCut ? "assets" : "scripting", updatedAt: new Date(),
+        }).where(and(eq(projects.id, id), inArray(projects.status, ["draft", "scripting", "assets"]))).run();
+      }
       tx.update(scripts).set({ selected: false }).where(eq(scripts.projectId, id)).run();
       tx.update(scripts).set({ selected: true }).where(eq(scripts.id, selectedId)).run();
     });

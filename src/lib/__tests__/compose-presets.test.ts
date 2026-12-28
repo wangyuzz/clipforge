@@ -9,6 +9,15 @@ import {
 } from "@/lib/compose-presets";
 
 describe("resolveRenderProfile（渲染质量预设）", () => {
+  it.each(["fast", "standard", "hd"] as const)("显式输出尺寸独立于 %s 编码质量", (preset) => {
+    for (const resolution of ["720p", "1080p"]) {
+      expect(resolveRenderProfile(preset, resolution)).toEqual({ ...RENDER_PRESETS[preset], resolution });
+    }
+  });
+  it("非法预设不覆盖有效尺寸，非法尺寸使用预设默认值", () => {
+    expect(resolveRenderProfile("constructor", "720p")).toEqual({ ...RENDER_PRESETS.standard, resolution: "720p" });
+    expect(resolveRenderProfile("fast", "4k")).toEqual(RENDER_PRESETS.fast);
+  });
   it("快速=720p/veryfast、标准=1080p/medium、高清=1080p/slow", () => {
     expect(resolveRenderProfile("fast")).toEqual({ resolution: "720p", videoPreset: "veryfast", crf: 26 });
     expect(resolveRenderProfile("standard").resolution).toBe("1080p");

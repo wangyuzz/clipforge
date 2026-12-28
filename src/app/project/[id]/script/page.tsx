@@ -1,14 +1,15 @@
 "use client";
 
 import { randomUUID } from "@/lib/uuid";
-import { useState, useEffect, useMemo } from "react";
+import { useRecentProjects } from "@/components/recent-projects";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { LuWand, LuClock, LuImage, LuArrowRight, LuBookmarkPlus, LuLoaderCircle, LuTriangleAlert, LuCircleCheck, LuCircleX, LuPencil } from "react-icons/lu";
 import { checkScriptCompliance } from "@/lib/ad-compliance";
 import { checkPublishReadiness } from "@/lib/publish-readiness";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -90,16 +91,27 @@ export default function ScriptPage() {
   const [judgeApplied, setJudgeApplied] = useState(false);
 
   // fetch real scripts by projectId (stored in the scripts table)
-  const loadScripts = async () => {
-    setLoading(true);
+  const { refreshProjects } = useRecentProjects();
+  const [progress, setProgress] = useState<{ activeScriptId: string; savedShots: number }>();
+  const [loadFailed, setLoadFailed] = useState(false);
+  const loadScripts = useCallback(async (signal?: AbortSignal) => {
+    if (!signal) {
+      setLoadFailed(false);
+      setLoading(true);
+    }
     try {
       const [scriptsRes, projectRes] = await Promise.all([
-        fetch(`/api/project/${id}/scripts`),
-        fetch(`/api/project/${id}`),
+        fetch(`/api/project/${id}/scripts`, { signal }),
+        fetch(`/api/project/${id}`, { signal }),
       ]);
-      const dbScripts: DbScript[] = scriptsRes.ok ? await scriptsRes.json() : [];
-      if (projectRes.ok) {
-        const proj = await projectRes.json();
+      if (!scriptsRes.ok || !projectRes.ok) throw new Error();
+      const dbScripts: DbScript[] = await scriptsRes.json();
+      const proj = await projectRes.json();
+      if (signal?.aborted) return;
+      if (!proj || !Array.isArray(dbScripts)) throw new Error();
+      setLoadFailed(false);
+      setProgress({ activeScriptId: proj.activeScriptId, savedShots: proj.savedShots });
+      if (proj) {
         setProjectName(proj.name ?? proj.productName ?? "");
         setProjectMeta({
           productName: proj.productName ?? "",
@@ -111,7 +123,7 @@ export default function ScriptPage() {
           topic: proj.topic ?? "",
         });
       }
-      if (Array.isArray(dbScripts) && dbScripts.length > 0) {
+      if (dbScripts.length > 0) {
         setScripts(
           dbScripts.map((s) => ({
             id: s.id,
@@ -130,11 +142,11 @@ export default function ScriptPage() {
         setScripts([]);
       }
     } catch {
-      setScripts([]);
+      if (!signal?.aborted) setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  };
+  }, [id, t]);
 
   // empty-state "generate script" click: topic projects use the de-commercialized script engine, commerce projects use the product script engine
   const handleGenerate = async () => {
@@ -190,62 +202,13 @@ export default function ScriptPage() {
   };
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      setLoading(true);
-      try {
-        const [scriptsRes, projectRes] = await Promise.all([
-          fetch(`/api/project/${id}/scripts`),
-          fetch(`/api/project/${id}`),
-        ]);
-        const dbScripts: DbScript[] = scriptsRes.ok ? await scriptsRes.json() : [];
-        if (projectRes.ok) {
-          const proj = await projectRes.json();
-          if (!cancelled) {
-            setProjectName(proj.name ?? proj.productName ?? "");
-            setProjectMeta({
-              productName: proj.productName ?? "",
-              category: proj.productCategory ?? "",
-              description: proj.productDescription ?? "",
-              productImages: Array.isArray(proj.productImages) ? proj.productImages : [],
-              videoMode: proj.videoMode ?? "product_closeup",
-              contentType: proj.contentType ?? "product",
-              topic: proj.topic ?? "",
-            });
-          }
-        }
-        if (cancelled) return;
-        if (Array.isArray(dbScripts) && dbScripts.length > 0) {
-          setScripts(
-            dbScripts.map((s) => ({
-              id: s.id,
-              title: s.title ?? t("untitledScript"),
-              styleType: s.styleType,
-              totalDuration: s.totalDuration ?? 0,
-              shots: s.shots ?? [],
-            }))
-          );
-          // default to the script marked as selected
-          const selIdx = dbScripts.findIndex((s) => s.selected);
-          setSelectedScript(selIdx >= 0 ? selIdx : 0);
-        } else {
-          // no real scripts: stay empty so the render layer shows the "generate" empty state
-          // (fixes issue #3: old logic fell back to the Debao demo data, so users opening their own
-          //  projects saw someone else's demo and thought "I can't find the task I created")
-          setScripts([]);
-        }
-      } catch {
-        if (!cancelled) setScripts([]);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [id]);
+    const controller = new AbortController();
+    void loadScripts(controller.signal);
+    return () => controller.abort();
+  }, [loadScripts]);
 
   const currentScript = scripts[selectedScript];
+  const savedShots = progress && progress.activeScriptId === currentScript?.id ? progress.savedShots : 0;
   // pre-render ad compliance scan: rule-check the current script's voiceover and text overlays; warn on risky terms (non-blocking)
   const adViolations = useMemo(
     () => (currentScript ? checkScriptCompliance(currentScript.shots as { voiceover?: string; textOverlay?: { text?: string } | null }[]) : []),
@@ -298,20 +261,30 @@ export default function ScriptPage() {
   // ---- selection persistence: switching the active variant must be written to the DB, otherwise
   // downstream steps (assets/video/export) read `selected` from the DB and use a different script ----
   const [selectionTip, setSelectionTip] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [selectionFailed, setSelectionFailed] = useState(false);
   const persistSelection = async (index: number) => {
-    setSelectedScript(index);
     const target = scripts[index];
-    if (!target) return;
+    if (!target || switching || index === selectedScript) return;
+    setSwitching(true);
+    setSelectionTip(false);
+    setSelectionFailed(false);
     try {
-      await fetch(`/api/project/${id}/scripts`, {
+      const response = await fetch(`/api/project/${id}/scripts`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ selectedScriptId: target.id }),
       });
+      if (!response.ok) throw new Error();
+      setSelectedScript(index);
+      refreshProjects();
+      await loadScripts();
       setSelectionTip(true);
       setTimeout(() => setSelectionTip(false), 1500);
     } catch {
-      /* selection is best-effort; the UI already reflects the choice locally */
+      setSelectionFailed(true);
+    } finally {
+      setSwitching(false);
     }
   };
 
@@ -494,12 +467,12 @@ export default function ScriptPage() {
   // ?auto=1 fresh start (from the /start hero flows) — only after the re-attach check settled,
   // so an already-live or breakpointed run is never silently restarted from the top
   useEffect(() => {
-    if (!autoMode || autoModeTriggered || loading || !currentScript || !pipelineChecked || resumableRun) return;
+    if (!autoMode || autoModeTriggered || loading || loadFailed || !currentScript || !pipelineChecked || resumableRun) return;
     setAutoModeTriggered(true);
     // the AI path lands on the "script ready" gate instead of auto-running the free chain
-    if (genPref !== "ai") autoFinish();
+    if (!savedShots && genPref !== "ai") autoFinish();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- autoFinish is a stable page-level handler; triggering once per auto entry
-  }, [autoMode, autoModeTriggered, loading, currentScript, genPref, pipelineChecked, resumableRun]);
+  }, [autoMode, autoModeTriggered, loading, loadFailed, savedShots, currentScript, genPref, pipelineChecked, resumableRun]);
 
   // ---- AI film chain (grid → one-call film): the paid path. The free script above is the
   // zero-cost "video plan" gate — money is only spent after this one explicit click, and the
@@ -792,6 +765,15 @@ export default function ScriptPage() {
     );
   }
 
+  if (loadFailed) return (
+    <div>{headerBar}
+      <div className="py-20 text-center">
+        <p role="alert" className="mb-3">{locale === "zh" ? "未能读取项目，请重试。" : "Could not load the project."}</p>
+        <Button onClick={() => void loadScripts()}>{tc("retry")}</Button>
+      </div>
+    </div>
+  );
+
   // empty state: this project has no real scripts yet (fixes #3: no longer shows the Debao demo; provides a recoverable "generate script" entry point)
   if (scripts.length === 0) {
     return (
@@ -908,7 +890,7 @@ export default function ScriptPage() {
     );
   }
 
-  if ((autoMode && !autoFinishError && (autoFinishing || !autoModeTriggered)) || aiFilming) {
+  if ((autoMode && !resumableRun && !autoFinishError && (autoFinishing || !autoModeTriggered)) || aiFilming) {
     return (
       <div className="min-h-screen grid-bg">
         {headerBar}
@@ -980,13 +962,27 @@ export default function ScriptPage() {
           /* Beginner view: script text + one big button. No storyboard, no panels. */
           <div className="mx-auto max-w-2xl space-y-4">
             <div className="text-center">
-              <h2 className="text-xl font-bold">{t("simpleTitle")}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{t("simpleSubtitle")}</p>
+              <h2 className="text-xl font-bold">{savedShots ? currentScript.title : t("simpleTitle")}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">{savedShots
+                ? locale === "zh" ? `已保存 ${savedShots}/${currentScript.shots.length} 个分镜素材` : `${savedShots}/${currentScript.shots.length} shots saved`
+                : t("simpleSubtitle")}</p>
             </div>
+            {savedShots > 0 && (
+              <div className="flex flex-wrap justify-center gap-2">
+                <Link className={buttonVariants({ size: "lg" })} href={`/project/${id}/assets`}>
+                  {locale === "zh" ? "继续编辑素材" : "Continue editing media"} <LuArrowRight />
+                </Link>
+                {savedShots === currentScript.shots.length && (
+                  <Link className={buttonVariants({ size: "lg", variant: "outline" })} href={`/project/${id}/video?scriptId=${encodeURIComponent(currentScript.id)}`}>
+                    {locale === "zh" ? "合成视频" : "Compose video"}
+                  </Link>
+                )}
+              </div>
+            )}
             <Card className="glass-card">
               <CardContent className="p-5">
                 <div className="mb-3 flex items-center justify-between gap-2">
-                  <h3 className="min-w-0 truncate text-sm font-semibold">{currentScript?.title}</h3>
+                  <h3 className="min-w-0 truncate text-sm font-semibold">{savedShots ? (locale === "zh" ? "口播文案" : "Voiceover") : currentScript?.title}</h3>
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {currentScript ? `${currentScript.totalDuration}s` : ""}
                   </span>
@@ -1002,6 +998,10 @@ export default function ScriptPage() {
               </div>
             )}
             <div className="flex flex-col items-center gap-3">
+              <details key={currentScript?.id} open={!savedShots} className="w-full">
+                <summary className={savedShots ? "mb-3 cursor-pointer text-center text-sm text-muted-foreground" : "hidden"}>
+                  {locale === "zh" ? "重新生成成片" : "Generate another film"}
+                </summary>
               {/* two finishing paths, primary = what was chosen on the studio card; the AI one
                   is the single paid click (billed to the user's own model platform) */}
               <div className="grid w-full gap-2 sm:grid-cols-2">
@@ -1024,11 +1024,12 @@ export default function ScriptPage() {
                   {`✨ ${t("aiFilmCta")}`}
                 </Button>
               </div>
-              <p className="text-center text-xs text-muted-foreground">{t("autoFinishHint")}</p>
+              <p className="mt-3 text-center text-xs text-muted-foreground">{t("autoFinishHint")}</p>
               <p className="text-center text-xs text-muted-foreground/80">{t("aiFilmCostNote")}</p>
               {/* quality reassurance: both paths run the judge panel automatically — Easy mode
                   hides the operation, never the quality features */}
               <p className="text-center text-xs text-muted-foreground/80">⚖️ {t("autoJudgeNote")}</p>
+              </details>
               <div className="flex items-center gap-3">
                 <Button variant="outline" size="sm" className="text-xs" disabled={isGenerating} onClick={() => setRegenConfirmOpen(true)}>
                   {t("regenerate")}
@@ -1046,6 +1047,8 @@ export default function ScriptPage() {
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-base font-semibold">{t("scriptOptions")}</h2>
               <div className="flex items-center gap-2">
+                {selectionFailed && <span role="alert" className="text-xs text-destructive">{locale === "zh" ? "切换失败，请重试" : "Switch failed. Try again."}</span>}
+                {switching && <LuLoaderCircle className="animate-spin" />}
                 {selectionTip && (
                   <span className="text-xs text-green-400 animate-in fade-in">{t("selectionSaved")}</span>
                 )}
