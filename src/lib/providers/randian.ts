@@ -47,7 +47,18 @@ export class RandianProvider extends OpenAIProvider {
     const ratio = width === height ? "1:1" : width > height ? "16:9" : "9:16";
     const shortSide = Math.min(width, height);
     const resolution =
-      shortSide >= 1080 ? "1080p" : shortSide <= 480 ? "480p" : "720p";
+      (typeof o.resolution === "string" && o.resolution.trim().toLowerCase()) ||
+      (shortSide >= 2160
+        ? "4k"
+        : shortSide >= 1440
+          ? "2k"
+          : shortSide >= 1080
+            ? "1080p"
+            : shortSide === 768
+              ? "768p"
+              : shortSide <= 480
+                ? "480p"
+                : "720p");
     let response: Job;
     if (ark) {
       const content: object[] = [{ type: "text", text: o.prompt }];

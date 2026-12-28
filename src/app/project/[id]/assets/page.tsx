@@ -5,7 +5,7 @@ import { ModelCatalogStatus } from "@/components/model-catalog-status";
 
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { useParams } from "next/navigation";
-import { LuZap, LuCheck, LuCircleX, LuImage, LuArrowRight, LuLoaderCircle, LuTriangleAlert, LuUpload, LuScissors } from "react-icons/lu";
+import { LuZap, LuCheck, LuCircleX, LuImage, LuArrowRight, LuLoaderCircle, LuTriangleAlert, LuUpload, LuScissors, LuMaximize2, LuPlay, LuChevronLeft, LuChevronRight, LuDownload, LuX } from "react-icons/lu";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -104,6 +104,24 @@ export default function AssetsPage() {
   const uiMode = useSettingsStore((st) => st.uiMode);
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
+  const [previewShotId, setPreviewShotId] = useState<number | null>(null);
+  useEffect(() => {
+    if (previewShotId === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPreviewShotId(null);
+        return;
+      }
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const previewable = assets.filter((a) => a.status === "done" && Boolean(a.thumbnailUrl));
+      const idx = previewable.findIndex((a) => a.shotId === previewShotId);
+      if (idx < 0) return;
+      if (e.key === "ArrowLeft" && idx > 0) setPreviewShotId(previewable[idx - 1].shotId);
+      if (e.key === "ArrowRight" && idx < previewable.length - 1) setPreviewShotId(previewable[idx + 1].shotId);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewShotId, assets]);
   const [referencePath, setReferencePath] = useState("");
   const [versions, setVersions] = useState<{ id: string; version: number }[]>([]);
   const [productImages, setProductImages] = useState<string[]>([]);
@@ -741,6 +759,7 @@ export default function AssetsPage() {
         // save as this shot's asset (video will be downloaded locally); compose processes it as a video clip (including native audio track detection).
         // Persist the motion prompt actually sent AND the source keyframe (provenance + re-run/chaining)
         await saveVideoAsset(shotId, url, finalPrompt, videoModelTarget.provider, data.modelId || videoModelTarget.model, effectiveFirstFrame, controlSummary, data.taskId && data.recoveryRecorded ? data.taskId : undefined);
+        window.dispatchEvent(new Event("randian:refresh-quota"));
       } catch (e) {
         setAssets((prev) =>
           prev.map((a) => (a.shotId === shotId ? { ...a, error: e instanceof Error ? e.message : t("errorImageToVideoFailed") } : a))
@@ -1679,16 +1698,28 @@ export default function AssetsPage() {
 
                         {/* right-side preview + actions */}
                         <div className="flex flex-col items-center justify-center gap-2 p-4 shrink-0">
-                          {/* thumbnail area */}
+                          {/* thumbnail area (click to open full-size image / video lightbox) */}
                           <div className="w-24 h-16 bg-muted/30 rounded-md flex items-center justify-center border border-border/30 overflow-hidden">
                             {asset.status === "done" && asset.thumbnailUrl ? (
-                              // i2v shots may carry an mp4 as their preview — render it muted instead of a broken <img>
-                              asset.isVideo && /\.(mp4|webm|mov)(\?|$)/i.test(asset.thumbnailUrl) ? (
-                                <video src={asset.thumbnailUrl} muted playsInline className="w-full h-full object-cover" />
-                              ) : (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img src={asset.thumbnailUrl} alt={t("assetPreviewAlt")} className="w-full h-full object-cover" />
-                              )
+                              <button
+                                type="button"
+                                onClick={() => setPreviewShotId(asset.shotId)}
+                                title={locale === "zh" ? "点击查看大图/视频" : "Click to preview full size"}
+                                aria-label={locale === "zh" ? `查看镜头 ${asset.shotId} 大图` : `Preview shot ${asset.shotId}`}
+                                className="group relative w-full h-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                              >
+                                {asset.isVideo && /\.(mp4|webm|mov)(\?|$)/i.test(asset.thumbnailUrl) ? (
+                                  <video src={asset.thumbnailUrl} muted playsInline className="w-full h-full object-cover" />
+                                ) : (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img src={asset.thumbnailUrl} alt={t("assetPreviewAlt")} className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105" />
+                                )}
+                                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/35">
+                                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                                    {asset.isVideo ? <LuPlay className="w-3.5 h-3.5" /> : <LuMaximize2 className="w-3.5 h-3.5" />}
+                                  </span>
+                                </span>
+                              </button>
                             ) : asset.status === "done" ? (
                               <div className="w-full h-full bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center">
                                 <LuCheck className="w-5 h-5 text-primary" />
@@ -1816,6 +1847,110 @@ export default function AssetsPage() {
         )}
         </Tools>
       </main>
+
+      {/* Full-size asset image / video lightbox */}
+      {(() => {
+        if (previewShotId === null) return null;
+        const previewable = assets.filter((a) => a.status === "done" && Boolean(a.thumbnailUrl));
+        const currentIndex = previewable.findIndex((a) => a.shotId === previewShotId);
+        const current = currentIndex >= 0 ? previewable[currentIndex] : assets.find((a) => a.shotId === previewShotId);
+        if (!current || !current.thumbnailUrl) return null;
+        const isVideoAsset = current.isVideo && /\.(mp4|webm|mov)(\?|$)/i.test(current.thumbnailUrl);
+        const hasPrev = currentIndex > 0;
+        const hasNext = currentIndex >= 0 && currentIndex < previewable.length - 1;
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-label={locale === "zh" ? `镜头 ${current.shotId} 大图预览` : `Shot ${current.shotId} preview`}
+            onClick={() => setPreviewShotId(null)}
+          >
+            <div
+              className="relative flex max-h-[92vh] w-full max-w-4xl flex-col items-center gap-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex w-full items-center justify-between gap-3 text-white">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 text-sm font-semibold">
+                    <span>#{String(current.shotId).padStart(2, "0")}</span>
+                    <span className="truncate font-normal text-white/85">{current.description}</span>
+                  </div>
+                  {current.prompt && (
+                    <p className="mt-0.5 truncate text-xs text-white/60">{current.prompt}</p>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <a
+                    href={current.thumbnailUrl}
+                    download
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/15 px-3 text-xs font-medium text-white hover:bg-white/25"
+                  >
+                    <LuDownload className="w-3.5 h-3.5" />
+                    {locale === "zh" ? "下载" : "Download"}
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewShotId(null)}
+                    aria-label={locale === "zh" ? "关闭预览" : "Close preview"}
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                  >
+                    <LuX className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative flex w-full items-center justify-center">
+                {hasPrev && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewShotId(previewable[currentIndex - 1].shotId)}
+                    aria-label={locale === "zh" ? "上一镜" : "Previous shot"}
+                    className="absolute left-0 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/30"
+                  >
+                    <LuChevronLeft className="w-5 h-5" />
+                  </button>
+                )}
+
+                {isVideoAsset ? (
+                  <video
+                    key={current.thumbnailUrl}
+                    src={current.thumbnailUrl}
+                    controls
+                    autoPlay
+                    playsInline
+                    className="max-h-[78vh] max-w-full rounded-xl bg-black shadow-2xl"
+                  />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={current.thumbnailUrl}
+                    alt={current.description || t("assetPreviewAlt")}
+                    className="max-h-[78vh] max-w-full rounded-xl object-contain shadow-2xl"
+                  />
+                )}
+
+                {hasNext && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewShotId(previewable[currentIndex + 1].shotId)}
+                    aria-label={locale === "zh" ? "下一镜" : "Next shot"}
+                    className="absolute right-0 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/30"
+                  >
+                    <LuChevronRight className="w-5 h-5" />
+                  </button>
+                )}
+              </div>
+
+              {previewable.length > 1 && (
+                <div className="text-xs text-white/65 tabular-nums">
+                  {currentIndex + 1} / {previewable.length}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

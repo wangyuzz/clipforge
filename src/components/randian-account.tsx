@@ -6,7 +6,9 @@ import {
   LuExternalLink,
   LuLoaderCircle,
   LuLockKeyhole,
+  LuPlus,
   LuRefreshCw,
+  LuWallet,
 } from "react-icons/lu";
 import styles from "./randian-account.module.css";
 import { useEffect, useState } from "react";
@@ -38,10 +40,21 @@ export function RandianSession() {
       }
     }
     void restore();
+    const onRefreshQuota = () => {
+      void restore();
+    };
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && useSettingsStore.getState().account) {
+        void restore();
+      }
+    }, 60_000);
     window.addEventListener("focus", restore);
+    window.addEventListener("randian:refresh-quota", onRefreshQuota);
     return () => {
       controller.abort();
+      window.clearInterval(timer);
       window.removeEventListener("focus", restore);
+      window.removeEventListener("randian:refresh-quota", onRefreshQuota);
     };
   }, [setAccount]);
   return null;
@@ -109,7 +122,8 @@ export function RandianAccount({
         setNotice("短信验证码已发送");
       } else {
         setAccount(data.account);
-        if (action === "refresh") setNotice("令牌与模型已更新");
+        if (action === "refresh") setNotice("余额、令牌与模型已更新");
+        if (action === "create_token") setNotice("已新建并绑定「片小二」默认分组令牌");
         setFlow("");
         setSms(false);
         setSent(false);
@@ -178,7 +192,36 @@ export function RandianAccount({
                   已登录
                 </p>
                 <strong className="block break-all">{account.name}</strong>
-                {formatQuotaYuan(account.quota) && <p className="mt-1 text-sm tabular-nums">余额 {formatQuotaYuan(account.quota)}</p>}
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  {formatQuotaYuan(account.quota) && (
+                    <span className="text-sm font-medium tabular-nums">
+                      余额 {formatQuotaYuan(account.quota)}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => run("refresh")}
+                    title="刷新余额、令牌与模型"
+                    aria-label="刷新余额"
+                    className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-background px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+                  >
+                    <LuRefreshCw
+                      className={busy ? "h-3 w-3 animate-spin" : "h-3 w-3"}
+                      aria-hidden="true"
+                    />
+                    刷新余额
+                  </button>
+                  <a
+                    href={`${ORIGIN}/console/topup`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary hover:bg-primary/15"
+                  >
+                    <LuWallet className="h-3 w-3" aria-hidden="true" />
+                    去充值
+                  </a>
+                </div>
               </div>
               <Button
                 variant="outline"
@@ -188,33 +231,61 @@ export function RandianAccount({
                 退出登录
               </Button>
             </div>
-            {account.selected ? (
-              <label className="grid gap-2 text-sm">
-                平台令牌
+            <div className="grid gap-2 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="randian-token-select">平台令牌</label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => run("create_token", { name: "片小二" })}
+                  className="h-7 gap-1 px-2.5 text-xs"
+                >
+                  <LuPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  {busy ? "处理中…" : "新建 Key"}
+                </Button>
+              </div>
+              {account.selected ? (
                 <select
+                  id="randian-token-select"
                   className={selectClass}
                   disabled={busy}
                   value={account.selected}
                   onChange={(e) => run("select", { id: e.target.value })}
                 >
-                  {account.tokens.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} · #{t.id}
-                    </option>
-                  ))}
+                  {account.tokens.map((t) => {
+                    const groupLabel = t.group?.trim() ? t.group.trim() : "默认分组";
+                    const quotaLabel = t.unlimited_quota
+                      ? "无限"
+                      : formatQuotaYuan(t.remain_quota) ?? "";
+                    const meta = quotaLabel ? `${groupLabel} · ${quotaLabel}` : groupLabel;
+                    return (
+                      <option key={t.id} value={t.id}>
+                        {t.name} · #{t.id}（{meta}）
+                      </option>
+                    );
+                  })}
                 </select>
-              </label>
-            ) : (
-              <p>暂无可用令牌，请前往燃点 AI 创建或充值后刷新。</p>
-            )}
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => run("refresh")}
-            >
-              <LuRefreshCw aria-hidden="true" />
-              {busy ? "更新中…" : "刷新令牌与模型"}
-            </Button>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  暂无可用令牌，可直接点击右上角「新建 Key」，或前往燃点 AI 创建/充值后刷新。
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => run("refresh")}
+              >
+                <LuRefreshCw
+                  className={busy ? "animate-spin" : undefined}
+                  aria-hidden="true"
+                />
+                {busy ? "更新中…" : "刷新余额、令牌与模型"}
+              </Button>
+            </div>
           </>
         ) : (
           <form

@@ -102,10 +102,12 @@ describe("DELETE /api/tasks", () => {
     vi.stubEnv("APP_DATA_DIR", dataDir);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    const { closeDbForTests } = await import("@/lib/db");
+    closeDbForTests();
     vi.unstubAllEnvs();
     try {
-      rmSync(dataDir, { recursive: true, force: true });
+      rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     } catch {
       /* SQLite file handle on Windows releases at worker exit */
     }
@@ -166,5 +168,5 @@ describe("DELETE /api/tasks", () => {
     expect(delAll.status).toBe(200);
     const afterAll = await (await GET()).json();
     expect(afterAll.attention).toHaveLength(0);
-  });
+  }, 15000);
 });

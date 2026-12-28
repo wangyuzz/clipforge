@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { NextRequest } from "next/server";
-import { BASE, ORIGIN, catalogFor, models, type Account } from "./randian";
+import { BASE, ORIGIN, catalogFor, extractVideoSpecs, models, type Account } from "./randian";
 
 export const COOKIE = "clipforge-randian";
 export const lifetime = 7 * 86400;
@@ -197,17 +197,100 @@ export function usable(tokens: Token[]) {
         b.id - a.id,
     );
 }
-export async function bind(s: Session, requested?: number, firstLogin = false) {
-  const list = () => upstream("token/?p=1&size=100", undefined, s.access);
-  const { data } = await list().catch(async (error) => {
+async function withAccessRetry<T>(
+  s: Session,
+  fn: (access: string) => Promise<T>,
+): Promise<T> {
+  try {
+    return await fn(s.access);
+  } catch (error) {
     if (!s.refresh || !(error instanceof AuthError)) throw error;
     const r = await upstream("user/auth/refresh", {}, "", s.refresh, s.sid);
     if (!r.data.access_token) throw new AuthError("登录已过期");
     s.access = r.data.access_token;
     s.refresh = r.cookie || s.refresh;
     s.sid = r.data.session?.id || s.sid;
-    return list();
-  });
+    return fn(s.access);
+  }
+}
+
+function persistIfActive(s: Session) {
+  // A refresh may rotate credentials. Never resurrect a logged-out session.
+  for (const [id, current] of sessions) {
+    if (current === s) save(id, s);
+  }
+}
+
+export async function refreshQuota(s: Session): Promise<Account> {
+  try {
+    const self = await withAccessRetry(s, (access) =>
+      upstream("user/self", undefined, access),
+    );
+    const user = self?.data;
+    if (user && typeof user === "object") {
+      const nextName = user.display_name || user.username || s.account.name;
+      const nextQuota =
+        typeof user.quota === "number" ? user.quota : s.account.quota;
+      if (nextName !== s.account.name || nextQuota !== s.account.quota) {
+        s.account = { ...s.account, name: nextName, quota: nextQuota };
+      }
+      persistIfActive(s);
+    }
+  } catch {
+    /* Keep cached account through transient upstream/network errors. */
+  }
+  return s.account;
+}
+
+export async function createToken(
+  s: Session,
+  rawName?: string,
+): Promise<Account> {
+  const name =
+    typeof rawName === "string" && rawName.trim()
+      ? rawName.trim().slice(0, 48)
+      : "片小二";
+  const before = await withAccessRetry(s, (access) =>
+    upstream("token/?p=1&size=100", undefined, access),
+  );
+  const beforeItems: Token[] = Array.isArray(before.data?.items ?? before.data)
+    ? (before.data.items ?? before.data)
+    : [];
+  const beforeIds = new Set(beforeItems.map((t) => t.id));
+
+  await withAccessRetry(s, (access) =>
+    upstream(
+      "token/",
+      {
+        name,
+        expired_time: -1,
+        remain_quota: 0,
+        unlimited_quota: true,
+        group: "",
+      },
+      access,
+    ),
+  );
+
+  const after = await withAccessRetry(s, (access) =>
+    upstream("token/?p=1&size=100", undefined, access),
+  );
+  const afterItems: Token[] = Array.isArray(after.data?.items ?? after.data)
+    ? (after.data.items ?? after.data)
+    : [];
+  const created = usable(afterItems)
+    .filter((t) => !beforeIds.has(t.id))
+    .sort((a, b) => b.id - a.id)[0];
+
+  return bind(s, created?.id);
+}
+
+export async function bind(s: Session, requested?: number, firstLogin = false) {
+  const list = () =>
+    withAccessRetry(s, (access) =>
+      upstream("token/?p=1&size=100", undefined, access),
+    );
+  const { data } = await list();
   let items = data.items ?? data;
   // Match RandianTV's first-login provisioning, never replace disabled or exhausted keys.
   if (firstLogin && Array.isArray(items) && items.length === 0) {
@@ -243,6 +326,7 @@ export async function bind(s: Session, requested?: number, firstLogin = false) {
   if (requested && !token) throw new AuthError("请选择有效令牌");
   let key = "";
   let catalog = models;
+  let videoSpecs = s.account.videoSpecs;
   let fallback = true;
   if (token) {
     const result = await upstream("token/" + token.id + "/key", {}, s.access);
@@ -259,8 +343,9 @@ export async function bind(s: Session, requested?: number, firstLogin = false) {
       if (res.status === 401 || res.status === 403)
         throw new AuthError("燃点令牌无权读取模型，请检查平台权限");
       if (res.ok) {
-        const items = (await res.json()).data;
-        catalog = catalogFor(items);
+        const remoteItems = (await res.json()).data;
+        catalog = catalogFor(remoteItems);
+        videoSpecs = extractVideoSpecs(remoteItems);
         fallback = false;
       }
     } catch (error) {
@@ -273,15 +358,19 @@ export async function bind(s: Session, requested?: number, firstLogin = false) {
   s.account = {
     name: s.account.name,
     quota: s.account.quota,
-    tokens: tokens.map(({ id, name }) => ({ id, name })),
+    tokens: tokens.map(({ id, name, group, unlimited_quota, remain_quota }) => ({
+      id,
+      name,
+      group,
+      unlimited_quota,
+      remain_quota,
+    })),
     selected: token?.id ?? 0,
     catalog,
+    ...(videoSpecs && Object.keys(videoSpecs).length > 0 ? { videoSpecs } : {}),
     fallback,
   };
-  // A refresh may rotate credentials. Never resurrect a logged-out session.
-  for (const [id, current] of sessions) {
-    if (current === s) save(id, s);
-  }
+  persistIfActive(s);
   return s.account;
 }
 export async function login(

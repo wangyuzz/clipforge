@@ -20,7 +20,7 @@ export type InspirationCategoryId =
   | "store_visit"
   | "crossborder";
 
-export type TemplateResolution = "480p" | "720p" | "1080p";
+export type TemplateResolution = "480p" | "720p" | "768p" | "1080p" | "1440p" | "2k" | "4k";
 export type TemplateAspectRatio = "9:16" | "16:9" | "3:4" | "1:1";
 export type TemplateSlotRole =
   | "actor_identity"
@@ -1922,20 +1922,30 @@ export const BUILTIN_INSPIRATION_TEMPLATES: readonly InspirationTemplate[] =
 const RESOLUTION_CNY_PER_SEC: Record<TemplateResolution, number> = {
   "480p": 0.45,
   "720p": 0.95,
+  "768p": 1.0,
   "1080p": 1.8,
+  "1440p": 2.4,
+  "2k": 2.4,
+  "4k": 3.2,
 };
 
 /** Equivalent credit display (matches typical 5 credits/sec at 480p -> 75 credits for 15s). */
 const RESOLUTION_CREDITS_PER_SEC: Record<TemplateResolution, number> = {
   "480p": 5,
   "720p": 10,
+  "768p": 10,
   "1080p": 18,
+  "1440p": 24,
+  "2k": 24,
+  "4k": 32,
 };
 
 export function estimateTemplateCost(durationSec: number, resolution: TemplateResolution) {
   const sec = Math.max(4, Math.min(30, Math.round(durationSec || 10)));
-  const cny = Math.round(sec * RESOLUTION_CNY_PER_SEC[resolution] * 100) / 100;
-  const credits = Math.round(sec * RESOLUTION_CREDITS_PER_SEC[resolution]);
+  const cnyRate = RESOLUTION_CNY_PER_SEC[resolution] ?? RESOLUTION_CNY_PER_SEC["720p"];
+  const creditRate = RESOLUTION_CREDITS_PER_SEC[resolution] ?? RESOLUTION_CREDITS_PER_SEC["720p"];
+  const cny = Math.round(sec * cnyRate * 100) / 100;
+  const credits = Math.round(sec * creditRate);
   return { cny, credits, durationSec: sec };
 }
 
@@ -1944,7 +1954,19 @@ export function resolutionDimensions(
   resolution: TemplateResolution,
   aspectRatio: TemplateAspectRatio = "9:16",
 ): { width: number; height: number } {
-  const shortSide = resolution === "1080p" ? 1080 : resolution === "480p" ? 480 : 720;
+  const normalized = String(resolution || "720p").toLowerCase();
+  const shortSide =
+    normalized === "4k" || normalized === "2160p"
+      ? 2160
+      : normalized === "2k" || normalized === "1440p"
+        ? 1440
+        : normalized === "1080p"
+          ? 1080
+          : normalized === "768p"
+            ? 768
+            : normalized === "480p"
+              ? 480
+              : 720;
   switch (aspectRatio) {
     case "16:9":
       return { width: Math.round((shortSide * 16) / 9), height: shortSide };

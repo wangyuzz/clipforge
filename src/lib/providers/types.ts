@@ -130,6 +130,8 @@ export interface VideoOptions {
   width?: number
   /** Output height */
   height?: number
+  /** Explicit resolution tier label (e.g. '480p', '720p', '768p', '1080p', '2k') */
+  resolution?: string
   /** Video duration (seconds) */
   duration?: number
   /** Frame rate */

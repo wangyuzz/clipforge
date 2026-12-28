@@ -3,9 +3,11 @@ import {
   AuthError,
   bind,
   COOKIE,
+  createToken,
   forget,
   lifetime,
   login,
+  refreshQuota,
   remember,
   sameSite,
   session,
@@ -39,10 +41,18 @@ function validField(value: unknown, maxLength: number): value is string {
   );
 }
 
-export function GET(req: NextRequest) {
+export async function GET(req: NextRequest) {
   if (!sameSite(req)) return unauthorized();
+  const s = session(req);
+  if (!s) {
+    return NextResponse.json(
+      { account: null },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  const account = await refreshQuota(s);
   return NextResponse.json(
-    { account: session(req)?.account ?? null },
+    { account },
     { headers: { "Cache-Control": "no-store" } },
   );
 }
@@ -63,6 +73,7 @@ export async function POST(req: NextRequest) {
       captcha_token,
       captcha_code,
       id,
+      name,
     } = await req.json();
     const s = session(req);
     if (action === "logout") {
@@ -83,6 +94,12 @@ export async function POST(req: NextRequest) {
       if (!s) return unauthorized();
       return NextResponse.json({
         account: await bind(s, action === "select" ? Number(id) : undefined),
+      });
+    }
+    if (action === "create_token") {
+      if (!s) return unauthorized();
+      return NextResponse.json({
+        account: await createToken(s, typeof name === "string" ? name : undefined),
       });
     }
     if (

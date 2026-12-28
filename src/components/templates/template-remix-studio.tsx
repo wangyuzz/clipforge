@@ -16,6 +16,7 @@ import {
   Film,
   ImagePlus,
   Loader2,
+  Maximize2,
   RefreshCw,
   Settings2,
   Upload,
@@ -35,7 +36,13 @@ import {
   type TemplateResolution,
 } from "@/lib/inspiration-templates";
 import { ModelAccessDialog } from "@/components/creation-models";
-import { formatQuotaYuan } from "@/lib/randian";
+import {
+  formatQuotaYuan,
+  formatResolutionLabel,
+  getVideoModelSpec,
+  pickSupportedDuration,
+  pickSupportedResolution,
+} from "@/lib/randian";
 import { isProviderReady, useSettingsStore } from "@/lib/stores/settings-store";
 import { useDraftStore } from "@/lib/stores/draft-store";
 import { useProductLibraryStore } from "@/lib/stores/product-library-store";
@@ -147,6 +154,7 @@ export function TemplateRemixStudio({
     () => useDraftStore.getState().remixDrafts[template.id]?.result ?? null,
   );
   const [uploadingRefVideo, setUploadingRefVideo] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; label: string } | null>(null);
 
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const refVideoInputRef = useRef<HTMLInputElement>(null);
@@ -159,6 +167,12 @@ export function TemplateRemixStudio({
   const activeModel = modelOptions.includes(defaultVideoModel) && isProviderReady("randian", providers.randian)
     ? { provider: "randian", model: defaultVideoModel, apiKey: providers.randian.apiKey, baseUrl: providers.randian.baseUrl }
     : null;
+  const modelSpec = useMemo(
+    () => getVideoModelSpec(activeModel?.model ?? "", account?.videoSpecs),
+    [activeModel?.model, account?.videoSpecs],
+  );
+  const effectiveResolution = pickSupportedResolution(resolution, modelSpec) as TemplateResolution;
+  const effectiveDuration = pickSupportedDuration(durationSec, modelSpec);
   const canAttachRefVideo =
     Boolean(activeModel && /^doubao-seedance/i.test(activeModel.model)) &&
     /^https?:\/\//i.test(customRefVideoUrl.trim());
@@ -203,6 +217,15 @@ export function TemplateRemixStudio({
     const urls = previews.current;
     return () => urls.forEach((url) => URL.revokeObjectURL(url));
   }, []);
+
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightboxImage(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightboxImage]);
 
   const releasePreview = (key: string) => {
     const url = previews.current.get(key);
@@ -426,7 +449,7 @@ export function TemplateRemixStudio({
       }
 
       setStatusMessage(t("stageGeneratingVideo", { model: activeModel.model }));
-      const dims = resolutionDimensions(resolution, template.aspectRatio);
+      const dims = resolutionDimensions(effectiveResolution, template.aspectRatio);
       const genRes = await fetch("/api/ai/video", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -453,7 +476,8 @@ export function TemplateRemixStudio({
           options: {
             width: dims.width,
             height: dims.height,
-            duration: durationSec,
+            resolution: effectiveResolution,
+            duration: effectiveDuration,
             audioEnabled: true,
           },
         }),
@@ -477,6 +501,7 @@ export function TemplateRemixStudio({
       setResult(nextResult);
       patchRemixDraft(template.id, { result: nextResult });
       refreshProjects();
+      window.dispatchEvent(new Event("randian:refresh-quota"));
     } catch (err) {
       setError(err instanceof Error ? err.message : t("generateFailed"));
     } finally {
@@ -576,7 +601,21 @@ export function TemplateRemixStudio({
               {!activeModel && <option value="" disabled>{t("chooseVideo")}</option>}
               {modelOptions.map(id => <option key={id} value={id}>{id}</option>)}
             </select>
-            <p>{account?.fallback ? start("fallbackCatalog") : start("modelCharge")}</p>
+            <p>
+              {activeModel && (
+                <>
+                  {locale === "zh" ? "支持分辨率：" : "Resolutions: "}
+                  {modelSpec.resolutions.map(formatResolutionLabel).join(" / ")}
+                  {" · "}
+                  {locale === "zh" ? "时长：" : "Durations: "}
+                  {modelSpec.durations.length > 1
+                    ? `${modelSpec.durations[0]}–${modelSpec.durations[modelSpec.durations.length - 1]}s`
+                    : `${modelSpec.durations[0]}s`}
+                  {" · "}
+                </>
+              )}
+              {account?.fallback ? start("fallbackCatalog") : start("modelCharge")}
+            </p>
           </>
         ) : <p>{account ? t("tokenNoVideo") : t("connectVideo")}</p>}
       </section>
@@ -592,7 +631,7 @@ export function TemplateRemixStudio({
               {mobile ? (
                 <button className={styles.changeTemplate} onClick={onSwitchTemplate}>{t("switchTemplate")}</button>
               ) : (
-                <span className="font-mono text-xs text-muted-foreground">{t("durationLabel")} · {formatClock(durationSec)}</span>
+                <span className="font-mono text-xs text-muted-foreground">{t("durationLabel")} · {formatClock(effectiveDuration)}</span>
               )}
             </div>
 
@@ -842,6 +881,20 @@ export function TemplateRemixStudio({
                       />
                       <button
                         type="button"
+                        onClick={() =>
+                          setLightboxImage({
+                            url: state.previewUrl!,
+                            label: locale === "en" ? slot.labelEn : slot.label,
+                          })
+                        }
+                        aria-label={locale === "zh" ? "查看大图" : "Preview image"}
+                        title={locale === "zh" ? "查看大图" : "Preview image"}
+                        className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-black/85"
+                      >
+                        <Maximize2 size={12} />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => clearSlot(slot.key)}
                         aria-label={t("removeImage")}
                         className={styles.slotClearBtn}
@@ -866,12 +919,12 @@ export function TemplateRemixStudio({
           {mobile && (
             <div className={styles.mobileOptions}>
               <label>{t("durationLabel")}
-                <select value={durationSec} onChange={e => {
+                <select value={effectiveDuration} onChange={e => {
                   const v = Number(e.target.value);
                   setDurationSec(v);
                   patchRemixDraft(template.id, { durationSec: v });
                 }}>
-                  {[...new Set([5, 8, 10, 12, 15, template.durationSec])].sort((a, b) => a - b).map(sec => (
+                  {modelSpec.durations.map(sec => (
                     <option key={sec} value={sec}>{sec}s</option>
                   ))}
                 </select>
@@ -941,7 +994,7 @@ export function TemplateRemixStudio({
           <div className={styles.remixFooterBar}>
             <select
               aria-label={t("resolutionLabel")}
-              value={resolution}
+              value={effectiveResolution}
               onChange={(e) => {
                 const v = e.target.value as TemplateResolution;
                 setResolution(v);
@@ -949,14 +1002,16 @@ export function TemplateRemixStudio({
               }}
               className={styles.selectPill}
             >
-              <option value="480p">480P</option>
-              <option value="720p">720P</option>
-              <option value="1080p">1080P</option>
+              {modelSpec.resolutions.map((res) => (
+                <option key={res} value={res}>
+                  {formatResolutionLabel(res)}
+                </option>
+              ))}
             </select>
 
             {!mobile && <select
               aria-label={t("durationLabel")}
-              value={durationSec}
+              value={effectiveDuration}
               onChange={(e) => {
                 const v = Number(e.target.value);
                 setDurationSec(v);
@@ -964,7 +1019,7 @@ export function TemplateRemixStudio({
               }}
               className={styles.selectPill}
             >
-              {[5, 8, 10, 12, 15].map((sec) => (
+              {modelSpec.durations.map((sec) => (
                 <option key={sec} value={sec}>
                   {sec}s
                 </option>
@@ -1007,6 +1062,38 @@ export function TemplateRemixStudio({
           </div>
         </div>
       </div>
+
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxImage.label}
+          onClick={() => setLightboxImage(null)}
+        >
+          <div
+            className="relative flex max-h-[90vh] max-w-[92vw] flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex w-full items-center justify-between gap-4 text-white">
+              <span className="truncate text-sm font-medium">{lightboxImage.label}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                aria-label={common("close")}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.label}
+              className="max-h-[82vh] max-w-[90vw] rounded-xl object-contain shadow-2xl"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

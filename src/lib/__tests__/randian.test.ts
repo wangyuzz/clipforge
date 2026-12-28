@@ -7,7 +7,16 @@ import { NextRequest } from "next/server";
 import { GET, POST } from "@/app/api/randian/route";
 import { POST as discover } from "@/app/api/ai/models/route";
 import { authorize, COOKIE } from "@/lib/randian-session";
-import { BASE, ORIGIN, catalogFor, formatQuotaYuan } from "@/lib/randian";
+import {
+  BASE,
+  ORIGIN,
+  catalogFor,
+  extractVideoSpecs,
+  formatQuotaYuan,
+  getVideoModelSpec,
+  pickSupportedDuration,
+  pickSupportedResolution,
+} from "@/lib/randian";
 import { RandianProvider } from "@/lib/providers/randian";
 
 const origin = "http://localhost:3419";
@@ -117,8 +126,134 @@ it("keeps keys on the server, selects usable general tokens first and invalidate
       .account.selected,
   ).toBe(1);
   await POST(request({ action: "logout" }, cookie));
-  expect((await GET(req).json()).account).toBeNull();
+  expect((await (await GET(req)).json()).account).toBeNull();
   expect(authorize(req, {}, "video")?.status).toBe(401);
+});
+
+it("refreshes live account quota on GET and creates+binds a new key via create_token", async () => {
+  let quota = 9_525_000;
+  const tokens = [
+    {
+      id: 324,
+      name: "燃点TV",
+      group: "",
+      status: 1,
+      expired_time: -1,
+      remain_quota: 0,
+      unlimited_quota: true,
+      created_time: 100,
+    },
+  ];
+  const mock = vi.fn(async (url: string, init?: RequestInit) => {
+    const ok = (data: unknown) => Response.json({ success: true, data });
+    if (url.endsWith("/login")) {
+      return ok({
+        access_token: "access-1",
+        user: { username: "gdfgdfgdf", quota },
+      });
+    }
+    if (url.endsWith("/user/self")) {
+      return ok({ username: "gdfgdfgdf", quota });
+    }
+    if (url.includes("/token/?")) {
+      return ok({ items: tokens });
+    }
+    if (url.endsWith("/token/") && init?.method === "POST") {
+      const body = JSON.parse(String(init.body || "{}"));
+      tokens.push({
+        id: 501,
+        name: body.name || "片小二",
+        group: "",
+        status: 1,
+        expired_time: -1,
+        remain_quota: 0,
+        unlimited_quota: true,
+        created_time: 200,
+      });
+      return ok({ id: 501 });
+    }
+    if (url.endsWith("/key")) {
+      return ok({ key: "new-secret-key" });
+    }
+    if (url === BASE + "/models") {
+      return Response.json({
+        data: [
+          {
+            id: "happyhorse-1.1-r2v",
+            model_type: "video",
+            video_capabilities: {
+              resolutions: ["720p"],
+              defaultResolution: "720p",
+              duration: { selection: "enum", values: [5, 10], default: 5 },
+            },
+          },
+          {
+            id: "MiniMax-H3",
+            model_type: "video",
+            video_pricing: { rates: { "768p": { output: 0.5 }, "2k": { output: 1.2 } } },
+          },
+        ],
+      });
+    }
+    return ok({});
+  });
+  vi.stubGlobal("fetch", mock);
+
+  const loginRes = await POST(
+    request({ action: "login", username: "gdfgdfgdf", password: "mock" }),
+  );
+  const cookie = loginRes.headers.get("set-cookie")!.split(";")[0];
+  const loginBody = await loginRes.json();
+  expect(loginBody.account.quota).toBe(9_525_000);
+  expect(loginBody.account.videoSpecs["happyhorse-1.1-r2v"]).toMatchObject({
+    resolutions: ["720p"],
+    defaultResolution: "720p",
+    durations: [5, 10],
+  });
+  expect(loginBody.account.videoSpecs["MiniMax-H3"].resolutions).toEqual([
+    "768p",
+    "2k",
+  ]);
+
+  // Simulate balance change on airandian.com -> GET /api/randian fetches live quota
+  quota = 6_000_000;
+  const getRes = await GET(request({}, cookie));
+  const getBody = await getRes.json();
+  expect(getBody.account.quota).toBe(6_000_000);
+
+  // Create a new key in-app -> immediately selected and bound
+  const createRes = await POST(
+    request({ action: "create_token", name: "片小二" }, cookie),
+  );
+  expect(createRes.status).toBe(200);
+  const createBody = await createRes.json();
+  expect(createBody.account.selected).toBe(501);
+  expect(createBody.account.tokens.map((t: { id: number }) => t.id)).toContain(501);
+});
+
+it("resolves per-model supported resolutions and durations from live specs and fallbacks", () => {
+  const specs = extractVideoSpecs([
+    {
+      id: "happyhorse-1.1-r2v",
+      video_capabilities: {
+        resolutions: ["480p", "720p"],
+        defaultResolution: "720p",
+        duration: { selection: "enum", values: [5, 8], default: 5 },
+      },
+    },
+  ]);
+  const live = getVideoModelSpec("happyhorse-1.1-r2v", specs);
+  expect(live.resolutions).toEqual(["480p", "720p"]);
+  expect(pickSupportedResolution("1080p", live)).toBe("720p");
+  expect(pickSupportedDuration(15, live)).toBe(8);
+
+  const mini = getVideoModelSpec("doubao-seedance-2-0-mini");
+  expect(mini.resolutions).toEqual(["480p", "720p"]);
+  expect(pickSupportedResolution("1080p", mini)).toBe("720p");
+
+  const h3 = getVideoModelSpec("MiniMax-H3");
+  expect(h3.resolutions).toEqual(["768p", "2k"]);
+  expect(pickSupportedResolution("480p", h3)).toBe("768p");
 });
 it("supports two-factor challenges without issuing a session", async () => {
   vi.stubGlobal("fetch", async () =>

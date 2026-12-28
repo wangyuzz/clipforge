@@ -89,21 +89,262 @@ export const models = {
 };
 
 export type Catalog = typeof models;
+
+export interface VideoModelSpec {
+  resolutions: string[];
+  defaultResolution?: string;
+  durations: number[];
+  defaultDuration?: number;
+}
+
+export interface AccountTokenSummary {
+  id: number;
+  name: string;
+  group?: string;
+  unlimited_quota?: boolean;
+  remain_quota?: number;
+}
+
 export type Account = {
   quota?: number;
   name: string;
-  tokens: { id: number; name: string }[];
+  tokens: AccountTokenSummary[];
   selected: number;
   catalog: Catalog;
+  videoSpecs?: Record<string, VideoModelSpec>;
   fallback: boolean;
 };
+
+interface RemoteModelOption {
+  value?: string | number;
+  label?: string;
+}
+
 interface RemoteModel {
   id: string;
   model_type?: string;
   modelType?: string;
   supported_endpoint_types?: string[];
   supportedEndpointTypes?: string[];
+  video_capabilities?: {
+    resolutions?: unknown[];
+    defaultResolution?: unknown;
+    default_resolution?: unknown;
+    duration?: {
+      selection?: unknown;
+      values?: unknown[];
+      min?: unknown;
+      max?: unknown;
+      step?: unknown;
+      default?: unknown;
+    };
+  };
+  options?: {
+    resolution?: Array<string | RemoteModelOption>;
+    duration_seconds?: Array<string | number | RemoteModelOption>;
+  };
+  default_parameters?: {
+    resolution?: unknown;
+    duration_seconds?: unknown;
+  };
+  video_pricing?: {
+    rates?: Record<string, unknown>;
+  };
 }
+
+const CANONICAL_RESOLUTION_ORDER = ["480p", "720p", "768p", "1080p", "1440p", "2k", "4k"];
+
+export function normalizeResolutionKey(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim().toLowerCase();
+  if (!s) return null;
+  if (s === "2160p" || s === "4k") return "4k";
+  if (s === "2k") return "2k";
+  if (s === "1440p") return "1440p";
+  if (s === "1080p" || s === "1080") return "1080p";
+  if (s === "768p" || s === "768") return "768p";
+  if (s === "720p" || s === "720") return "720p";
+  if (s === "480p" || s === "480") return "480p";
+  return null;
+}
+
+export function formatResolutionLabel(res: string): string {
+  return String(res || "720p").trim().toUpperCase();
+}
+
+function sortResolutions(list: string[]): string[] {
+  const unique = Array.from(new Set(list));
+  return unique.sort((a, b) => {
+    const ia = CANONICAL_RESOLUTION_ORDER.indexOf(a);
+    const ib = CANONICAL_RESOLUTION_ORDER.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+}
+
+function parseDurationsFromCapability(
+  dur?: NonNullable<RemoteModel["video_capabilities"]>["duration"],
+  optList?: Array<string | number | RemoteModelOption>,
+): { durations: number[]; defaultDuration?: number } {
+  const picked: number[] = [];
+  if (Array.isArray(dur?.values)) {
+    for (const v of dur.values) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 1 && n <= 60) picked.push(Math.round(n));
+    }
+  }
+  if (picked.length === 0 && Array.isArray(optList)) {
+    for (const item of optList) {
+      const val = typeof item === "object" && item ? item.value : item;
+      const n = Number(String(val ?? "").replace(/s$/i, ""));
+      if (Number.isFinite(n) && n >= 1 && n <= 60) picked.push(Math.round(n));
+    }
+  }
+  const min = Number(dur?.min);
+  const max = Number(dur?.max);
+  if (picked.length === 0 && Number.isFinite(min) && Number.isFinite(max) && max >= min && max > 0) {
+    const lo = Math.max(1, Math.round(min));
+    const hi = Math.min(30, Math.round(max));
+    const presets = [4, 5, 6, 8, 10, 12, 15, 20, 30].filter((s) => s >= lo && s <= hi);
+    if (!presets.includes(lo)) presets.unshift(lo);
+    if (!presets.includes(hi)) presets.push(hi);
+    picked.push(...presets);
+  }
+  const def = Number(dur?.default);
+  return {
+    durations: Array.from(new Set(picked)).sort((a, b) => a - b),
+    ...(Number.isFinite(def) && def >= 1 && def <= 60 ? { defaultDuration: Math.round(def) } : {}),
+  };
+}
+
+export function extractVideoSpecs(items: RemoteModel[]): Record<string, VideoModelSpec> {
+  const specs: Record<string, VideoModelSpec> = {};
+  if (!Array.isArray(items)) return specs;
+  for (const item of items) {
+    const id = item?.id?.trim();
+    if (!id) continue;
+    const rawRes: string[] = [];
+    if (Array.isArray(item.video_capabilities?.resolutions)) {
+      for (const r of item.video_capabilities.resolutions) {
+        const k = normalizeResolutionKey(r);
+        if (k) rawRes.push(k);
+      }
+    }
+    if (rawRes.length === 0 && Array.isArray(item.options?.resolution)) {
+      for (const r of item.options.resolution) {
+        const val = typeof r === "object" && r ? r.value : r;
+        const k = normalizeResolutionKey(val);
+        if (k) rawRes.push(k);
+      }
+    }
+    if (rawRes.length === 0 && item.video_pricing?.rates && typeof item.video_pricing.rates === "object") {
+      for (const key of Object.keys(item.video_pricing.rates)) {
+        const k = normalizeResolutionKey(key);
+        if (k) rawRes.push(k);
+      }
+    }
+    const { durations, defaultDuration } = parseDurationsFromCapability(
+      item.video_capabilities?.duration,
+      item.options?.duration_seconds,
+    );
+    if (rawRes.length === 0 && durations.length === 0) continue;
+    const resolutions = sortResolutions(rawRes);
+    const fallback = inferFallbackVideoSpec(id);
+    const resolvedRes = resolutions.length > 0 ? resolutions : fallback.resolutions;
+    const rawDefRes =
+      normalizeResolutionKey(item.video_capabilities?.defaultResolution) ??
+      normalizeResolutionKey(item.video_capabilities?.default_resolution) ??
+      normalizeResolutionKey(item.default_parameters?.resolution);
+    const defaultResolution =
+      rawDefRes && resolvedRes.includes(rawDefRes)
+        ? rawDefRes
+        : resolvedRes.includes("720p")
+          ? "720p"
+          : resolvedRes[0];
+    specs[id] = {
+      resolutions: resolvedRes,
+      defaultResolution,
+      durations: durations.length > 0 ? durations : fallback.durations,
+      defaultDuration: defaultDuration ?? fallback.defaultDuration,
+    };
+  }
+  return specs;
+}
+
+export function inferFallbackVideoSpec(modelId: string): VideoModelSpec {
+  const id = modelId.trim().toLowerCase();
+  if (/seedance-2[.-]0-(?:mini|fast)(?:-|$|\/)/.test(id)) {
+    return { resolutions: ["480p", "720p"], defaultResolution: "720p", durations: [4, 5, 8, 10, 12, 15], defaultDuration: 5 };
+  }
+  if (/seedance-2[.-][56]/.test(id)) {
+    return { resolutions: ["480p", "720p", "1080p"], defaultResolution: "720p", durations: [4, 5, 8, 10, 12, 15], defaultDuration: 5 };
+  }
+  if (/seedance/.test(id)) {
+    return { resolutions: ["480p", "720p", "1080p"], defaultResolution: "720p", durations: [4, 5, 8, 10, 12, 15], defaultDuration: 5 };
+  }
+  if (/minimax-h3/.test(id)) {
+    if (/turbo|fast|highspeed/.test(id)) {
+      return { resolutions: ["480p", "768p"], defaultResolution: "768p", durations: [4, 5, 6, 8, 10, 12, 15], defaultDuration: 6 };
+    }
+    return { resolutions: ["768p", "2k"], defaultResolution: "768p", durations: [4, 5, 6, 8, 10, 12, 15], defaultDuration: 6 };
+  }
+  if (/kling-4\.5|kling-4-5/.test(id)) {
+    return { resolutions: ["480p", "720p", "1080p"], defaultResolution: "720p", durations: [5, 10, 15], defaultDuration: 5 };
+  }
+  if (/kling-4\.0|kling-4-0|kling/.test(id)) {
+    return { resolutions: ["720p", "1080p"], defaultResolution: "720p", durations: [5, 10, 15], defaultDuration: 5 };
+  }
+  if (/happyhorse/.test(id)) {
+    return { resolutions: ["480p", "720p", "1080p"], defaultResolution: "720p", durations: [5, 8, 10], defaultDuration: 5 };
+  }
+  if (/wan3|happywan/.test(id)) {
+    return { resolutions: ["480p", "720p", "1080p"], defaultResolution: "720p", durations: [5, 8, 10, 12, 15], defaultDuration: 5 };
+  }
+  return { resolutions: ["480p", "720p", "1080p"], defaultResolution: "720p", durations: [5, 8, 10, 12, 15], defaultDuration: 10 };
+}
+
+export function getVideoModelSpec(
+  modelId: string,
+  specs?: Record<string, VideoModelSpec>,
+): VideoModelSpec {
+  const id = modelId.trim();
+  if (id && specs?.[id]?.resolutions?.length) {
+    const live = specs[id];
+    const fallback = inferFallbackVideoSpec(id);
+    return {
+      resolutions: live.resolutions,
+      defaultResolution: live.defaultResolution ?? live.resolutions[0],
+      durations: live.durations?.length ? live.durations : fallback.durations,
+      defaultDuration: live.defaultDuration ?? fallback.defaultDuration,
+    };
+  }
+  return inferFallbackVideoSpec(id);
+}
+
+export function pickSupportedResolution(current: string, spec: VideoModelSpec): string {
+  const norm = normalizeResolutionKey(current) ?? current.toLowerCase();
+  if (spec.resolutions.includes(norm)) return norm;
+  if (spec.defaultResolution && spec.resolutions.includes(spec.defaultResolution)) {
+    return spec.defaultResolution;
+  }
+  return spec.resolutions[0] ?? "720p";
+}
+
+export function pickSupportedDuration(current: number, spec: VideoModelSpec): number {
+  const list = spec.durations;
+  if (!list.length) return current;
+  if (list.includes(current)) return current;
+  let best = list[0];
+  let bestDist = Math.abs(best - current);
+  for (const d of list) {
+    const dist = Math.abs(d - current);
+    if (dist < bestDist) {
+      best = d;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
 export function catalogFor(items: RemoteModel[]): Catalog {
   const catalog: Catalog = { text: [], video: [], image: [], audio: [] };
   const seen = new Set<string>();
