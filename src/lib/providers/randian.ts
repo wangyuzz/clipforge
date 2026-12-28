@@ -1,4 +1,10 @@
-import { BASE, ORIGIN } from "../randian";
+import {
+  BASE,
+  ORIGIN,
+  getVideoModelSpec,
+  pickSupportedDuration,
+  pickSupportedResolution,
+} from "../randian";
 import { OpenAIProvider } from "./openai";
 import { downloadProviderVideo } from "./video-download";
 import type {
@@ -41,12 +47,19 @@ export class RandianProvider extends OpenAIProvider {
       ...(o.referenceImageUrls || []),
     ].some((u) => typeof u === "string" && /^data:/i.test(u));
     const ark = isSeedance && !hasDataUriMedia;
-    const duration = Math.round(o.duration || 6);
-    const width = Math.max(2, Math.round((o.width || 720) / 2) * 2),
-      height = Math.max(2, Math.round((o.height || 1280) / 2) * 2);
+    const spec = getVideoModelSpec(o.modelId);
+    const rawDuration = Math.round(o.duration || spec.defaultDuration || 6);
+    const minSpecDur = spec.durations.length ? Math.min(...spec.durations) : 4;
+    const maxSpecDur = spec.durations.length ? Math.max(...spec.durations) : 15;
+    // Seedance accepts any integer in [min, max] (e.g. 4..15s); other models require discrete enum values.
+    const duration = isSeedance
+      ? Math.min(maxSpecDur, Math.max(minSpecDur, rawDuration))
+      : pickSupportedDuration(rawDuration, spec);
+    let width = Math.max(2, Math.round((o.width || 720) / 2) * 2);
+    let height = Math.max(2, Math.round((o.height || 1280) / 2) * 2);
     const ratio = width === height ? "1:1" : width > height ? "16:9" : "9:16";
     const shortSide = Math.min(width, height);
-    const resolution =
+    const requestedResolution =
       (typeof o.resolution === "string" && o.resolution.trim().toLowerCase()) ||
       (shortSide >= 2160
         ? "4k"
@@ -59,6 +72,22 @@ export class RandianProvider extends OpenAIProvider {
               : shortSide <= 480
                 ? "480p"
                 : "720p");
+    const resolution = pickSupportedResolution(requestedResolution, spec);
+    const targetShortSide: Record<string, number> = {
+      "480p": 480,
+      "720p": 720,
+      "768p": 768,
+      "1080p": 1080,
+      "1440p": 1440,
+      "2k": 1440,
+      "4k": 2160,
+    };
+    const desiredShort = targetShortSide[resolution];
+    if (desiredShort && shortSide > 0 && resolution !== requestedResolution) {
+      const scale = desiredShort / shortSide;
+      width = Math.max(2, Math.round((width * scale) / 2) * 2);
+      height = Math.max(2, Math.round((height * scale) / 2) * 2);
+    }
     let response: Job;
     if (ark) {
       const content: object[] = [{ type: "text", text: o.prompt }];

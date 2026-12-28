@@ -1392,6 +1392,13 @@ export default function AssetsPage() {
           <div className="mt-4 rounded-xl border border-primary/30 bg-primary/5 p-4 text-xs">
             <p className="font-semibold">{t("filmConfirmTitle", { shots: filmPlan.shotCount, seconds: filmPlan.seconds })}</p>
             <p className="mt-1 break-all text-muted-foreground">{filmPlan.platform} · {filmPlan.model} · {filmPlan.width} × {filmPlan.height}</p>
+            {filmPlan.segmentCount && filmPlan.segmentCount > 1 && (
+              <p className="mt-1 text-foreground">
+                {locale === "zh"
+                  ? `将自动分 ${filmPlan.segmentCount} 段生成（${(filmPlan.segmentDurations ?? []).map((s) => `${s}s`).join(" + ")}）并无缝拼接，单段 ≤ ${filmPlan.modelMaxSeconds} 秒。`
+                  : `Will auto-generate in ${filmPlan.segmentCount} segments (${(filmPlan.segmentDurations ?? []).map((s) => `${s}s`).join(" + ")}) and stitch seamlessly (≤ ${filmPlan.modelMaxSeconds}s each).`}
+              </p>
+            )}
             {filmPlan.swappedFrom && (
               <p className="mt-1.5 text-amber-600 dark:text-amber-500">
                 {t("filmModelSwap", { from: filmPlan.swappedFrom, to: filmPlan.model })}

@@ -3,7 +3,22 @@
 import { useEffect, useState } from "react";
 import { ProjectListContext, useProjectList, stepFor, stageKeyFor } from "./recent-projects";
 import Link from "next/link";
-import { Sun, Moon, PanelLeftClose, PanelLeftOpen, Trash2 } from "lucide-react";
+import {
+  Sun,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Trash2,
+  FolderPlus,
+  Folder,
+  FolderOpen,
+  FolderInput,
+  ChevronRight,
+  ChevronDown,
+  Pencil,
+  Check,
+  X,
+} from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { LanguageToggle } from "@/components/language-toggle";
 import { TaskCenter } from "@/components/task-center";
@@ -103,16 +118,64 @@ function NavIcon({ name }: { name: string }) {
  */
 function RecentProjects({
   recent,
+  totalProjects,
+  folders,
+  folderAssignments,
   refreshProjects,
-}: Pick<ReturnType<typeof useProjectList>, "recent" | "refreshProjects">) {
+  createFolder,
+  renameFolder,
+  deleteFolder,
+  assignProjectFolder,
+}: Pick<
+  ReturnType<typeof useProjectList>,
+  | "recent"
+  | "totalProjects"
+  | "folders"
+  | "folderAssignments"
+  | "refreshProjects"
+  | "createFolder"
+  | "renameFolder"
+  | "deleteFolder"
+  | "assignProjectFolder"
+>) {
   const pathname = usePathname();
   const router = useRouter();
   const t = useT("start");
   const locale = useLocale();
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
+  const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
 
-  if (!recent.length) return null;
+  if (!recent.length && !folders.length) return null;
+
+  const toggleFolder = (folderId: string) => {
+    setOpenFolders((prev) => ({ ...prev, [folderId]: !(prev[folderId] ?? true) }));
+  };
+
+  const submitCreateFolder = async () => {
+    const trimmed = newFolderName.trim();
+    if (!trimmed) {
+      setCreatingFolder(false);
+      return;
+    }
+    const created = await createFolder(trimmed);
+    if (created?.folder?.id) {
+      setOpenFolders((prev) => ({ ...prev, [created.folder.id]: true }));
+    }
+    setNewFolderName("");
+    setCreatingFolder(false);
+  };
+
+  const submitRenameFolder = async (folderId: string) => {
+    const trimmed = renameDraft.trim();
+    if (trimmed) await renameFolder(folderId, trimmed);
+    setRenamingFolderId(null);
+    setRenameDraft("");
+  };
 
   const handleDelete = async (id: string) => {
     if (deletingId) return;
@@ -131,63 +194,251 @@ function RecentProjects({
     }
   };
 
+  const projectsByFolder = new Map<string, typeof recent>();
+  const ungrouped: typeof recent = [];
+  const validFolderIds = new Set(folders.map((f) => f.id));
+  for (const project of recent) {
+    const fid = folderAssignments[project.id];
+    if (fid && validFolderIds.has(fid)) {
+      const bucket = projectsByFolder.get(fid) ?? [];
+      bucket.push(project);
+      projectsByFolder.set(fid, bucket);
+    } else {
+      ungrouped.push(project);
+    }
+  }
+
+  const renderProjectRow = (project: (typeof recent)[number]) => {
+    const confirming = confirmId === project.id;
+    const deleting = deletingId === project.id;
+    const currentFolderId = folderAssignments[project.id] ?? null;
+    return (
+      <div
+        key={project.id}
+        className="rc-history-row group"
+        onMouseLeave={() => {
+          if (confirming && !deleting) setConfirmId(null);
+        }}
+      >
+        <Link
+          aria-current={pathname.startsWith(`/project/${project.id}/`) ? "page" : undefined}
+          href={`/project/${project.id}/${stepFor(project.status)}`}
+        >
+          <span>{project.name || project.productName || t("untitledProject")}</span>
+          <small className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+            {t(stageKeyFor(project.status))}
+            {project.status === "assets" && project.savedShots > 0 ? ` ${project.savedShots}/${project.totalShots}` : ""}
+          </small>
+        </Link>
+        {!confirming && folders.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              title={locale === "zh" ? "移动到文件夹" : "Move to folder"}
+              aria-label={locale === "zh" ? "移动到文件夹" : "Move to folder"}
+              className="rc-history-del rc-history-move"
+            >
+              <FolderInput size={12} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {folders.map((f) => (
+                <DropdownMenuItem
+                  key={f.id}
+                  onClick={() => void assignProjectFolder(project.id, f.id)}
+                >
+                  {currentFolderId === f.id ? "✓ " : ""}{f.name}
+                </DropdownMenuItem>
+              ))}
+              {currentFolderId && (
+                <DropdownMenuItem onClick={() => void assignProjectFolder(project.id, null)}>
+                  {locale === "zh" ? "移出文件夹" : "Remove from folder"}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        {confirming ? (
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              void handleDelete(project.id);
+            }}
+            className="rc-history-confirm"
+            aria-label={locale === "zh" ? "确认删除项目" : "Confirm delete project"}
+          >
+            {deleting ? "…" : locale === "zh" ? "删除" : "Del"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={Boolean(deletingId)}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setConfirmId(project.id);
+            }}
+            title={locale === "zh" ? "删除项目" : "Delete project"}
+            aria-label={locale === "zh" ? "删除项目" : "Delete project"}
+            className="rc-history-del"
+          >
+            <Trash2 size={12} />
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="rc-history">
-      <div className="cf-shell-section">{t("recentLabel")}</div>
-      {recent.map((project) => {
-        const confirming = confirmId === project.id;
-        const deleting = deletingId === project.id;
-        return (
-          <div
-            key={project.id}
-            className="rc-history-row group"
-            onMouseLeave={() => {
-              if (confirming && !deleting) setConfirmId(null);
+      <div className="rc-history-head cf-shell-section">
+        <span>
+          {t("recentLabel")}
+          {totalProjects > 0 ? ` (${totalProjects})` : ""}
+        </span>
+        <div className="rc-history-head-actions">
+          <button
+            type="button"
+            className="rc-history-icon-btn"
+            title={locale === "zh" ? "新建文件夹" : "New folder"}
+            aria-label={locale === "zh" ? "新建文件夹" : "New folder"}
+            onClick={() => {
+              setCreatingFolder((v) => !v);
+              setNewFolderName("");
             }}
           >
-            <Link
-              aria-current={pathname.startsWith(`/project/${project.id}/`) ? "page" : undefined}
-              href={`/project/${project.id}/${stepFor(project.status)}`}
-            >
-              <span>{project.name || project.productName || t("untitledProject")}</span>
-              <small className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                {t(stageKeyFor(project.status))}
-                {project.status === "assets" && project.savedShots > 0 ? ` ${project.savedShots}/${project.totalShots}` : ""}
-              </small>
-            </Link>
-            {confirming ? (
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  void handleDelete(project.id);
-                }}
-                className="rc-history-confirm"
-                aria-label={locale === "zh" ? "确认删除项目" : "Confirm delete project"}
-              >
-                {deleting ? "…" : locale === "zh" ? "删除" : "Del"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={Boolean(deletingId)}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setConfirmId(project.id);
-                }}
-                title={locale === "zh" ? "删除项目" : "Delete project"}
-                aria-label={locale === "zh" ? "删除项目" : "Delete project"}
-                className="rc-history-del"
-              >
-                <Trash2 size={13} />
-              </button>
-            )}
-          </div>
-        );
-      })}
+            <FolderPlus size={13} />
+          </button>
+        </div>
+      </div>
+
+      {creatingFolder && (
+        <form
+          className="mb-1.5 flex items-center gap-1 px-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitCreateFolder();
+          }}
+        >
+          <input
+            autoFocus
+            value={newFolderName}
+            onChange={(e) => setNewFolderName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setCreatingFolder(false);
+                setNewFolderName("");
+              }
+            }}
+            placeholder={locale === "zh" ? "文件夹名…" : "Folder name…"}
+            maxLength={32}
+            className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs outline-none focus:border-primary"
+          />
+          <button type="submit" className="rc-history-icon-btn" aria-label={locale === "zh" ? "确定" : "Create"}>
+            <Check size={12} />
+          </button>
+          <button
+            type="button"
+            className="rc-history-icon-btn"
+            aria-label={locale === "zh" ? "取消" : "Cancel"}
+            onClick={() => {
+              setCreatingFolder(false);
+              setNewFolderName("");
+            }}
+          >
+            <X size={12} />
+          </button>
+        </form>
+      )}
+
+      <div className="rc-history-scroll">
+        {folders.map((folder) => {
+          const items = projectsByFolder.get(folder.id) ?? [];
+          const expanded = openFolders[folder.id] ?? true;
+          const renaming = renamingFolderId === folder.id;
+          return (
+            <div key={folder.id} className="mb-0.5">
+              {renaming ? (
+                <form
+                  className="flex items-center gap-1 px-1 py-1"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void submitRenameFolder(folder.id);
+                  }}
+                >
+                  <input
+                    autoFocus
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setRenamingFolderId(null);
+                    }}
+                    maxLength={32}
+                    className="min-w-0 flex-1 rounded border border-border bg-background px-1.5 py-0.5 text-xs outline-none focus:border-primary"
+                  />
+                  <button type="submit" className="rc-history-icon-btn"><Check size={12} /></button>
+                  <button type="button" className="rc-history-icon-btn" onClick={() => setRenamingFolderId(null)}><X size={12} /></button>
+                </form>
+              ) : (
+                <div className="rc-folder-row group">
+                  <button
+                    type="button"
+                    className="rc-folder-toggle"
+                    onClick={() => toggleFolder(folder.id)}
+                  >
+                    {expanded ? <ChevronDown size={12} className="shrink-0 text-muted-foreground" /> : <ChevronRight size={12} className="shrink-0 text-muted-foreground" />}
+                    {expanded ? <FolderOpen size={13} className="shrink-0 text-primary/80" /> : <Folder size={13} className="shrink-0 text-primary/80" />}
+                    <span className="font-medium">{folder.name}</span>
+                    <small className="shrink-0 text-[10px] tabular-nums text-muted-foreground">{items.length}</small>
+                  </button>
+                  <button
+                    type="button"
+                    className="rc-history-del rc-history-move"
+                    title={locale === "zh" ? "重命名文件夹" : "Rename folder"}
+                    onClick={() => {
+                      setRenamingFolderId(folder.id);
+                      setRenameDraft(folder.name);
+                    }}
+                  >
+                    <Pencil size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="rc-history-del"
+                    title={locale === "zh" ? "删除文件夹（不删项目）" : "Delete folder (keeps projects)"}
+                    onClick={() => void deleteFolder(folder.id)}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+              )}
+              {expanded && (
+                <div className="rc-folder-children">
+                  {items.length > 0 ? (
+                    items.map(renderProjectRow)
+                  ) : (
+                    <div className="px-2 py-1 text-[11px] text-muted-foreground/70">
+                      {locale === "zh" ? "空文件夹，悬停项目可移入" : "Empty folder"}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {ungrouped.map(renderProjectRow)}
+
+        {totalProjects > recent.length && (
+          <Link
+            href="/projects"
+            className="mt-1 block px-2.5 py-1.5 text-center text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            {locale === "zh" ? `查看全部 ${totalProjects} 个项目 →` : `View all ${totalProjects} projects →`}
+          </Link>
+        )}
+      </div>
     </div>
   );
 }
@@ -279,18 +530,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
         </div>
-        <nav className={`flex-1 overflow-y-auto pb-3 ${collapsed ? "px-2" : "px-3"}`}>
-          {sections.map((section) => (
-            <div key={section.labelKey} className="space-y-0.5">
-              {!collapsed && section.labelKey !== "navSectionCreate" && (
-                <div className="cf-shell-section">
-                  {t(section.labelKey)}
-                </div>
-              )}
-              {section.items.map(navLink)}
-            </div>
-          ))}
-          {!collapsed && <RecentProjects recent={projects.recent} refreshProjects={projects.refreshProjects} />}
+        <nav className={`flex flex-1 flex-col overflow-hidden pb-3 ${collapsed ? "px-2" : "px-3"}`}>
+          <div className="shrink-0">
+            {sections.map((section) => (
+              <div key={section.labelKey} className="space-y-0.5">
+                {!collapsed && section.labelKey !== "navSectionCreate" && (
+                  <div className="cf-shell-section">
+                    {t(section.labelKey)}
+                  </div>
+                )}
+                {section.items.map(navLink)}
+              </div>
+            ))}
+          </div>
+          {!collapsed && (
+            <RecentProjects
+              recent={projects.recent}
+              totalProjects={projects.totalProjects}
+              folders={projects.folders}
+              folderAssignments={projects.folderAssignments}
+              refreshProjects={projects.refreshProjects}
+              createFolder={projects.createFolder}
+              renameFolder={projects.renameFolder}
+              deleteFolder={projects.deleteFolder}
+              assignProjectFolder={projects.assignProjectFolder}
+            />
+          )}
         </nav>
         <div className={`space-y-1 border-t border-border/50 py-3 ${collapsed ? "px-2" : "px-3"}`}>
           {/* UI mode: beginner ⇄ director (hidden when collapsed — expand to switch) */}

@@ -14,6 +14,10 @@
 import type { Shot, ScriptCharacter } from "@/lib/db/schema";
 import { stripPauseMarks } from "@/lib/voice-markup";
 import { getVideoParamSpec } from "@/lib/providers/atlas-video-params";
+import { getVideoModelSpec, pickSupportedDuration, type VideoModelSpec } from "@/lib/randian";
+
+const RANDIAN_VIDEO_MODEL_RE =
+  /^(?:doubao-seedance|kling-|minimax-h\d|wan\d|happywan|happyhorse|magi-|pixverse-|kimi-k3-video)/i;
 
 /** Seedance 2.5 duration bounds (schema: integer 4-30 seconds) */
 export const FILM_MIN_SECONDS = 4;
@@ -73,10 +77,20 @@ export function resolveFilmModel(
   return { model: FILM_FALLBACK_MODEL, ...(model ? { swappedFrom: model } : {}) };
 }
 
-/** The model's own longest single generation, when its schema declares a duration enum. */
-export function modelMaxSeconds(modelId?: string | null): number | undefined {
-  const durations = modelId ? getVideoParamSpec(modelId)?.durationEnum : undefined;
-  return durations?.length ? Math.max(...durations) : undefined;
+/** The model's own longest single generation, when its schema or Randian spec declares a duration range. */
+export function modelMaxSeconds(
+  modelId?: string | null,
+  videoSpecs?: Record<string, VideoModelSpec>,
+): number | undefined {
+  const id = modelId?.trim();
+  if (!id) return undefined;
+  const durations = getVideoParamSpec(id)?.durationEnum;
+  if (durations?.length) return Math.max(...durations);
+  if (videoSpecs?.[id]?.durations?.length || RANDIAN_VIDEO_MODEL_RE.test(id)) {
+    const spec = getVideoModelSpec(id, videoSpecs);
+    if (spec.durations.length) return Math.max(...spec.durations);
+  }
+  return undefined;
 }
 
 export interface FilmDurationFit {
@@ -97,15 +111,99 @@ export interface FilmDurationFit {
  * generic 30s cap meant a 30s script on a 15s model was snapped down provider-side and came back
  * as a silently truncated film. `overflow` lets callers refuse the spend instead.
  */
-export function filmDurationFit(shots: Shot[], modelId?: string | null): FilmDurationFit {
+export function filmDurationFit(
+  shots: Shot[],
+  modelId?: string | null,
+  videoSpecs?: Record<string, VideoModelSpec>,
+): FilmDurationFit {
   const scriptSeconds = Math.round(filmTotalSeconds(shots));
-  const cap = Math.min(FILM_MAX_SECONDS, modelMaxSeconds(modelId) ?? FILM_MAX_SECONDS);
+  const cap = Math.min(FILM_MAX_SECONDS, modelMaxSeconds(modelId, videoSpecs) ?? FILM_MAX_SECONDS);
   return {
     seconds: Math.min(cap, Math.max(FILM_MIN_SECONDS, scriptSeconds)),
     scriptSeconds,
     cap,
     overflow: scriptSeconds > cap,
   };
+}
+
+export interface FilmSegmentPlan {
+  shots: Shot[];
+  /** Zero-based indices into the original shots array (used to slice keyframes) */
+  shotIndices: number[];
+  rawSeconds: number;
+  /** Valid integer duration submitted for this segment (<= maxSeconds) */
+  duration: number;
+}
+
+/**
+ * Split a multi-shot script into consecutive segments that each fit within a model's
+ * single-call duration ceiling (e.g. 15s for Seedance / Kling / Wan / MiniMax).
+ * Single-call scripts return a 1-element array unchanged; longer scripts split on shot
+ * boundaries and rebalance the tail so no trailing segment ends up under 4 seconds.
+ */
+export function planFilmSegments(
+  shots: Shot[],
+  maxSeconds: number,
+  supportedDurations?: number[],
+): FilmSegmentPlan[] {
+  const cap = Math.max(FILM_MIN_SECONDS, Math.round(maxSeconds));
+  const snap = (raw: number) => {
+    const clamped = Math.min(cap, Math.max(FILM_MIN_SECONDS, Math.round(raw)));
+    if (!supportedDurations?.length) return clamped;
+    const allowed = supportedDurations.filter((d) => d <= cap);
+    if (!allowed.length) return clamped;
+    return pickSupportedDuration(clamped, { resolutions: [], durations: allowed });
+  };
+  const shotDur = (s: Shot) => (Number.isFinite(s.duration) && s.duration > 0 ? s.duration : 4);
+  const totalRaw = shots.reduce((sum, s) => sum + shotDur(s), 0);
+
+  if (shots.length === 0) return [];
+  if (Math.round(totalRaw) <= cap) {
+    return [{
+      shots,
+      shotIndices: shots.map((_, i) => i),
+      rawSeconds: totalRaw,
+      duration: snap(totalRaw),
+    }];
+  }
+
+  const buckets: { shots: Shot[]; shotIndices: number[]; rawSeconds: number }[] = [];
+  for (let i = 0; i < shots.length; i++) {
+    const dur = shotDur(shots[i]);
+    const current = buckets[buckets.length - 1];
+    if (current && current.rawSeconds + dur <= cap) {
+      current.shots.push(shots[i]);
+      current.shotIndices.push(i);
+      current.rawSeconds += dur;
+    } else {
+      buckets.push({ shots: [shots[i]], shotIndices: [i], rawSeconds: dur });
+    }
+  }
+
+  // Rebalance if the final segment is shorter than FILM_MIN_SECONDS and borrowing one shot from
+  // the previous segment keeps both within [FILM_MIN_SECONDS, cap].
+  if (buckets.length >= 2) {
+    const last = buckets[buckets.length - 1];
+    const prev = buckets[buckets.length - 2];
+    if (last.rawSeconds < FILM_MIN_SECONDS && prev.shots.length >= 2) {
+      const movedShot = prev.shots[prev.shots.length - 1];
+      const movedIdx = prev.shotIndices[prev.shotIndices.length - 1];
+      const movedDur = shotDur(movedShot);
+      if (last.rawSeconds + movedDur <= cap && prev.rawSeconds - movedDur >= FILM_MIN_SECONDS) {
+        prev.shots.pop();
+        prev.shotIndices.pop();
+        prev.rawSeconds -= movedDur;
+        last.shots.unshift(movedShot);
+        last.shotIndices.unshift(movedIdx);
+        last.rawSeconds += movedDur;
+      }
+    }
+  }
+
+  return buckets.map((b) => ({
+    ...b,
+    duration: snap(b.rawSeconds),
+  }));
 }
 
 export interface FilmSpendEstimate {
@@ -134,6 +232,9 @@ export interface FilmPreview {
   scriptSeconds: number;
   modelMaxSeconds: number;
   durationOverflow: boolean;
+  /** Number of auto-stitched segments when the script exceeds one model call (1 or omitted = single call) */
+  segmentCount?: number;
+  segmentDurations?: number[];
   referenceImages: number;
   referenceQuota: ReferenceQuotaCheck;
   dialogueWarnings: DialogueDensityWarning[];
@@ -310,10 +411,15 @@ export function buildStoryboardFilmPrompt(
      * "ungraded phone footage" wording doesn't fight the styled look.
      */
     realism?: boolean;
+    /** Override total seconds stated in the prompt (used for auto-segmented generation) */
+    targetSeconds?: number;
   }
 ): string {
   const zh = shots.some((s) => CJK_RE.test(`${s.description ?? ""}${s.voiceover ?? ""}`));
-  const total = filmRequestSeconds(shots);
+  const total =
+    typeof opts?.targetSeconds === "number" && Number.isFinite(opts.targetSeconds) && opts.targetSeconds > 0
+      ? Math.round(opts.targetSeconds)
+      : filmRequestSeconds(shots);
   const cast = (characters ?? []).filter((c) => (c.name ?? "").trim());
   // single named character → attribute dialogue to them; otherwise a generic on-camera creator
   const soloName = cast.length === 1 ? (cast[0].name ?? "").trim() : "";

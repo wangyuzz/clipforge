@@ -1,7 +1,9 @@
-import { authorize } from "@/lib/randian-session";
+import { authorize, session } from "@/lib/randian-session";
 import { NextRequest, NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { writeFile, mkdir } from "fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { writeFile, readFile, mkdir, rm } from "fs/promises";
 import { join } from "path";
 import { getDataDir } from "@/lib/paths";
 import { getDb } from "@/lib/db";
@@ -15,10 +17,15 @@ import {
   dialogueDensityWarnings,
   filmTotalSeconds,
   filmDurationFit,
+  planFilmSegments,
   referenceQuotaCheck,
   resolveFilmModel,
   FILM_MAX_SECONDS,
 } from "@/lib/storyboard-film";
+import {
+  getVideoModelSpec,
+  pickSupportedResolution,
+} from "@/lib/randian";
 import {
   buildHeroShotPlan,
   getHeroPreset,
@@ -28,10 +35,60 @@ import {
   type HeroShotPlanInput,
 } from "@/lib/omnimodal-hero";
 import { ATLAS_BASE_URL } from "@/lib/atlas-onekey";
-import { toRemoteUsableImage } from "@/lib/remote-image";
+import { resolveUploadFilePath, toRemoteUsableImage } from "@/lib/remote-image";
+import { ffmpegBin } from "@/lib/ffmpeg-path";
 import { probeMedia } from "@/lib/media-probe";
 import { recordAiTask, updateAiTask } from "@/lib/ai-tasks";
 import { apiError, errText } from "@/lib/api-error";
+
+const execFileAsync = promisify(execFile);
+
+const RESOLUTION_SHORT_SIDE: Record<string, number> = {
+  "480p": 480,
+  "720p": 720,
+  "768p": 768,
+  "1080p": 1080,
+  "1440p": 1440,
+  "2k": 1440,
+  "4k": 2160,
+};
+
+function fitRandianSize(
+  width: number,
+  height: number,
+  modelId: string,
+  videoSpecs?: ReturnType<typeof session> extends infer S
+    ? S extends { account: { videoSpecs?: infer V } }
+      ? V
+      : never
+    : never,
+): { width: number; height: number; resolution: string } {
+  const shortSide = Math.min(width, height);
+  const requested =
+    shortSide >= 2160
+      ? "4k"
+      : shortSide >= 1440
+        ? "2k"
+        : shortSide >= 1080
+          ? "1080p"
+          : shortSide === 768
+            ? "768p"
+            : shortSide <= 480
+              ? "480p"
+              : "720p";
+  const spec = getVideoModelSpec(modelId, videoSpecs);
+  const resolution = pickSupportedResolution(requested, spec);
+  const desiredShort = RESOLUTION_SHORT_SIDE[resolution];
+  if (desiredShort && shortSide > 0 && resolution !== requested) {
+    const scale = desiredShort / shortSide;
+    return {
+      width: Math.max(2, Math.round((width * scale) / 2) * 2),
+      height: Math.max(2, Math.round((height * scale) / 2) * 2),
+      resolution,
+    };
+  }
+  return { width, height, resolution };
+}
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|bmp|gif)$/i;
 
@@ -189,8 +246,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // preview names the same model the paid submit uses (issue #28, #59)
     const allowCustomPassthrough = providerName === "randian" || await resolveRelayPassthrough(db, allowCustomModel);
     const choice = resolveFilmModel(model, { allowCustomPassthrough });
-    if(choice.model !== model) return apiError(req,"请选择支持分镜的燃点视频模型","Unsupported Randian video model",400);
-    const fit = filmDurationFit(shots, choice.model);
+    if (choice.model !== model) return apiError(req, "请选择支持分镜的燃点视频模型", "Unsupported Randian video model", 400);
+    const liveSpecs = session(req)?.account.videoSpecs;
+    const fit = filmDurationFit(shots, choice.model, liveSpecs);
+    const randianSpec = providerName === "randian" ? getVideoModelSpec(choice.model, liveSpecs) : undefined;
+    const isSeedanceModel = /^doubao-seedance/i.test(choice.model);
+    const segments =
+      providerName === "randian"
+        ? planFilmSegments(shots, fit.cap, isSeedanceModel ? undefined : randianSpec?.durations)
+        : [];
+    const autoSegmented = providerName === "randian" && segments.length > 1;
+    const plannedTotalSeconds = autoSegmented
+      ? segments.reduce((sum, seg) => sum + seg.duration, 0)
+      : segments.length === 1
+        ? segments[0].duration
+        : fit.seconds;
+    const effectiveOverflow = autoSegmented ? false : fit.overflow;
 
     if (providerName === "openai") {
       return apiError(req, "当前 OpenAI 兼容视频接口只支持单图输入。请在素材页逐镜生成，再合成成片。",
@@ -202,8 +273,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (url) url.pathname = url.pathname.replace(/\/+$/, "");
     const endpoint = url?.href || configuredEndpoint;
     const opts = (options ?? {}) as { width?: number; height?: number };
-    const size = { width: opts.width ?? 720, height: opts.height ?? 1280 };
-    const prompt = buildStoryboardFilmPrompt(shots, script.characters, { characterSheet: !!characterSheetUrl });
+    const rawSize = { width: opts.width ?? 720, height: opts.height ?? 1280 };
+    const fittedSize =
+      providerName === "randian"
+        ? fitRandianSize(rawSize.width, rawSize.height, choice.model, liveSpecs)
+        : { ...rawSize, resolution: undefined };
+    const size = { width: fittedSize.width, height: fittedSize.height };
+    const prompt = autoSegmented
+      ? segments
+          .map(
+            (seg, idx) =>
+              `=== 第 ${idx + 1}/${segments.length} 段（${seg.duration} 秒）===\n` +
+              buildStoryboardFilmPrompt(seg.shots, script.characters, { characterSheet: !!characterSheetUrl }, { targetSeconds: seg.duration }),
+          )
+          .join("\n\n")
+      : buildStoryboardFilmPrompt(shots, script.characters, { characterSheet: !!characterSheetUrl }, { targetSeconds: plannedTotalSeconds });
     const dialogueWarnings = dialogueDensityWarnings(shots);
     const rawCap = Number(spendCapCny);
     const cap = Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 0;
@@ -215,13 +299,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         dryRun: true,
         prompt,
         shotCount: shots.length,
-        seconds: fit.seconds,
+        seconds: plannedTotalSeconds,
         model: choice.model,
         ...(choice.swappedFrom && { swappedFrom: choice.swappedFrom }),
         customPassthrough: Boolean(choice.customPassthrough),
         scriptSeconds: fit.scriptSeconds,
         modelMaxSeconds: fit.cap,
-        durationOverflow: fit.overflow,
+        durationOverflow: effectiveOverflow,
+        ...(autoSegmented && {
+          segmentCount: segments.length,
+          segmentDurations: segments.map((s) => s.duration),
+        }),
         referenceImages: plannedRefs,
         referenceQuota: referenceQuotaCheck(plannedRefs, choice.model),
         dialogueWarnings,
@@ -252,7 +340,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // pre-spend duration gate: a script longer than the chosen model can render comes back
     // silently truncated (the provider snaps the request down to its own ceiling), so refuse
     // rather than bill for a film that loses its tail
-    if (fit.overflow) {
+    if (effectiveOverflow) {
       return apiError(
         req,
         `脚本总时长 ${fit.scriptSeconds} 秒超过 ${choice.model} 的单次上限 ${fit.cap} 秒——继续会把后半段截掉。请缩短脚本，或换一个支持更长时长的模型`,
@@ -306,8 +394,105 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       (u): u is string => !!u
     );
 
-    const duration = fit.seconds;
+    const duration = plannedTotalSeconds;
     const provider = createProvider({ name: providerName, apiKey, baseUrl: configuredEndpoint });
+
+    // Auto-segmented generation when the script exceeds the model's single-call ceiling
+    // (e.g. a 25s script on a 15s Seedance model -> 2 clean segments + FFmpeg stitch).
+    if (autoSegmented) {
+      const sheetRemote = characterSheetUrl ? await toRemoteUsableImage(characterSheetUrl) : undefined;
+      const keyframeRemotes = await Promise.all(keyframes.map(toRemoteUsableImage));
+      const segmentBuffers: Buffer[] = [];
+      const taskIds: string[] = [];
+      let lastModelId = choice.model;
+      for (const seg of segments) {
+        const segPrompt = buildStoryboardFilmPrompt(
+          seg.shots,
+          script.characters,
+          { characterSheet: !!sheetRemote },
+          { targetSeconds: seg.duration },
+        );
+        const segRefs = [
+          ...(sheetRemote ? [sheetRemote] : []),
+          ...seg.shotIndices.map((idx) => keyframeRemotes[idx]).filter((u): u is string => Boolean(u)),
+        ];
+        const segOptions = {
+          ...(options ?? {}),
+          modelId: choice.model,
+          mode: "video-to-video" as const,
+          prompt: segPrompt,
+          referenceImageUrls: segRefs,
+          duration: seg.duration,
+          ...size,
+          ...(fittedSize.resolution ? { resolution: fittedSize.resolution } : {}),
+          audioEnabled: true,
+          ...(choice.customPassthrough && { allowCustomPassthrough: true }),
+        };
+        if (!provider.submitVideoTask || !provider.waitForTask) {
+          const result = await provider.generateVideo(segOptions);
+          segmentBuffers.push(await loadVideoBuffer(result.videoUrls?.[0]));
+          if (result.taskId) taskIds.push(result.taskId);
+          lastModelId = result.modelId || lastModelId;
+          continue;
+        }
+        const { taskId, modelId } = await provider.submitVideoTask(segOptions);
+        taskIds.push(taskId);
+        lastModelId = modelId;
+        const rowId = await recordAiTask({
+          projectId: id,
+          scriptId,
+          provider: providerName,
+          model: modelId,
+          mediaType: "video",
+          mode: "video-to-video",
+          prompt: segPrompt,
+          taskId,
+        });
+        try {
+          const finalStatus = await provider.waitForTask(taskId, { interval: 5000 });
+          const result = finalStatus.result;
+          const videoUrl = result && "videoUrls" in result ? result.videoUrls?.[0] : undefined;
+          if (!videoUrl) {
+            await updateAiTask(rowId, { status: "unknown", error: "任务完成但未返回视频地址" });
+            return NextResponse.json(
+              { error: errText(req, "任务完成但未返回视频地址", "Task completed but returned no video URL"), taskId, modelId, recoverable: true },
+              { status: 502 }
+            );
+          }
+          await updateAiTask(rowId, { status: "completed", resultUrls: [videoUrl], error: null });
+          segmentBuffers.push(await loadVideoBuffer(videoUrl));
+        } catch (error) {
+          const failed = error instanceof ProviderError && error.code === "TASK_FAILED";
+          const message = error instanceof Error ? error.message : String(error);
+          await updateAiTask(rowId, { status: failed ? "failed" : "unknown", error: message });
+          return NextResponse.json(
+            {
+              error: failed
+                ? message
+                : errText(
+                    req,
+                    `${message}。任务 ID ${taskId} 已保存，请勿重复提交`,
+                    `${message}. Task ID ${taskId} has been saved — do not resubmit`
+                  ),
+              taskId,
+              modelId,
+              recoverable: !failed,
+            },
+            { status: failed ? 500 : 504 }
+          );
+        }
+      }
+      const saved = await persistSegmentedFilm(id, scriptId, segmentBuffers, lastModelId, size);
+      return NextResponse.json({
+        ...saved,
+        taskId: taskIds.join(","),
+        modelId: lastModelId,
+        seconds: duration,
+        segmentCount: segments.length,
+        dialogueWarnings,
+      });
+    }
+
     const videoOptions = {
       ...(options ?? {}),
       modelId: choice.model,
@@ -317,6 +502,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       duration,
       // portrait 720p unless the caller asked otherwise — maps to resolution+ratio provider-side
       ...size,
+      ...(fittedSize.resolution ? { resolution: fittedSize.resolution } : {}),
       // native speech IS the feature: dialogue lives in the prompt, audio must be on
       audioEnabled: true,
       ...(choice.customPassthrough && { allowCustomPassthrough: true }),
@@ -386,12 +572,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 }
 
-/** Download the generated film into the project's output dir and register it as a composition. */
-async function persistFilm(projectId: string, scriptId: string, videoUrl: string | undefined, model: string) {
+/** Load a generated video from either a local /api/files/... path or a remote http(s) URL. */
+async function loadVideoBuffer(videoUrl: string | undefined): Promise<Buffer> {
   if (!videoUrl) throw new Error("生成完成但未返回视频地址");
+  const localPath = resolveUploadFilePath(videoUrl);
+  if (localPath) {
+    return readFile(localPath);
+  }
   const resp = await fetch(videoUrl);
   if (!resp.ok) throw new Error(`下载成片失败: ${resp.status}`);
-  const buf = Buffer.from(await resp.arrayBuffer());
+  return Buffer.from(await resp.arrayBuffer());
+}
+
+/** Download the generated film into the project's output dir and register it as a composition. */
+async function persistFilm(projectId: string, scriptId: string, videoUrl: string | undefined, model: string) {
+  const buf = await loadVideoBuffer(videoUrl);
   const outputDir = join(getDataDir(), "output", projectId);
   await mkdir(outputDir, { recursive: true });
   const fileName = `film_${Date.now()}.mp4`;
@@ -412,6 +607,86 @@ async function persistFilm(projectId: string, scriptId: string, videoUrl: string
       // one-call native generation: no badge burned in — the release gate reports this honestly
       aigcBadge: false,
       label: `九宫格整片 · ${model.split("/").slice(0, 2).pop() ?? model}`.slice(0, 60),
+      status: "done",
+    })
+    .returning();
+  return { url: `/api/output/${projectId}/${fileName}`, compositionId: comp.id, fileName };
+}
+
+/** Stitch multi-segment AI clips seamlessly with FFmpeg and register the merged composition. */
+async function persistSegmentedFilm(
+  projectId: string,
+  scriptId: string,
+  segmentBuffers: Buffer[],
+  model: string,
+  size: { width: number; height: number },
+) {
+  const outputDir = join(getDataDir(), "output", projectId);
+  await mkdir(outputDir, { recursive: true });
+  const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const segPaths: string[] = [];
+  const fileName = `film_${Date.now()}.mp4`;
+  const outputPath = join(outputDir, fileName);
+  try {
+    for (let i = 0; i < segmentBuffers.length; i++) {
+      const p = join(outputDir, `.seg_${stamp}_${i}.mp4`);
+      await writeFile(p, segmentBuffers[i]);
+      segPaths.push(p);
+    }
+    const probes = await Promise.all(segPaths.map((p) => probeMedia(p).catch(() => undefined)));
+    const allHaveAudio = probes.every((p) => p?.hasAudio !== false);
+    const inputArgs = segPaths.flatMap((p) => ["-i", p]);
+    const n = segPaths.length;
+    const w = Math.max(2, Math.round(size.width / 2) * 2);
+    const h = Math.max(2, Math.round(size.height / 2) * 2);
+    const vFilters = segPaths.map(
+      (_, i) => `[${i}:v]scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[v${i}]`,
+    );
+    if (allHaveAudio) {
+      const aFilters = segPaths.map((_, i) => `[${i}:a]aresample=48000,aformat=channel_layouts=stereo[a${i}]`);
+      const concatInputs = segPaths.map((_, i) => `[v${i}][a${i}]`).join("");
+      const filterComplex = `${vFilters.join(";")};${aFilters.join(";")};${concatInputs}concat=n=${n}:v=1:a=1[vout][aout]`;
+      await execFileAsync(ffmpegBin(), [
+        "-y",
+        ...inputArgs,
+        "-filter_complex", filterComplex,
+        "-map", "[vout]",
+        "-map", "[aout]",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k",
+        "-movflags", "+faststart",
+        outputPath,
+      ]);
+    } else {
+      const concatInputs = segPaths.map((_, i) => `[v${i}]`).join("");
+      const filterComplex = `${vFilters.join(";")};${concatInputs}concat=n=${n}:v=1:a=0[vout]`;
+      await execFileAsync(ffmpegBin(), [
+        "-y",
+        ...inputArgs,
+        "-filter_complex", filterComplex,
+        "-map", "[vout]",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        outputPath,
+      ]);
+    }
+  } finally {
+    await Promise.all(segPaths.map((p) => rm(p, { force: true }).catch(() => {})));
+  }
+
+  const probe = await probeMedia(outputPath).catch(() => undefined);
+  const db = getDb();
+  const [comp] = await db
+    .insert(compositions)
+    .values({
+      projectId,
+      scriptId,
+      outputPath,
+      resolution: Math.min(size.width, size.height) >= 1080 ? "1080p" : "720p",
+      aspectRatio: "9:16",
+      ...(probe?.duration ? { duration: Math.round(probe.duration * 1000) } : {}),
+      aigcBadge: false,
+      label: `九宫格整片（${segmentBuffers.length}段）· ${model.split("/").slice(0, 2).pop() ?? model}`.slice(0, 60),
       status: "done",
     })
     .returning();

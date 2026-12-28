@@ -29,6 +29,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       scriptId?: unknown;
       ttsConfig?: unknown;
       llmConfig?: { baseUrl?: unknown; apiKey?: unknown; model?: unknown };
+      enableJudge?: unknown;
       resume?: unknown;
     };
 
@@ -69,6 +70,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       scriptId: scriptId ?? (resuming ? latest?.scriptId ?? undefined : undefined),
       origin: "http://127.0.0.1:" + (process.env.PORT || req.nextUrl.port || "3000"),
       llmConfig,
+      enableJudge: body.enableJudge === true,
       ...(resuming ? { fromStage: latest.stage } : {}),
     });
     return NextResponse.json({ runId, resumed: resuming }, { status: 202 });

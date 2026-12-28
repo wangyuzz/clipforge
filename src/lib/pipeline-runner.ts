@@ -44,8 +44,10 @@ export interface StartPipelineInput {
   origin: string;
   sessionId?: string;
   ttsConfig?: unknown;
-  /** optional LLM config: enables the judge pass + semantic footage rerank */
+  /** optional LLM config: enables semantic footage rerank (and opt-in judge pass) */
   llmConfig?: PipelineLlmConfig;
+  /** opt-in judge pass before stock-fill (default false to avoid 30-60s extra LLM latency) */
+  enableJudge?: boolean;
   /** resume breakpoint; defaults to the full chain */
   fromStage?: PipelineStage;
 }
@@ -69,9 +71,9 @@ async function setRun(runId: string, patch: Partial<typeof pipelineRuns.$inferIn
   await db.update(pipelineRuns).set({ ...patch, updatedAt: new Date() }).where(eq(pipelineRuns.id, runId));
 }
 
-/** Judge stage: run the panel and auto-apply tier-gated rewrites. Best-effort by contract. */
+/** Judge stage: run the panel and auto-apply tier-gated rewrites. Opt-in only by default. */
 async function runJudgeStage(input: StartPipelineInput): Promise<void> {
-  if (!input.llmConfig?.baseUrl || !input.llmConfig.model || !input.scriptId) return;
+  if (!input.enableJudge || !input.llmConfig?.baseUrl || !input.llmConfig.model || !input.scriptId) return;
   try {
     const res = await fetch(`${input.origin}/api/project/${input.projectId}/script-judge`, {
       method: "POST",

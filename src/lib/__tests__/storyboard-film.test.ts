@@ -5,6 +5,7 @@ import {
   filmTotalSeconds,
   filmRequestSeconds,
   filmDurationFit,
+  planFilmSegments,
   resolveFilmModel,
   modelMaxSeconds,
   FILM_MAX_SECONDS,
@@ -330,6 +331,37 @@ describe("一键整片：模型解析与时长适配", () => {
   it("filmRequestSeconds：不传模型时沿用通用 4-30 夹取（向后兼容）", () => {
     expect(filmRequestSeconds([mkShot({ shotId: 1, duration: 45 })])).toBe(FILM_MAX_SECONDS);
     expect(filmRequestSeconds([mkShot({ shotId: 1, duration: 20 })], "minimax/h3/reference-to-video")).toBe(15);
+  });
+
+  it("Randian 模型上限：doubao-seedance-2-0-mini 15s、happyhorse-1.1-r2v 10s，25s 脚本自动分两段且每段 ≤15s", () => {
+    expect(modelMaxSeconds("doubao-seedance-2-0-mini")).toBe(15);
+    expect(modelMaxSeconds("happyhorse-1.1-r2v")).toBe(10);
+    const sixShots25s = [3, 4, 4, 5, 5, 4].map((duration, i) => mkShot({ shotId: i + 1, duration }));
+    expect(filmDurationFit(sixShots25s, "doubao-seedance-2-0-mini")).toEqual({
+      seconds: 15,
+      scriptSeconds: 25,
+      cap: 15,
+      overflow: true,
+    });
+    const segments = planFilmSegments(sixShots25s, 15);
+    expect(segments).toHaveLength(2);
+    expect(segments[0].shotIndices).toEqual([0, 1, 2]);
+    expect(segments[0].duration).toBe(11);
+    expect(segments[1].shotIndices).toEqual([3, 4, 5]);
+    expect(segments[1].duration).toBe(14);
+    expect(segments.every((s) => s.duration >= 4 && s.duration <= 15)).toBe(true);
+
+    // Discrete-duration model (Kling 5/10/15s) snaps each segment onto supported durations
+    const klingSegments = planFilmSegments(sixShots25s, 15, [5, 10, 15]);
+    expect(klingSegments.map((s) => s.duration)).toEqual([10, 15]);
+  });
+
+  it("planFilmSegments：尾部段不足 4s 时自动从上一段借一镜避免生成超短残段", () => {
+    const shots = [5, 5, 5, 2].map((duration, i) => mkShot({ shotId: i + 1, duration }));
+    const segs = planFilmSegments(shots, 15);
+    expect(segs).toHaveLength(2);
+    expect(segs[0].duration).toBe(10);
+    expect(segs[1].duration).toBe(7);
   });
 });
 

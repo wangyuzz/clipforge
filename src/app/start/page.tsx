@@ -8,7 +8,7 @@ import { TemplateRemixStudio } from "@/components/templates/template-remix-studi
 import { BUILTIN_INSPIRATION_TEMPLATES, type InspirationTemplate } from "@/lib/inspiration-templates";
 import { useDraftStore } from "@/lib/stores/draft-store";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { formatQuotaYuan } from "@/lib/randian";
+import { formatQuotaYuan, getVideoModelSpec } from "@/lib/randian";
 import { Settings2, ChevronLeft, Sparkles, ImagePlus, ChevronDown, ArrowRight, FileVideo, FolderOpen, BookOpen, Link2, Type, ImageIcon, Layers } from "lucide-react";
 import { useRecentProjects, stepFor, stageKeyFor } from "@/components/recent-projects";
 import { randomUUID } from "@/lib/uuid";
@@ -543,11 +543,19 @@ export default function StartPage() {
     return donePayload;
   };
 
+  const defaultTargetDuration = (freeFallback: number) => {
+    if (genMode !== "ai") return freeFallback;
+    const { defaultVideoModel, account: acc } = useSettingsStore.getState();
+    const spec = getVideoModelSpec(defaultVideoModel || "", acc?.videoSpecs);
+    const maxDur = spec.durations.length ? Math.max(...spec.durations) : 15;
+    return Math.min(15, Math.max(10, maxDur));
+  };
+
   const startTopic = async () => {
     setStageIdx(0);
     const data = await postScriptStream(
       "/api/topic/script",
-      { topic: topic.trim(), narrationStyle: "knowledge", targetDuration: 25, llmConfig: llmConfig() },
+      { topic: topic.trim(), narrationStyle: "knowledge", targetDuration: defaultTargetDuration(25), llmConfig: llmConfig() },
       t("errTopicScript"),
     );
     if (!data.projectId) {
@@ -615,7 +623,7 @@ export default function StartPage() {
         productName,
         category: "other",
         productDescription: sellingPoints,
-        targetDuration: 30,
+        targetDuration: defaultTargetDuration(30),
         styleType: creationPreset().styleType,
         videoMode: creationPreset().videoMode,
         productImages: paths,
@@ -648,7 +656,7 @@ export default function StartPage() {
         productName: p.title || t("linkProductFallback"),
         category: "other",
         productDescription: p.description || "",
-        targetDuration: 30,
+        targetDuration: defaultTargetDuration(30),
         styleType: creationPreset().styleType,
         videoMode: creationPreset().videoMode,
         productImages: data.productImages || [],

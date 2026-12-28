@@ -161,11 +161,12 @@ export default function ScriptPage() {
       const isTopic = projectMeta.contentType === "topic";
       // topic projects use /api/topic/script (no product needed); otherwise use the commerce script engine
       const endpoint = isTopic ? "/api/topic/script" : "/api/llm/script";
+      const defaultTargetDuration = genPref === "ai" ? 15 : (isTopic ? 25 : 30);
       const payload = isTopic
         ? {
             projectId: id,
             topic: projectMeta.topic || projectName,
-            targetDuration: 25,
+            targetDuration: defaultTargetDuration,
             llmConfig: { baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model },
           }
         : {
@@ -173,7 +174,7 @@ export default function ScriptPage() {
             productName: projectMeta.productName,
             category: projectMeta.category,
             productDescription: projectMeta.description,
-            targetDuration: 30,
+            targetDuration: defaultTargetDuration,
             styleType: "auto",
             videoMode: projectMeta.videoMode,
             productImages: projectMeta.productImages,
@@ -325,60 +326,6 @@ export default function ScriptPage() {
     if (p) setPresenterParam(p);
   }, []);
   // (the ?auto=1 fresh-start trigger lives below, after the pipeline re-attach check)
-  // Judge pass — the quality bar runs in BOTH hands-off chains, not just the pro editor.
-  // Four narrow judges tear the voiceover lines apart and their rewrites are applied
-  // automatically BEFORE any footage matching / generation money. Beginners never operate
-  // the panel — they just get the reworked lines (and the report stays visible in the
-  // editor). Missing LLM config or a failed pass skips silently: quality is best-effort,
-  // never a new failure mode for the chain.
-  const runJudgePass = async (scriptId: string, setStage: (s: string) => void) => {
-    if (!llm.baseUrl || !llm.model) return;
-    try {
-      setStage(t("autoJudging"));
-      const res = await fetch(`/api/project/${id}/script-judge`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scriptId,
-          llmConfig: { baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model },
-        }),
-      });
-      if (!res.ok) return;
-      const report = (await res.json()) as JudgeReport;
-      setJudgeReport(report);
-      // tier gate: hands-off flow auto-applies invariant/default only; taste stays display-only
-      const autoRewrites = autoApplicableRewrites(report);
-      const autoDescRewrites = autoApplicableDescriptionRewrites(report);
-      if (!autoRewrites.length && !autoDescRewrites.length) return;
-      // merge voiceover + visual-judge description rewrites into one shotTexts PATCH
-      const patchByShot = new Map<number, { shotId: number; voiceover?: string; description?: string }>();
-      for (const r of autoRewrites) patchByShot.set(r.shotId, { shotId: r.shotId, voiceover: r.voiceover });
-      for (const r of autoDescRewrites) {
-        patchByShot.set(r.shotId, { ...(patchByShot.get(r.shotId) ?? { shotId: r.shotId }), description: r.description });
-      }
-      const applied = await fetch(`/api/project/${id}/scripts`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scriptId, shotTexts: Array.from(patchByShot.values()) }),
-      });
-      if (!applied.ok) return;
-      setJudgeApplied(true);
-      // local mirror so the simple card / editor show the reworked lines, not the stale ones
-      setScripts((prev) =>
-        prev.map((s) =>
-          s.id === scriptId
-            ? {
-                ...s,
-                shots: s.shots.map((sh) => {
-                  const p = patchByShot.get(sh.shotId);
-                  return p ? { ...sh, ...(p.voiceover && { voiceover: p.voiceover }), ...(p.description && { description: p.description }) } : sh;
-                }),
-              }
-            : s
-        )
-      );
-    } catch {
-      /* best-effort quality pass — the chain continues with the original lines */
-    }
-  };
 
   // The free chain now runs SERVER-SIDE (pipeline_runs): the page only starts a run and
   // observes it, so closing/refreshing the tab no longer kills the chain — reopening the
@@ -509,9 +456,11 @@ export default function ScriptPage() {
     return { preview: data as FilmPreview, settings, video, videoKey: target.apiKey, presenter };
   };
 
-  // Phase 1 — quality + preview, all free: judge pass rewrites weak lines first, then a dryRun
-  // shows the exact film prompt / duration / reference count / density warnings. Money moves
-  // only after the user confirms THIS preview (text-level confirmation before any spend).
+  // Skip re-running storyboard-grid on retry if keyframes were already generated for this script
+  const [gridDoneScriptId, setGridDoneScriptId] = useState<string | null>(null);
+
+  // Phase 1 — free preview only (no forced judge pass that delays generation by 30-60s).
+  // Money moves only after the user confirms THIS preview.
   const runAiFilm = async () => {
     if (!currentScript || aiFilming || autoFinishing) return;
     setAiFilming(true);
@@ -523,8 +472,6 @@ export default function ScriptPage() {
         method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ selectedScriptId: currentScript.id }),
       }).catch(() => {});
-      // judge pass BEFORE the preview, so the confirm shows the final (reworked) lines
-      await runJudgePass(currentScript.id, setAiFilmStage);
       setAiFilmStage(t("aiFilmPreviewing"));
       setOverCapAck(false); // a fresh estimate must be acknowledged on its own merits
       setFilmPreview((await fetchFilmPreview(currentScript.id)).preview);
@@ -585,24 +532,31 @@ export default function ScriptPage() {
         }
       }
       const productRef = projectMeta?.productImages?.[0];
-      // 1) storyboard grid: ONE image generation renders every shot as a keyframe (identity locked)
-      setAiFilmStage(t("aiFilmGrid"));
-      const gridRes = await fetch(`/api/project/${id}/storyboard-grid`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scriptId: currentScript.id,
-          provider: imgTarget.provider,
-          model: sheet || productRef ? toEditVariant(imgTarget.model) : imgTarget.model,
-          apiKey: imgTarget.apiKey,
-          baseUrl: imgTarget.baseUrl,
-          ...(sheet && { characterSheetUrl: sheet }),
-          ...(productRef && { productImageUrl: productRef }),
-          options: buildImageOptions(s.imageParams ? { ...s.imageParams, aspectRatio: "9:16", count: 1 } : undefined),
-        }),
-      });
-      const gridData = await gridRes.json().catch(() => ({}));
-      if (!gridRes.ok) throw new Error(gridData.error || t("aiFilmFailed"));
-      // 2) film pass: all keyframes ride one reference-to-video call — native cuts + spoken lines
+      const hasAllKeyframes =
+        gridDoneScriptId === currentScript.id ||
+        (savedShots > 0 && savedShots >= currentScript.shots.length);
+      if (!hasAllKeyframes) {
+        // 1) storyboard grid: ONE image generation renders every shot as a keyframe (identity locked)
+        setAiFilmStage(t("aiFilmGrid"));
+        const gridRes = await fetch(`/api/project/${id}/storyboard-grid`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scriptId: currentScript.id,
+            provider: imgTarget.provider,
+            model: sheet || productRef ? toEditVariant(imgTarget.model) : imgTarget.model,
+            apiKey: imgTarget.apiKey,
+            baseUrl: imgTarget.baseUrl,
+            ...(sheet && { characterSheetUrl: sheet }),
+            ...(productRef && { productImageUrl: productRef }),
+            options: buildImageOptions(s.imageParams ? { ...s.imageParams, aspectRatio: "9:16", count: 1 } : undefined),
+          }),
+        });
+        const gridData = await gridRes.json().catch(() => ({}));
+        if (!gridRes.ok) throw new Error(gridData.error || t("aiFilmFailed"));
+        setGridDoneScriptId(currentScript.id);
+        window.dispatchEvent(new Event("randian:refresh-quota"));
+      }
+      // 2) film pass: keyframes ride reference-to-video (auto-segmented + stitched if longer than model cap)
       setAiFilmStage(t("aiFilmRender"));
       const filmRes = await fetch(`/api/project/${id}/storyboard-film`, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -626,6 +580,7 @@ export default function ScriptPage() {
       }
       if (!filmRes.ok) throw new Error(filmData.error || t("aiFilmFailed"));
       // 3) the film landed in compositions — the export page shows it
+      window.dispatchEvent(new Event("randian:refresh-quota"));
       setFilmPreview(null);
       router.push(`/project/${id}/export`);
     } catch (err) {
@@ -836,6 +791,15 @@ export default function ScriptPage() {
               <p className="text-sm text-muted-foreground">
                 {t("aiFilmPreviewMeta", { shots: filmPreview.shotCount, seconds: filmPreview.seconds, refs: filmPreview.referenceImages })}
               </p>
+              {filmPreview.segmentCount && filmPreview.segmentCount > 1 && (
+                <div className="rounded-lg border border-primary/30 bg-primary/5 px-4 py-2.5 text-xs text-foreground">
+                  {t("aiFilmSegmentNote", {
+                    count: filmPreview.segmentCount,
+                    max: filmPreview.modelMaxSeconds,
+                    parts: (filmPreview.segmentDurations ?? []).map((s) => `${s}s`).join(" + "),
+                  })}
+                </div>
+              )}
               <p className="break-all text-xs text-muted-foreground">{filmPreview.platform} · {filmPreview.model} · {filmPreview.width} × {filmPreview.height}</p>
               {filmPreview.swappedFrom && (
                 <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-600 dark:text-amber-500">
@@ -1004,31 +968,35 @@ export default function ScriptPage() {
                 </summary>
               {/* two finishing paths, primary = what was chosen on the studio card; the AI one
                   is the single paid click (billed to the user's own model platform) */}
-              <div className="grid w-full gap-2 sm:grid-cols-2">
+              <div className="grid w-full gap-3 sm:grid-cols-2">
                 <Button
                   size="lg"
                   variant={genPref === "ai" ? "outline" : "default"}
-                  className={`w-full ${genPref === "ai" ? "" : "brand-gradient text-white"}`}
+                  className={`h-auto w-full flex-col gap-1 py-3 ${genPref === "ai" ? "" : "brand-gradient text-white"}`}
                   disabled={autoFinishing || aiFilming || !currentScript}
                   onClick={autoFinish}
                 >
-                  {autoFinishing ? (autoFinishStage || t("autoFinish")) : `⚡ ${t("autoFinish")}`}
+                  <span className="text-sm font-semibold">
+                    {autoFinishing ? (autoFinishStage || t("autoFinish")) : `⚡ ${t("autoFinish")}`}
+                  </span>
+                  <span className={`text-[11px] font-normal ${genPref === "ai" ? "text-muted-foreground" : "text-white/85"}`}>
+                    {t("autoFinishDesc")}
+                  </span>
                 </Button>
                 <Button
                   size="lg"
                   variant={genPref === "ai" ? "default" : "outline"}
-                  className={`w-full ${genPref === "ai" ? "brand-gradient text-white -order-1" : ""}`}
+                  className={`h-auto w-full flex-col gap-1 py-3 ${genPref === "ai" ? "brand-gradient text-white -order-1" : ""}`}
                   disabled={autoFinishing || aiFilming || !currentScript}
                   onClick={runAiFilm}
                 >
-                  {`✨ ${t("aiFilmCta")}`}
+                  <span className="text-sm font-semibold">{`✨ ${t("aiFilmCta")}`}</span>
+                  <span className={`text-[11px] font-normal ${genPref === "ai" ? "text-white/85" : "text-muted-foreground"}`}>
+                    {t("aiFilmCtaDesc")}
+                  </span>
                 </Button>
               </div>
-              <p className="mt-3 text-center text-xs text-muted-foreground">{t("autoFinishHint")}</p>
-              <p className="text-center text-xs text-muted-foreground/80">{t("aiFilmCostNote")}</p>
-              {/* quality reassurance: both paths run the judge panel automatically — Easy mode
-                  hides the operation, never the quality features */}
-              <p className="text-center text-xs text-muted-foreground/80">⚖️ {t("autoJudgeNote")}</p>
+              <p className="mt-3 text-center text-xs text-muted-foreground">{t("aiFilmCostNote")}</p>
               </details>
               <div className="flex items-center gap-3">
                 <Button variant="outline" size="sm" className="text-xs" disabled={isGenerating} onClick={() => setRegenConfirmOpen(true)}>

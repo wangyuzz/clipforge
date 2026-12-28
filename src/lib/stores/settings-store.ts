@@ -268,9 +268,8 @@ export const useSettingsStore = create<SettingsState>()(
       defaultImageModel: "",
       defaultVideoModel: "",
       defaultResolution: "720p",
-      // a per-run ceiling, on by default: an unattended run used to be able to spend
-      // whatever the model charged, with no figure shown beforehand (issue #28)
-      spendCapCny: 5,
+      // Single-run spend cap (0 = disabled by default so Randian users are not blocked by unknown local yuan pricing)
+      spendCapCny: 0,
       defaultAspectRatio: "9:16",
       customModels: [],
       imageParams: DEFAULT_IMAGE_PARAMS,
@@ -320,7 +319,7 @@ export const useSettingsStore = create<SettingsState>()(
       // v4：补充面向创作目标的生产方案；旧设置迁移到兼顾质量与成本的 balanced。
       // v5：Atlas 一键接入曾把「素材网关」/api/v1 写进 LLM 地址，导致写脚本必 404（issue #24），
       // 迁到 OpenAI 兼容的聊天网关 /v1。
-      version: 8,
+      version: 9,
       merge: (saved, current) => {
         const state = { ...current, ...(saved as Partial<SettingsState>) };
         const trusted = state.llm?.baseUrl === BASE;
@@ -358,11 +357,17 @@ export const useSettingsStore = create<SettingsState>()(
         tts: { ...state.tts, apiKey: "" },
       }),
       migrate: (persisted, version) => {
+        const prev = persisted as SettingsState & { spendCapUsd?: number };
+        // v8 defaulted spendCapCny to 5, which blocked every Randian film run without a local price table.
+        if (version === 8) {
+          return { ...prev, spendCapCny: prev.spendCapCny === 5 ? 0 : prev.spendCapCny };
+        }
         // v7 saved dark even when the user never picked a theme. Switch once.
-        if (version === 7) return { ...(persisted as SettingsState), theme: "light" as const };
+        if (version === 7) {
+          return { ...prev, theme: "light" as const, spendCapCny: prev.spendCapCny === 5 ? 0 : prev.spendCapCny };
+        }
         const previous = migrateSettings(persisted as SettingsState) as SettingsState & { spendCapUsd?: number };
-        // Preserve an explicit opt-out. Start old dollar budgets at the new yuan default.
-        previous.spendCapCny = previous.spendCapUsd === 0 ? 0 : 5;
+        previous.spendCapCny = 0;
         previous.theme = "light";
         delete previous.spendCapUsd;
         return previous;

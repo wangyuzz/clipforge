@@ -74,7 +74,7 @@ export async function POST(req: NextRequest) {
       if (!inferred) {
         return apiError(
           req,
-          "该链接返回的不是视频文件（仅支持公网直链 mp4/webm/mov，不支持抖音/快手/小红书分享页链接）",
+          "该链接返回的不是视频文件（仅支持公网直链 mp4/webm/mov）",
           "This URL did not return a direct video file (only public mp4/webm/mov URLs are supported)",
           422,
         );

@@ -182,6 +182,71 @@
 .cf-shell-nav svg { width:17px; height:17px; }
 .dark .cf-shell-side { border-color:#ffffff08; }
 
+.rc-history {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.rc-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.rc-history-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.rc-history-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+}
+.rc-history-icon-btn:hover {
+  color: var(--foreground);
+  background: var(--muted);
+}
+.rc-history-scroll {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  padding-right: 2px;
+}
+.rc-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 6px 6px 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--foreground);
+}
+.rc-folder-row:hover { background: var(--muted); }
+.rc-folder-toggle {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+.rc-folder-toggle span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rc-folder-children {
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+  margin-left: 13px;
+  margin-bottom: 4px;
+}
 .rc-history-row {
   position: relative;
   display: flex;
@@ -196,7 +261,7 @@
   min-width: 0;
   align-items: center;
   gap: 8px;
-  padding: 9px 8px 9px 12px;
+  padding: 7px 6px 7px 10px;
   font-size: 13px;
   border-radius: 9px;
   color: var(--secondary-foreground);
@@ -208,17 +273,19 @@
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  margin-right: 4px;
+  width: 22px;
+  height: 22px;
+  margin-right: 2px;
   border-radius: 6px;
   color: var(--muted-foreground);
   opacity: 0;
   transition: opacity 0.12s, color 0.12s, background 0.12s;
 }
 .rc-history-row:hover .rc-history-del,
+.rc-folder-row:hover .rc-history-del,
 .rc-history-del:focus-visible { opacity: 1; }
 .rc-history-del:hover { color: var(--destructive); background: var(--background); }
+.rc-history-move:hover { color: var(--foreground); background: var(--background); }
 .rc-history-confirm {
   flex-shrink: 0;
   margin-right: 6px;

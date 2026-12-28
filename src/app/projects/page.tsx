@@ -63,6 +63,17 @@ export default function ProjectsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<"projects" | "works">("projects");
+  const [selectedFolder, setSelectedFolder] = useState<string>("all");
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+  const {
+    folders,
+    folderAssignments,
+    refreshProjects,
+    createFolder,
+    deleteFolder,
+    assignProjectFolder,
+  } = useRecentProjects();
 
   useEffect(() => {
     let cancelled = false;
@@ -104,15 +115,34 @@ export default function ProjectsPage() {
     return m;
   }, [works]);
 
+  const validFolderIds = useMemo(() => new Set(folders.map((f) => f.id)), [folders]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((p) =>
-      (p.name || "").toLowerCase().includes(q) || (p.productName || "").toLowerCase().includes(q)
-    );
-  }, [rows, query]);
+    return rows.filter((p) => {
+      const assigned = folderAssignments[p.id];
+      const validAssigned = assigned && validFolderIds.has(assigned) ? assigned : null;
+      if (selectedFolder === "ungrouped" && validAssigned !== null) return false;
+      if (selectedFolder !== "all" && selectedFolder !== "ungrouped" && validAssigned !== selectedFolder) {
+        return false;
+      }
+      if (!q) return true;
+      return (p.name || "").toLowerCase().includes(q) || (p.productName || "").toLowerCase().includes(q);
+    });
+  }, [rows, query, selectedFolder, folderAssignments, validFolderIds]);
 
-  const { refreshProjects } = useRecentProjects();
+  const handleCreateFolder = async () => {
+    const trimmed = newFolderName.trim();
+    if (!trimmed) {
+      setCreatingFolder(false);
+      return;
+    }
+    const created = await createFolder(trimmed);
+    if (created?.folder?.id) setSelectedFolder(created.folder.id);
+    setNewFolderName("");
+    setCreatingFolder(false);
+  };
+
   // delete = destructive: text-level confirm first; the row disappears only after the API succeeds
   const handleDelete = async (p: ProjectRow) => {
     if (!window.confirm(t("deleteConfirm", { name: p.name || p.productName || t("untitled") }))) return;
@@ -170,6 +200,111 @@ export default function ProjectsPage() {
             />
           )}
         </div>
+
+        {/* Project folder filter bar */}
+        {view === "projects" && (
+          <div className="mb-5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedFolder("all")}
+              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                selectedFolder === "all"
+                  ? "border-primary bg-primary/15 text-primary"
+                  : "border-border/60 text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {locale === "zh" ? `全部项目 (${rows.length})` : `All (${rows.length})`}
+            </button>
+            {folders.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedFolder("ungrouped")}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                  selectedFolder === "ungrouped"
+                    ? "border-primary bg-primary/15 text-primary"
+                    : "border-border/60 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {locale === "zh" ? "未分类" : "Ungrouped"}
+              </button>
+            )}
+            {folders.map((folder) => {
+              const count = rows.filter((r) => folderAssignments[r.id] === folder.id).length;
+              const active = selectedFolder === folder.id;
+              return (
+                <div
+                  key={folder.id}
+                  className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? "border-primary bg-primary/15 text-primary"
+                      : "border-border/60 text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <button type="button" onClick={() => setSelectedFolder(folder.id)} className="inline-flex items-center gap-1.5">
+                    <LuFolderOpen className="h-3.5 w-3.5" />
+                    <span>{folder.name}</span>
+                    <span className="opacity-70">({count})</span>
+                  </button>
+                  {active && (
+                    <button
+                      type="button"
+                      title={locale === "zh" ? "删除文件夹（不删项目）" : "Delete folder (keeps projects)"}
+                      onClick={() => {
+                        void deleteFolder(folder.id);
+                        setSelectedFolder("all");
+                      }}
+                      className="ml-1 rounded-full p-0.5 hover:bg-destructive/15 hover:text-destructive"
+                    >
+                      <LuTrash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {creatingFolder ? (
+              <form
+                className="inline-flex items-center gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleCreateFolder();
+                }}
+              >
+                <Input
+                  autoFocus
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                  placeholder={locale === "zh" ? "输入文件夹名称…" : "Folder name…"}
+                  maxLength={32}
+                  className="h-7 w-36 text-xs"
+                />
+                <Button type="submit" size="sm" className="h-7 px-2.5 text-xs">
+                  {locale === "zh" ? "确定" : "Add"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => {
+                    setCreatingFolder(false);
+                    setNewFolderName("");
+                  }}
+                >
+                  {locale === "zh" ? "取消" : "Cancel"}
+                </Button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCreatingFolder(true)}
+                className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary hover:text-foreground"
+              >
+                <LuPlus className="h-3.5 w-3.5" />
+                <span>{locale === "zh" ? "新建文件夹" : "New folder"}</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {loading ? (
           <div className="flex items-center gap-2 py-16 justify-center text-sm text-muted-foreground">
@@ -298,6 +433,19 @@ export default function ProjectsPage() {
                       {(p.status === "done" || p.status === "video" || p.status === "composing" || (p.totalShots > 0 && p.savedShots === p.totalShots)) &&
                         <Link className="rounded-md border px-2 py-2 hover:bg-muted" href={`/project/${p.id}/video`}>{locale === "zh" ? "合成设置" : "Render settings"}</Link>}
                       <div className="flex-1" />
+                      {folders.length > 0 && (
+                        <select
+                          value={folderAssignments[p.id] && validFolderIds.has(folderAssignments[p.id]) ? folderAssignments[p.id] : ""}
+                          onChange={(e) => void assignProjectFolder(p.id, e.target.value || null)}
+                          aria-label={locale === "zh" ? "所属文件夹" : "Folder"}
+                          className="h-7 max-w-[110px] truncate rounded-md border border-border/60 bg-background px-1.5 text-[11px] text-muted-foreground outline-none hover:border-primary/60"
+                        >
+                          <option value="">{locale === "zh" ? "未分类" : "No folder"}</option>
+                          {folders.map((f) => (
+                            <option key={f.id} value={f.id}>{f.name}</option>
+                          ))}
+                        </select>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleDelete(p)}
