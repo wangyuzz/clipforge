@@ -178,9 +178,31 @@ export default function StartPage() {
   const [busy, setBusy] = useState(false);
   // which step of the busy takeover is running (index into busySteps)
   const [stageIdx, setStageIdx] = useState(0);
+  const [thinkingText, setThinkingText] = useState("");
+  const [thinkingExpanded, setThinkingExpanded] = useState(false);
+  const [scriptPhase, setScriptPhase] = useState<"analyzing" | "thinking" | "writing" | "retrying" | "saving" | "">("");
+  const [writtenChars, setWrittenChars] = useState(0);
+  const [writtenShots, setWrittenShots] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const thinkingBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!busy) return;
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+
+  useEffect(() => {
+    const el = thinkingBoxRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [thinkingText, thinkingExpanded]);
+  const [retryProject, setRetryProject] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
-  const { recent, recentStatus, inProgress } = useRecentProjects();
+  const { recent, recentStatus, inProgress, refreshProjects } = useRecentProjects();
   const [trends, setTrends] = useState<TrendTopic[]>([]);
   const [trendsSource, setTrendsSource] = useState<string>("");
   const [trendsPage, setTrendsPage] = useState(0);
@@ -397,6 +419,11 @@ export default function StartPage() {
       ? /^https?:\/\/.+/i.test(link.trim())
       : images.length >= 1 && productName.trim().length > 0;
 
+  const startHint = mode === "topic" ? (locale === "zh" ? "请输入至少两个字的主题" : "Enter a topic of at least two characters")
+    : mode === "link" ? (locale === "zh" ? "粘贴以 http 或 https 开头的商品链接" : "Paste a product URL starting with http or https")
+    : !images.length ? (locale === "zh" ? "请添加至少一张商品图" : "Add a product image")
+    : (locale === "zh" ? "请填写商品名称" : "Enter a product name");
+
   // read LLM config live from the store: after one-click setup the newly written Key is immediately available in the same tick, avoiding stale closure values
   const llmConfig = () => {
     const l = useSettingsStore.getState().llm;
@@ -427,15 +454,98 @@ export default function StartPage() {
       ? [t("stageIngest"), t("stageScript")]
       : [t("stageScript")];
 
-  const startTopic = async () => {
-    setStageIdx(0);
-    const res = await fetch("/api/topic/script", {
+  const postScriptStream = async (
+    url: string,
+    payload: Record<string, unknown>,
+    fallbackError: string,
+  ): Promise<Record<string, unknown>> => {
+    setThinkingText("");
+    setScriptPhase("thinking");
+    setWrittenChars(0);
+    setWrittenShots(0);
+
+    const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ topic: topic.trim(), narrationStyle: "knowledge", targetDuration: 25, llmConfig: llmConfig() }),
+      body: JSON.stringify({ ...payload, stream: true }),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!data.projectId) throw new Error(data.error || t("errTopicScript"));
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.includes("text/event-stream") || !res.body) {
+      const data = await res.json().catch(() => ({}));
+      if (data.projectId) setRetryProject(String(data.projectId));
+      if (!res.ok) throw new Error(data.error || fallbackError);
+      return data;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let donePayload: Record<string, unknown> | null = null;
+
+    const handleEvent = (raw: string) => {
+      const line = raw
+        .split("\n")
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trimStart())
+        .join("\n");
+      if (!line) return;
+      let evt: Record<string, unknown>;
+      try {
+        evt = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (typeof evt.projectId === "string" && evt.projectId) {
+        setRetryProject(evt.projectId);
+      }
+      if (evt.type === "status" && typeof evt.stage === "string") {
+        setScriptPhase(evt.stage as "analyzing" | "thinking" | "writing" | "retrying" | "saving");
+      } else if (evt.type === "reasoning" && typeof evt.delta === "string") {
+        setScriptPhase("thinking");
+        setThinkingText((prev) => (prev + evt.delta).slice(-12000));
+      } else if (evt.type === "progress") {
+        setScriptPhase("writing");
+        if (typeof evt.chars === "number") setWrittenChars(evt.chars);
+        if (typeof evt.shots === "number") setWrittenShots(evt.shots);
+      } else if (evt.type === "error") {
+        throw new Error(typeof evt.error === "string" && evt.error ? evt.error : fallbackError);
+      } else if (evt.type === "done") {
+        donePayload = evt;
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sepIdx = buffer.indexOf("\n\n");
+        while (sepIdx !== -1) {
+          const chunk = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          handleEvent(chunk);
+          sepIdx = buffer.indexOf("\n\n");
+        }
+      }
+      if (buffer.trim()) handleEvent(buffer);
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (!donePayload) throw new Error(fallbackError);
+    return donePayload;
+  };
+
+  const startTopic = async () => {
+    setStageIdx(0);
+    const data = await postScriptStream(
+      "/api/topic/script",
+      { topic: topic.trim(), narrationStyle: "knowledge", targetDuration: 25, llmConfig: llmConfig() },
+      t("errTopicScript"),
+    );
+    if (!data.projectId) {
+      throw new Error(typeof data.error === "string" ? data.error : t("errTopicScript"));
+    }
     resetStartDraft();
     router.push(`/project/${data.projectId}/script?auto=1${genQuery()}`);
   };
@@ -490,10 +600,10 @@ export default function StartPage() {
     if (!updateRes.ok) throw new Error(t("errUpload"));
 
     setStageIdx(2);
-    const scriptRes = await fetch("/api/llm/script", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    setRetryProject(project.id);
+    await postScriptStream(
+      "/api/llm/script",
+      {
         projectId: project.id,
         productName,
         category: "other",
@@ -504,12 +614,9 @@ export default function StartPage() {
         productImages: paths,
         llmConfig: llmConfig(),
         ...(creationCharacter() && { character: creationCharacter() }),
-      }),
-    });
-    if (!scriptRes.ok) {
-      const errData = await scriptRes.json().catch(() => ({}));
-      throw new Error(errData.error ? `${t("errScript")}: ${errData.error}` : t("errScript"));
-    }
+      },
+      t("errScript"),
+    );
     resetStartDraft();
     router.push(`/project/${project.id}/script?auto=1${genQuery()}`);
   };
@@ -526,11 +633,10 @@ export default function StartPage() {
     if (!ingestRes.ok || !data.projectId) throw new Error(data.error || t("errIngest"));
     const p = data.product || {};
     setStageIdx(1);
-    // even if script gen fails, the project exists with product data — the script page offers retry
-    await fetch("/api/llm/script", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    setRetryProject(data.projectId);
+    await postScriptStream(
+      "/api/llm/script",
+      {
         projectId: data.projectId,
         productName: p.title || t("linkProductFallback"),
         category: "other",
@@ -541,8 +647,9 @@ export default function StartPage() {
         productImages: data.productImages || [],
         llmConfig: llmConfig(),
         ...(creationCharacter() && { character: creationCharacter() }),
-      }),
-    });
+      },
+      t("errScript"),
+    );
     resetStartDraft();
     router.push(`/project/${data.projectId}/script?auto=1${genQuery()}`);
   };
@@ -550,15 +657,24 @@ export default function StartPage() {
   // actually run generation (shared by all modes); restore busy/stage on failure
   const runGeneration = async () => {
     setBusy(true);
+    setRetryProject("");
     setError(null);
+    setThinkingText("");
+    setThinkingExpanded(false);
+    setScriptPhase("");
+    setWrittenChars(0);
+    setWrittenShots(0);
+    setElapsedSec(0);
     try {
       if (mode === "topic") await startTopic();
       else if (mode === "link") await startLink();
       else await startUpload();
     } catch (e) {
+      refreshProjects();
       setError(e instanceof Error ? e.message : t("errGeneric"));
       setBusy(false);
       setStageIdx(0);
+      setScriptPhase("");
     }
   };
 
@@ -638,7 +754,47 @@ export default function StartPage() {
                     </div>
                   ))}
                 </div>
-                <div className="cf-prog-hint">{t("progHint")}</div>
+                <div className="cf-prog-hint">
+                  {scriptPhase === "analyzing"
+                    ? (locale === "zh" ? "正在识别商品图卖点…" : "Analyzing product photos…")
+                    : scriptPhase === "thinking"
+                    ? (locale === "zh" ? `模型正在深度思考脚本结构…（已用 ${elapsedSec}s）` : `Model is thinking through the script… (${elapsedSec}s)`)
+                    : scriptPhase === "writing"
+                    ? (locale === "zh"
+                        ? `正在撰写分镜脚本${writtenShots > 0 ? `（已写出 ${writtenShots} 镜` : "（"}${writtenChars > 0 ? `${writtenShots > 0 ? " · " : ""}${writtenChars} 字` : ""} · 已用 ${elapsedSec}s）`
+                        : `Writing shots (${writtenShots} shots · ${writtenChars} chars · ${elapsedSec}s)`)
+                    : scriptPhase === "retrying"
+                    ? (locale === "zh" ? `正在校准脚本格式…（已用 ${elapsedSec}s）` : `Refining script format… (${elapsedSec}s)`)
+                    : scriptPhase === "saving"
+                    ? (locale === "zh" ? "脚本已生成，正在进入分镜页…" : "Script ready, opening storyboard…")
+                    : `${t("progHint")}${elapsedSec > 0 ? ` · ${elapsedSec}s` : ""}`}
+                </div>
+                {thinkingText && (
+                  <div className="mt-3 rounded-xl border border-border/70 bg-muted/40 p-3 text-left">
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span className="font-medium">
+                        {locale === "zh" ? "AI 思考过程（思维链）" : "AI Thinking Process"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setThinkingExpanded((v) => !v)}
+                        className="text-[11px] text-primary hover:underline"
+                      >
+                        {thinkingExpanded
+                          ? (locale === "zh" ? "收起" : "Collapse")
+                          : (locale === "zh" ? "展开完整思考" : "Expand")}
+                      </button>
+                    </div>
+                    <div
+                      ref={thinkingBoxRef}
+                      className={`overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-muted-foreground ${
+                        thinkingExpanded ? "max-h-72" : "max-h-24"
+                      }`}
+                    >
+                      {thinkingText}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <>
@@ -786,12 +942,16 @@ export default function StartPage() {
                   <Settings2 size={15} />{t("selectModels")}
                 </button>
               )}
-              <span className="rc-mode-note">{t(genMode === "ai" ? "genAiDesc" : "genFreeDesc")}</span>
+              <span className="rc-mode-note" aria-live="polite">{canStart ? t(genMode === "ai" ? "genAiDesc" : "genFreeDesc") : startHint}</span>
               <button className="cf-cta" aria-label={t("ctaStart")} title={t("ctaStart")} onClick={onStart} disabled={!canStart || busy}>
                 <Sparkles size={16} />{t("ctaStart")}
               </button>
             </div>
-            {error && <div role="alert" className="cf-err">{error}</div>}
+            {error && <div role="alert" className="cf-err">{error}
+              {retryProject && <Link className="ml-2 underline" href={`/project/${retryProject}/script`}>
+                {locale === "zh" ? "项目已保存，打开项目重试脚本" : "Project saved. Retry the script in this project."}
+              </Link>}
+            </div>}
               </>
             )}
           </div>
@@ -801,6 +961,7 @@ export default function StartPage() {
 
         <div hidden={busy || mobile?.section === "create"}>
           <TemplatesPlaza
+            hasRecent={recent.length > 0}
             mobile={mobile}
             openAccess={() => setAccessOpen(true)}
             onRemix={openRemix}
@@ -821,7 +982,7 @@ export default function StartPage() {
                       </span> : <span className="cf-project-poster"><FileVideo size={16}/></span>}
                       <span className="cf-project-title">{project.name || project.productName || t("untitledProject")}</span>
                     </span>
-                    <span className="cf-stage">{t(stageKeyFor(project.status))}</span>
+                    <span className="cf-stage">{t(stageKeyFor(project.status))}{project.status === "assets" && project.totalShots > 0 ? " " + project.savedShots + "/" + project.totalShots : ""}</span>
                     <time>{formatRelativeTime(project.updatedAt, locale)}</time>
                   </Link>;
                 })}

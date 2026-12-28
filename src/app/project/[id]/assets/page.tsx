@@ -194,6 +194,14 @@ export default function AssetsPage() {
   const [uploadingShot, setUploadingShot] = useState<number | null>(null);
   const router = useRouter();
   const { refreshProjects } = useRecentProjects();
+  const [mediaFilter, setMediaFilter] = useState("all");
+  const filters = [
+    { key: "all", label: locale === "zh" ? "全部" : "All", rows: assets },
+    { key: "missing", label: locale === "zh" ? "待补齐" : "Missing", rows: assets.filter(row => row.status !== "done" && !row.referenceCut?.productImage) },
+    { key: "video", label: locale === "zh" ? "视频" : "Video", rows: assets.filter(row => row.status === "done" && row.isVideo) },
+    { key: "image", label: locale === "zh" ? "图片" : "Images", rows: assets.filter(row => !row.isVideo && (row.status === "done" || row.referenceCut?.productImage)) },
+  ];
+  const visibleRows = filters.find(f => f.key === mediaFilter)?.rows ?? assets;
   const doneCount = assets.filter((a) => a.status === "done").length;
   const isReference = Boolean(assets[0]?.referenceCut);
   const canCompose = assets.length > 0 && assets.every((a) => a.status === "done" || Boolean(a.referenceCut?.productImage));
@@ -1556,9 +1564,19 @@ export default function AssetsPage() {
               )}
             </div>
 
+            <div className="mb-4 flex flex-wrap gap-2">
+              {filters.map(f => <button key={f.key} type="button" aria-pressed={mediaFilter === f.key}
+                onClick={() => setMediaFilter(f.key)} className="rounded-lg border px-3 py-2 text-xs hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground">
+                {f.label} · {f.rows.length}
+              </button>)}
+            </div>
+            {!visibleRows.length && <div className="py-8 text-center text-sm text-muted-foreground">
+              {locale === "zh" ? "当前筛选下没有镜头" : "No matching shots"}
+              <button className="ml-2 underline" onClick={() => setMediaFilter("all")}>{locale === "zh" ? "查看全部" : "Show all"}</button>
+            </div>}
             {/* asset list */}
             <div className="space-y-4">
-              {assets.map((asset) => {
+              {visibleRows.map((asset) => {
                 const typeInfo = shotTypeLabels[asset.type];
                 // per-shot real/AI chip (same classification as the mix meter above)
                 const reality = shotReality({

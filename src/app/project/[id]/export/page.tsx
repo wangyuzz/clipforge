@@ -3,7 +3,7 @@
 import { DUB_LANGUAGES } from "@/lib/tts-voices";
 import { formatVersion } from "@/lib/script-version-label";
 import { useState, useEffect, useRef } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { LuCheck, LuCircleCheck, LuFilm, LuDownload, LuLink2, LuFileText, LuPlus, LuHouse, LuShuffle, LuLoaderCircle, LuSparkles, LuImage, LuLayoutGrid, LuQrCode, LuScanLine, LuLanguages, LuShieldCheck, LuTriangleAlert, LuCircleX, LuClipboardCheck } from "react-icons/lu";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
@@ -60,10 +60,16 @@ interface ScriptInfo {
 }
 
 export default function ExportPage() {
+  const requested = useSearchParams().get("compositionId");
+  return <ExportVersion key={requested} requested={requested} />;
+}
+
+function ExportVersion({ requested }: { requested: string | null }) {
   const t = useT("exportPage");
   const locale = useLocale();
   const { id } = useParams<{ id: string }>();
   const [toast, setToast] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const player = useRef<HTMLVideoElement>(null);
   const [projectName, setProjectName] = useState("");
@@ -344,9 +350,9 @@ export default function ExportPage() {
         }
         const scriptRows = scriptsRes.ok ? await scriptsRes.json() : [];
         const arr = Array.isArray(scriptRows) ? scriptRows : [];
-        const requested = new URLSearchParams(window.location.search).get("compositionId");
         let chosen: Composition | null = null;
-        if (compRes.ok) {
+        if (!compRes.ok) throw new Error("Failed to load compositions");
+        {
           const data = await compRes.json();
           const name = (c: Composition): Composition => {
             const s = arr.find((row: {id: string}) => row.id === c.scriptId);
@@ -372,7 +378,7 @@ export default function ExportPage() {
           }
         }
       } catch {
-        // ignore, fall through to empty state
+        if (!cancelled) setLoadFailed(true);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -380,7 +386,7 @@ export default function ExportPage() {
     return () => {
       cancelled = true;
     };
-  }, [id, locale]);
+  }, [id, locale, requested]);
 
   // once the real composed video is available, HEAD-probe for the file size
   useEffect(() => {
@@ -442,10 +448,16 @@ export default function ExportPage() {
           <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-muted/40 mb-5">
             <LuFilm className="w-8 h-8 text-muted-foreground" />
           </div>
+          {(loadFailed || requested) ? <>
+            <p role="alert" className="mb-4">{locale === "zh" ? "无法加载此成片版本" : "Unable to load this render"}</p>
+            <Button className="mb-3" onClick={() => window.location.reload()}>{locale === "zh" ? "重试" : "Retry"}</Button>
+            {requested && <Link href={`/project/${id}/export`} className="mb-4 underline">{locale === "zh" ? "查看最新成片" : "Open latest render"}</Link>}
+          </> : <>
           <h2 className="text-lg font-semibold mb-2">{t("emptyTitle")}</h2>
           <p className="text-sm text-muted-foreground mb-6">
             {t("emptyDesc", { name: projectName || t("emptyProjectFallback") })}
           </p>
+          </>}
           <div className="flex items-center gap-3">
             <Link href={`/project/${id}/video`}>
               <Button className="brand-gradient text-white">{t("goCompose")}</Button>
@@ -473,72 +485,21 @@ export default function ExportPage() {
 
       {headerBar}
 
-      <main className="mx-auto max-w-3xl px-6 py-10">
-        {/* completion banner */}
-        <div className="text-center mb-8">
-          <div className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/10 mb-4">
-            <LuCircleCheck className="w-8 h-8 text-emerald-500" />
+      <main className="mx-auto max-w-5xl px-4 py-5 sm:px-6">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-lg font-semibold">{locale === "zh" ? "成片导出" : "Export video"}</h1>
+            <p className="mt-1 text-xs text-muted-foreground">{[composition.resolution, composition.aspectRatio, "MP4", fileSize, dateStr].filter(Boolean).join(" · ")}</p>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight mb-1">
-            {t("doneTitleRest")}<span className="brand-gradient-text">{t("doneTitleAccent")}</span>
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {t("doneSubtitle")}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={handleCopyLink}><LuLink2/>{t("copyShareLink")}</Button>
+            <a className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground"
+              href={composition.url + "?download=1"} download={composition.fileName}>
+              <LuDownload/>{locale === "zh" ? "下载原成片" : "Download original"}
+            </a>
+          </div>
         </div>
-
-        {/* video preview (real composed output) */}
-        <Card className="glass-card neon-glow mb-6 overflow-hidden">
-          <CardContent className="p-0">
-            <div className="mx-auto max-w-xs">
-              <div className="relative aspect-[9/16] bg-black flex items-center justify-center">
-                <video
-                  ref={player}
-                  src={composition.url}
-                  controls
-                  playsInline
-                  className="w-full h-full object-contain"
-                />
-              </div>
-            </div>
-
-            {/* video info bar */}
-            <div className="px-5 py-3 border-t border-border/30 flex items-center justify-between">
-              <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                <span>{composition.resolution ?? "1080p"}</span>
-                <span className="w-1 h-1 rounded-full bg-muted-foreground/30" />
-                <span>{composition.aspectRatio ?? "9:16"}</span>
-                {fileSize && (
-                  <>
-                    <span className="w-1 h-1 rounded-full bg-muted-foreground/30" />
-                    <span>{fileSize}</span>
-                  </>
-                )}
-                <span className="w-1 h-1 rounded-full bg-muted-foreground/30" />
-                <span>MP4</span>
-              </div>
-              {dateStr && <span className="text-xs text-muted-foreground">{dateStr}</span>}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* action buttons */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 mb-8">
-          <a href={`${composition.url}?download=1`} aria-label={[t("downloadVideo"), composition.label].filter(Boolean).join(" · ")} download={composition.fileName}>
-            <Button className="brand-gradient text-white h-12 px-8 text-base font-semibold w-full">
-              <LuDownload className="w-[18px] h-[18px] mr-2" />
-              {[t("downloadVideo"), composition?.label].filter(Boolean).join(" · ")}
-            </Button>
-          </a>
-          <Button
-            variant="outline"
-            onClick={handleCopyLink}
-            className="h-11 px-6 text-sm"
-          >
-            <LuLink2 className="w-4 h-4 mr-2" />
-            {t("copyShareLink")}
-          </Button>
-        </div>
+        <PlatformExportPanel projectId={id} compositions={history} compositionId={composition.id} video={player} />
 
         {composition.scriptId && <CaptionRevision key={"captions-" + composition.id} projectId={id} compositionId={composition.id} />}
         <ReviewDelivery key={composition.id} projectId={id} compositionId={composition.id}
@@ -548,36 +509,6 @@ export default function ExportPage() {
             player.current.currentTime = time;
             player.current.scrollIntoView({ block: "center", behavior: "smooth" });
           }} />
-
-        {/* output history: every successful render, newest first — variant-matrix outputs
-            show their combo label so A/B takes stay reachable after leaving the video page */}
-        {history.length > 1 && (
-          <Card className="glass-card mb-6">
-            <CardContent className="p-5">
-              <h3 className="text-sm font-semibold mb-3">🎞 {t("historyTitle", { n: history.length })}</h3>
-              <div className="space-y-1.5">
-                {history.map((h, i) => (
-                  <div key={h.id} className="flex items-center gap-2 text-xs">
-                    <span className="text-muted-foreground/60 shrink-0 tabular-nums">{String(i + 1).padStart(2, "0")}</span>
-                    <span className="truncate flex-1 text-muted-foreground">
-                      {h.label || t("historyUnlabeled")}
-                    </span>
-                    {h.createdAt && (
-                      <span className="text-muted-foreground/60 shrink-0">
-                        {new Date(h.createdAt).toLocaleString(locale === "zh" ? "zh-CN" : "en-US", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                      </span>
-                    )}
-                    {h.url && (
-                      <a href={h.url} target="_blank" rel="noreferrer" className="text-primary underline shrink-0">
-                        {t("historyView")}
-                      </a>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        )}
 
         {/* publish copy (AI-generated title / hashtags / promotional caption) */}
         <Card className="glass-card mb-6">
@@ -673,7 +604,7 @@ export default function ExportPage() {
           </CardContent>
         </Card>
 
-        <PlatformExportPanel key={composition?.id ?? id} projectId={id} compositions={history} initialCompositionId={composition?.id} />
+
 
         {/* advanced tools (collapsed by default): feedback / A/B testing / QC & compliance — keeps the primary download action prominent for casual users */}
         <details className="group rounded-xl border border-border/50 bg-card/30 mb-6">

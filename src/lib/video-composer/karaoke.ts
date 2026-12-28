@@ -29,6 +29,7 @@ export interface KaraokeWord {
 }
 
 export interface KaraokeStyleOpts {
+  position?: "bottom" | "center" | "top";
   fontName?: string; // ASS Fontname; resolved by libass via fontconfig / CoreText / fontsdir
   fontSize?: number;
   /** sung (highlight) colour in ASS &HAABBGGRR format; default yellow */
@@ -220,6 +221,9 @@ export function buildKaraokeAss(lines: KaraokeLine[], opts: KaraokeStyleOpts = {
   const o = { ...DEFAULTS, ...opts };
   // when MarginV is not explicitly set, raise it to the platform's bottom UI safe zone (avoids the shopping-cart button / progress bar covering subtitles)
   if (opts.marginV === undefined) o.marginV = karaokeSafeMarginV(o.playResY);
+  const alignment = opts.position === "top" ? 8 : opts.position === "center" ? 5 : 2;
+  if (alignment === 8) o.marginV = Math.round(o.playResY * 0.08);
+  if (alignment === 5) o.marginV = 0;
   const outline = Math.max(2, Math.round(o.fontSize * 0.07));
   const header = [
     "[Script Info]",
@@ -231,7 +235,7 @@ export function buildKaraokeAss(lines: KaraokeLine[], opts: KaraokeStyleOpts = {
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: K,${o.fontName},${o.fontSize},${o.primaryColour},${o.secondaryColour},${o.outlineColour},&H64000000,1,0,0,0,100,100,0,0,1,${outline},1,2,60,60,${o.marginV},1`,
+    `Style: K,${o.fontName},${o.fontSize},${o.primaryColour},${o.secondaryColour},${o.outlineColour},&H64000000,1,0,0,0,100,100,0,0,1,${outline},1,${alignment},60,60,${o.marginV},1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",

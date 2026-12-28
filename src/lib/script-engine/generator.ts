@@ -294,20 +294,132 @@ function validateScript(raw: Record<string, unknown>, fallbackStyleType: string)
  * capability verdicts ("this model can't write scripts"), not format slips, so they never retry.
  * Exported for reuse by other JSON-shaped call sites (judge panel).
  */
+export interface ScriptStreamProgress {
+  onReasoning?: (delta: string) => void;
+  onContent?: (delta: string) => void;
+  onRetry?: (detail: string) => void;
+}
+
+/**
+ * Consume a streaming chat completion while separating reasoning_content / <think> blocks
+ * from normal output content so UI can display live model thinking without polluting JSON.
+ */
+async function collectStreamCompletion(
+  client: OpenAI,
+  params: Omit<OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming, "stream">,
+  cfg: { baseUrl?: string; apiKey?: string; model?: string },
+  progress: ScriptStreamProgress,
+): Promise<string> {
+  const stream = await withLLMErrors(
+    () => client.chat.completions.create({ ...params, stream: true }),
+    cfg,
+  );
+  let fullContent = "";
+  let inThinkTag = false;
+  let pendingTag = "";
+
+  const emitChunk = (raw: string) => {
+    const text = pendingTag + raw;
+    pendingTag = "";
+    let i = 0;
+    while (i < text.length) {
+      if (!inThinkTag) {
+        const openIdx = text.indexOf("<think>", i);
+        if (openIdx === -1) {
+          // Hold a partial "<think" suffix at chunk boundary so it doesn't leak to content
+          const partial = text.lastIndexOf("<");
+          if (partial >= i && "<think>".startsWith(text.slice(partial))) {
+            const safe = text.slice(i, partial);
+            if (safe) {
+              fullContent += safe;
+              progress.onContent?.(safe);
+            }
+            pendingTag = text.slice(partial);
+            break;
+          }
+          const safe = text.slice(i);
+          if (safe) {
+            fullContent += safe;
+            progress.onContent?.(safe);
+          }
+          break;
+        }
+        const before = text.slice(i, openIdx);
+        if (before) {
+          fullContent += before;
+          progress.onContent?.(before);
+        }
+        inThinkTag = true;
+        i = openIdx + "<think>".length;
+      } else {
+        const closeIdx = text.indexOf("</think>", i);
+        if (closeIdx === -1) {
+          const partial = text.lastIndexOf("<");
+          if (partial >= i && "</think>".startsWith(text.slice(partial))) {
+            const safe = text.slice(i, partial);
+            if (safe) progress.onReasoning?.(safe);
+            pendingTag = text.slice(partial);
+            break;
+          }
+          const safe = text.slice(i);
+          if (safe) progress.onReasoning?.(safe);
+          break;
+        }
+        const thought = text.slice(i, closeIdx);
+        if (thought) progress.onReasoning?.(thought);
+        inThinkTag = false;
+        i = closeIdx + "</think>".length;
+      }
+    }
+  };
+
+  for await (const chunk of stream) {
+    const choice = chunk.choices[0];
+    const delta = choice?.delta as
+      | (OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta & {
+          reasoning_content?: string | null;
+          reasoning?: string | null;
+        })
+      | undefined;
+    if (!delta) continue;
+    const reasoning = delta.reasoning_content ?? delta.reasoning;
+    if (typeof reasoning === "string" && reasoning.length > 0) {
+      progress.onReasoning?.(reasoning);
+    }
+    if (typeof delta.content === "string" && delta.content.length > 0) {
+      emitChunk(delta.content);
+    }
+  }
+  if (pendingTag) {
+    if (inThinkTag) progress.onReasoning?.(pendingTag);
+    else {
+      fullContent += pendingTag;
+      progress.onContent?.(pendingTag);
+    }
+  }
+  return fullContent;
+}
+
 export async function completeWithJsonRetry<T>(
   client: OpenAI,
   params: Omit<OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming, "stream">,
   cfg: { baseUrl?: string; apiKey?: string; model?: string },
   parse: (content: string) => T,
+  progress?: ScriptStreamProgress,
 ): Promise<T> {
   let messages = params.messages;
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await withLLMErrors(
-      () => client.chat.completions.create({ ...params, messages }),
-      cfg,
-    );
-    const content = response.choices[0]?.message?.content;
+    let content: string | null | undefined;
+    if (progress) {
+      content = await collectStreamCompletion(client, { ...params, messages }, cfg, progress);
+    } else {
+      const response = await withLLMErrors(
+        () => client.chat.completions.create({ ...params, messages }),
+        cfg,
+      );
+      content = response.choices[0]?.message?.content;
+    }
     if (!content) throw new Error("LLM 未返回有效内容");
     try {
       return parse(content);
@@ -316,6 +428,7 @@ export async function completeWithJsonRetry<T>(
       lastErr = err;
       if (attempt === 0) {
         const detail = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+        progress?.onRetry?.(detail);
         messages = [
           ...messages,
           { role: "assistant", content },
@@ -335,7 +448,10 @@ export async function completeWithJsonRetry<T>(
  * @param input - Script generation input parameters
  * @returns Array of generated scripts
  */
-export async function generateScript(input: ScriptInput): Promise<GeneratedScript[]> {
+export async function generateScript(
+  input: ScriptInput,
+  progress?: ScriptStreamProgress,
+): Promise<GeneratedScript[]> {
   const client = createClient(input.llmConfig);
   const userPrompt = buildBatchPrompt(input, batchCountFor(input.llmConfig.baseUrl));
 
@@ -357,6 +473,7 @@ export async function generateScript(input: ScriptInput): Promise<GeneratedScrip
     },
     input.llmConfig,
     (content) => parseScriptResponse(content, input.styleType),
+    progress,
   );
 }
 
@@ -372,7 +489,10 @@ export interface TopicScriptGenInput extends TopicScriptInput {
  * @param input - Topic + LLM config
  * @returns Array of generated scripts (includes stockKeywords, ready to feed directly into stock-fill for media matching)
  */
-export async function generateTopicScript(input: TopicScriptGenInput): Promise<GeneratedScript[]> {
+export async function generateTopicScript(
+  input: TopicScriptGenInput,
+  progress?: ScriptStreamProgress,
+): Promise<GeneratedScript[]> {
   const client = createClient(input.llmConfig);
   const userPrompt = buildTopicBatchPrompt(input, batchCountFor(input.llmConfig.baseUrl, input.count ?? 3));
 
@@ -392,6 +512,7 @@ export async function generateTopicScript(input: TopicScriptGenInput): Promise<G
     },
     input.llmConfig,
     (content) => parseScriptResponse(content, "custom"),
+    progress,
   );
 }
 

@@ -104,7 +104,7 @@ export async function PATCH(
       if (target && !target.selected) {
         tx.update(projects).set({
           status: target.shots?.[0]?.referenceCut ? "assets" : "scripting", updatedAt: new Date(),
-        }).where(and(eq(projects.id, id), inArray(projects.status, ["draft", "scripting", "assets"]))).run();
+        }).where(and(eq(projects.id, id), inArray(projects.status, ["draft", "scripting", "assets", "done", "video"]))).run();
       }
       tx.update(scripts).set({ selected: false }).where(eq(scripts.projectId, id)).run();
       tx.update(scripts).set({ selected: true }).where(eq(scripts.id, selectedId)).run();

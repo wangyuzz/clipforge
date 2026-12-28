@@ -4,7 +4,7 @@ import type { NamespaceMessages } from "../config";
 export const exportPage: NamespaceMessages = {
   zh: {
     framingIntro: "选择成片版本、调整构图，再导出到所选平台。全部在本地处理，无需调用模型。",
-    framingSource: "导出成片版本（预览和批量导出使用同一版）",
+    framingSource: "成片版本",
     framingMode: "画面适配方式",
     framingMode_blur: "模糊背景 · 完整保留",
     framingMode_fit: "黑边留白 · 完整保留",
@@ -35,7 +35,7 @@ export const exportPage: NamespaceMessages = {
     // toast / 复制
     copied: "已复制",
     copyFailed: "复制失败",
-    linkCopied: "链接已复制到剪贴板",
+    linkCopied: "已复制本机链接，仅在本次运行期间有效",
     copyLinkFailed: "复制失败，请手动复制",
     // 加载态
     loadingComposition: "正在加载成片...",
@@ -55,7 +55,7 @@ export const exportPage: NamespaceMessages = {
     historyTitle: "历史成片（{n} 条）",
     historyUnlabeled: "常规合成",
     historyView: "播放",
-    copyShareLink: "复制视频链接",
+    copyShareLink: "复制本机链接",
     // 发布文案
     publishTitle: "发布文案",
     publishGenerating: "生成中...",
@@ -232,7 +232,7 @@ export const exportPage: NamespaceMessages = {
     historyTitle: "Output history ({n})",
     historyUnlabeled: "Regular render",
     historyView: "Play",
-    copyShareLink: "Copy video link",
+    copyShareLink: "Copy local link",
     publishTitle: "Publishing copy",
     publishGenerating: "Generating...",
     publishRegenerate: "Regenerate",

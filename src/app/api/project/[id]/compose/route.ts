@@ -45,6 +45,8 @@ type ComposeRequestBody = {
   freeTts?: { enabled?: boolean; voice?: string; rate?: string };
   renderPreset?: unknown;
   captionPreset?: unknown;
+  subtitlePosition?: unknown;
+  transitions?: unknown;
   resolution?: "720p" | "1080p" | string;
   aspectRatio?: "9:16" | "16:9" | "1:1" | string;
   aigcBadge?: boolean;
@@ -76,6 +78,7 @@ export async function GET(
     const db = getDb();
     // 可选 ?compositionId：精确取某一次合成（A/B 多变体顺序重渲时按 id 轮询，避免 GET 返回 latest 的竞态串号）
     const compositionId = req.nextUrl.searchParams.get("compositionId");
+    const scriptId = req.nextUrl.searchParams.get("scriptId");
     const rows = compositionId
       ? await db
           .select()
@@ -85,7 +88,7 @@ export async function GET(
       : await db
           .select()
           .from(compositions)
-          .where(eq(compositions.projectId, id))
+          .where(and(eq(compositions.projectId, id), scriptId ? eq(compositions.scriptId, scriptId) : undefined))
           .orderBy(desc(compositions.createdAt))
           .limit(1);
     if (rows.length === 0) {
@@ -171,6 +174,16 @@ export async function POST(
       return NextResponse.json({ error: "尚未生成脚本，无法合成" }, { status: 400 });
     }
     let shots = selected.shots as Shot[];
+    // The engine reads the transition on the incoming shot. Reference cuts keep exact timing.
+    const transitions = body.transitions;
+    if (transitions && typeof transitions === "object" && !Array.isArray(transitions)) {
+      shots = shots.map((shot, index) => {
+        const mode = (transitions as Record<string, unknown>)[shot.shotId];
+        if (!index || shot.referenceCut || (mode !== "direct_concat" && mode !== "ffmpeg_fade")) return shot;
+        return { ...shot, transition: mode };
+      });
+    }
+    const subtitlePosition = body.subtitlePosition === "center" || body.subtitlePosition === "top" ? body.subtitlePosition : "bottom";
     // Variant-matrix voiceover overrides for hook A/B: applied in memory
     // for this render only — the stored script stays untouched, so each variant compose can
     // carry a different hook copy without mutating the project.
@@ -291,10 +304,8 @@ export async function POST(
       crf: profile.crf,
     };
 
-    // AIGC explicit badge (default ON): burned "内容由 AI 生成" corner label over the opening >=2s.
-    // 2026-07 platform rules require a visible AI mark (AI-synthesized audio alone also counts);
-    // opt out with body.aigcBadge=false — the release gate then reports the compliance risk.
-    const aigcBadge = body.aigcBadge !== false;
+    // AIGC explicit badge: disabled by default; callers can still opt in explicitly with body.aigcBadge=true.
+    const aigcBadge = body.aigcBadge === true;
 
     // Variant label (variant-matrix batch renders): surfaces on the export page's output list
     const label = typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 60) : undefined;
@@ -498,7 +509,7 @@ export async function POST(
         subtitleTexts.length > 0
           ? {
               texts: subtitleTexts,
-              position: "bottom",
+              position: subtitlePosition,
               ...captionPresetOverrides(captionPreset),
               ...(project.templateId === SAAS_TEMPLATE_ID && { bottomInset: 0.09, fontSizeRatio: 0.033 }),
               ...(project.templateId === PODCAST_TEMPLATE_ID && { bottomInset: 0.1, fontSizeRatio: 0.055 }),
@@ -514,7 +525,7 @@ export async function POST(
     if (useAss || (wantKaraoke && karaokeLines.length > 0)) {
       const ass = useAss
         ? buildFallbackAss(config, wantKaraoke ? karaokeLines : undefined)
-        : buildKaraokeAss(karaokeLines, { fontName: resolveChineseFontFamily() });
+        : buildKaraokeAss(karaokeLines, { fontName: resolveChineseFontFamily(), position: subtitlePosition });
       const assDir = join(getDataDir(), "output", id);
       await mkdir(assDir, { recursive: true });
       const assPath = join(assDir, `karaoke_${comp.id}.ass`);

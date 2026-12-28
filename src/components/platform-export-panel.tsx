@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { LuDownload, LuLoaderCircle, LuSmartphone } from "react-icons/lu";
+import { useRouter } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useLocale, useT } from "@/lib/i18n";
@@ -19,10 +20,10 @@ type Result = { status: "running" | "done" | "error"; url?: string; error?: stri
 const platformKeys = Object.keys(PLATFORM_SPECS);
 const nameKeys: Record<string, string> = { douyin: "platformDouyin", kuaishou: "platformKuaishou", xiaohongshu: "platformXiaohongshu", shipinhao: "platformShipinhao", tiktok: "platformTiktok", reels: "platformReels", shorts: "platformShorts" };
 
-export function PlatformExportPanel({ projectId, compositions, initialCompositionId }: { projectId: string; compositions: ExportComposition[]; initialCompositionId?: string }) {
+export function PlatformExportPanel({ projectId, compositions, compositionId, video }: { projectId: string; compositions: ExportComposition[]; compositionId: string; video: RefObject<HTMLVideoElement | null> }) {
   const t = useT("exportPage");
   const locale = useLocale();
-  const [compositionId, setCompositionId] = useState(initialCompositionId ?? compositions[0]?.id ?? "");
+  const router = useRouter();
   const source = compositions.find((item) => item.id === compositionId);
   const [framing, setFraming] = useState<VideoFraming>({ ...DEFAULT_VIDEO_FRAMING });
   const [selected, setSelected] = useState<string[]>(platformKeys);
@@ -39,7 +40,6 @@ export function PlatformExportPanel({ projectId, compositions, initialCompositio
   const [busy, setBusy] = useState<"preview" | "export" | null>(null);
   const [message, setMessage] = useState<null | { kind: "progress"; done: number; total: number } | { kind: "cancelled" } | { kind: "error"; text: string }>(null);
   const controller = useRef<AbortController | null>(null);
-  const video = useRef<HTMLVideoElement | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
 
   const reset = () => { setPreview(null); setResults({}); setMessage(null); };
@@ -103,7 +103,7 @@ export function PlatformExportPanel({ projectId, compositions, initialCompositio
       <fieldset disabled={busy !== null} className="space-y-4 disabled:opacity-70">
         <label className="block text-sm space-y-1.5">
           <span>{t("framingSource")}</span>
-          <select className="w-full min-h-11 rounded-md border border-border bg-background px-3" value={compositionId} onChange={(event) => { reset(); setSourceRatio(0); setCompositionId(event.target.value); }}>
+          <select className="w-full min-h-11 rounded-md border border-border bg-background px-3" value={compositionId} onChange={event => router.push(`/project/${projectId}/export?compositionId=${encodeURIComponent(event.target.value)}`)}>
             {compositions.map((item, index) => <option key={item.id} value={item.id}>{index + 1}. {item.label || t("historyUnlabeled")} · {item.createdAt ? new Date(item.createdAt).toLocaleString(locale === "en" ? "en-US" : "zh-CN") : item.id}</option>)}
           </select>
         </label>
@@ -174,10 +174,15 @@ export function PlatformExportPanel({ projectId, compositions, initialCompositio
           </div>
         </div>
       </fieldset>
-      <div className="flex flex-wrap gap-2 items-center">
-        <Button variant="outline" disabled={busy !== null || selected.length === 0 || !source?.url} className="min-h-11" onClick={() => void exportPlatforms(selected)}><LuDownload aria-hidden="true" className="size-4" />{t("framingExportSelected", { count: selected.length })}</Button>
+      {(busy || messageText) && <div className="flex flex-wrap items-center gap-2">
         {busy && <Button variant="outline" className="min-h-11" onClick={() => controller.current?.abort()}>{t("framingCancel")}</Button>}
         <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{busy && <LuLoaderCircle aria-hidden="true" className="inline size-4 mr-1 animate-spin" />}{messageText || (busy === "export" ? t("batchExporting") : busy === "preview" ? t("framingPreviewLoading") : "")}</p>
+      </div>}
+      <details className="group border-t pt-3">
+        <summary className="cursor-pointer text-sm font-medium">{zh ? "批量导出" : "Batch export"} · {selected.length} / {platformKeys.length}</summary>
+      <div className="my-3 flex flex-wrap gap-2 items-center">
+        <Button variant="outline" disabled={busy !== null || selected.length === 0 || !source?.url} className="min-h-11" onClick={() => void exportPlatforms(selected)}><LuDownload aria-hidden="true" className="size-4" />{t("framingExportSelected", { count: selected.length })}</Button>
+
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         {platformKeys.map((key) => {
@@ -192,6 +197,7 @@ export function PlatformExportPanel({ projectId, compositions, initialCompositio
           </div>;
         })}
       </div>
+      </details>
     </CardContent>
   </Card>;
 }

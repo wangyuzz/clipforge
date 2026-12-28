@@ -1,6 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { toAssTime, assEscapeText, splitKaraokeUnits, buildKaraokeAss } from "@/lib/video-composer/karaoke";
 
+it.each([["top", 8, 80], ["center", 5, 0], ["bottom", 2, 160]] as const)(
+  "uses the %s caption position in the exported ASS track",
+  (position, alignment, margin) => {
+    const text = buildKaraokeAss([], { playResY: 1000, marginV: 160, position });
+    expect(text).toContain(`,${alignment},60,60,${margin},1`);
+  },
+);
+
 describe("toAssTime", () => {
   it("秒 → H:MM:SS.cc", () => {
     expect(toAssTime(0)).toBe("0:00:00.00");

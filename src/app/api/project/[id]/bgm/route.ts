@@ -31,7 +31,7 @@ export async function POST(
 
     const dir = join(getDataDir(), "uploads", id);
     await mkdir(dir, { recursive: true });
-    const fileName = `bgm.${ext}`;
+    const fileName = `bgm.${crypto.randomUUID()}.${ALLOWED_EXT.includes(ext) ? ext : "mp3"}`;
     await writeFile(join(dir, fileName), Buffer.from(await file.arrayBuffer()));
 
     return NextResponse.json({ success: true, path: `/api/files/${id}/${fileName}`, name: file.name });

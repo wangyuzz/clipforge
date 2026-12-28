@@ -29,3 +29,13 @@ it("rejects invalid keys/JSON without damaging saved settings", () => {
   storage.removeItem(key);
   expect(storage.getItem(key)).toBeNull();
 });
+it("persists draft and render-draft stores without Unknown settings key", () => {
+  const first = createSettingsStorage(directory);
+  for (const key of ["clipforge-drafts-v1", "daihuo-jianshou-render-drafts"]) {
+    first.setItem(key, JSON.stringify({ state: { ok: key }, version: 0 }));
+  }
+  const second = createSettingsStorage(directory);
+  for (const key of ["clipforge-drafts-v1", "daihuo-jianshou-render-drafts"]) {
+    expect(JSON.parse(second.getItem(key)).state.ok).toBe(key);
+  }
+});

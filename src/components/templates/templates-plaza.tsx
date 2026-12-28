@@ -62,16 +62,17 @@ interface TemplatesPlazaProps {
   mobile: MobileStudio | null;
   openAccess: () => void;
   onRemix: (template: InspirationTemplate) => void;
+  hasRecent?: boolean;
   recentProjects: React.ReactNode;
   trends: React.ReactNode;
 }
 
-export function TemplatesPlaza({ mobile, openAccess, onRemix, recentProjects, trends }: TemplatesPlazaProps) {
+export function TemplatesPlaza({ mobile, openAccess, onRemix, recentProjects, trends, hasRecent }: TemplatesPlazaProps) {
   const t = useT("templates");
   const start = useT("start");
   const locale = useLocale();
-  const [tab, setTab] = useState<GalleryTab>("templates");
-  const currentTab = tab === "trends" && !trends ? "templates" : tab;
+  const [tab, setTab] = useState<GalleryTab | null>(null);
+  const currentTab = tab === "trends" && !trends ? "templates" : tab ?? (!mobile && hasRecent ? "recent" : "templates");
   const showGallery = currentTab === "templates" || currentTab === "favorites";
   const [deleteError, setDeleteError] = useState(false);
   const [templates, setTemplates] = useState<InspirationTemplate[]>([

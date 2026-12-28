@@ -160,114 +160,186 @@ export async function POST(req: NextRequest) {
     return apiError(req, "请配置 LLM 参数（baseUrl、apiKey、model）", "Please configure the LLM parameters (baseUrl, apiKey, model)");
   }
 
-  try {
+  const projectId = body.projectId;
+  if (projectId) {
+    const db = getDb();
+    const proj = await db
+      .select({ contentType: projects.contentType })
+      .from(projects)
+      .where(eq(projects.id, projectId));
+    if (proj.length > 0 && proj[0].contentType === "topic") {
+      return NextResponse.json(
+        { error: errText(req, "该项目是一句话主题项目，请勿用带货脚本覆盖", "This project is a one-sentence topic project — do not overwrite it with a commerce script"), projectId },
+        { status: 409 },
+      );
+    }
+  }
+
+  const runCore = async (
+    emit?: (event: Record<string, unknown>) => void,
+  ): Promise<{ scripts: Awaited<ReturnType<typeof generateScript>>; analysis: unknown }> => {
     // Product image analysis: convert local paths to base64 before passing to the vision model
     let analysis = body.productAnalysis;
     if (!analysis && productImages?.length > 0 && llmConfig) {
+      emit?.({ type: "status", stage: "analyzing" });
       try {
         const imageUrls = await Promise.all(
-          (productImages as string[]).map(imagePathToBase64)
+          (productImages as string[]).map(imagePathToBase64),
         );
         analysis = await analyzeProduct(imageUrls, llmConfig);
       } catch (e) {
-        // Image analysis failure should not block script generation
         console.warn("商品图片分析失败（已跳过）:", e);
       }
     }
 
-    // Data flywheel (read side): pull the creator's real conversion feedback for this category.
-    // Used two ways: (1) bias smart-recommend ("auto") mode toward the top-converting style,
-    // (2) inject an advisory hint into the prompt so generated variants lean toward what sells.
     const insights = useInsights ? await loadInsights(category) : { hint: "", topStyle: null };
     if (useInsights && isAutoStyle && insights.topStyle) {
       styleType = normalizeStyle(insights.topStyle);
     }
 
-    // Generate script (category/styleType/duration already normalized above)
-    const scripts = await generateScript({
-      productName,
-      category,
-      productDescription,
-      productAnalysis: analysis,
-      styleType,
-      targetDuration: duration,
-      videoMode: body.videoMode,
-      priceRange: body.priceRange,
-      platforms: body.platforms,
-      usageAdvantage: body.usageAdvantage,
-      targetAudience: body.targetAudience,
-      referenceStructure: body.referenceStructure,
-      // ad-template creative direction (look + per-shot-type camera plan) and any other
-      // caller-supplied requirements — buildUserPrompt already injects this field
-      customRequirements: typeof body.customRequirements === "string" ? body.customRequirements.slice(0, 2000) : undefined,
-      performanceHint: insights.hint,
-      // anti-homogenization: batch rotation pins a different opening hook mechanism per video (validated against the pattern library)
-      preferredHookId:
-        typeof body.preferredHookId === "string" && HOOK_PATTERNS.some((p) => p.id === body.preferredHookId)
-          ? body.preferredHookId
-          : undefined,
-      llmConfig,
-    });
+    emit?.({ type: "status", stage: "thinking" });
+    let chars = 0;
+    let lastSentChars = 0;
+    let shots = 0;
+    let seenWriting = false;
+    let contentBuf = "";
 
-    // Persist: write generated scripts to the scripts table so the script/assets pages can read them by projectId
+    const scripts = await generateScript(
+      {
+        productName,
+        category,
+        productDescription,
+        productAnalysis: analysis,
+        styleType,
+        targetDuration: duration,
+        videoMode: body.videoMode,
+        priceRange: body.priceRange,
+        platforms: body.platforms,
+        usageAdvantage: body.usageAdvantage,
+        targetAudience: body.targetAudience,
+        referenceStructure: body.referenceStructure,
+        customRequirements: typeof body.customRequirements === "string" ? body.customRequirements.slice(0, 2000) : undefined,
+        performanceHint: insights.hint,
+        preferredHookId:
+          typeof body.preferredHookId === "string" && HOOK_PATTERNS.some((p) => p.id === body.preferredHookId)
+            ? body.preferredHookId
+            : undefined,
+        llmConfig,
+      },
+      emit
+        ? {
+            onReasoning: (delta) => emit({ type: "reasoning", delta }),
+            onContent: (delta) => {
+              if (!seenWriting) {
+                seenWriting = true;
+                emit({ type: "status", stage: "writing" });
+              }
+              chars += delta.length;
+              contentBuf += delta;
+              const matched = contentBuf.match(/"shotId"\s*:/g)?.length ?? 0;
+              if (matched > shots || chars - lastSentChars >= 80) {
+                shots = Math.max(shots, matched);
+                lastSentChars = chars;
+                emit({ type: "progress", chars, shots });
+              }
+            },
+            onRetry: () => {
+              chars = 0;
+              lastSentChars = 0;
+              shots = 0;
+              contentBuf = "";
+              seenWriting = false;
+              emit({ type: "status", stage: "retrying" });
+            },
+          }
+        : undefined,
+    );
+
     let savedScripts = scripts;
-    const projectId = body.projectId;
     if (projectId) {
+      emit?.({ type: "status", stage: "saving" });
       const db = getDb();
-      // Refuse to overwrite a one-liner topic project with a commerce script (contentType mismatch — would delete its topic scripts)
-      const proj = await db
-        .select({ contentType: projects.contentType })
-        .from(projects)
+      const rows = appendScriptVariants(
+        projectId,
+        scripts.map((s) => ({
+          styleType: (VALID_SCRIPT_STYLE.has(s.styleType) ? s.styleType : "custom") as
+            | "pain_point" | "scene" | "comparison" | "story"
+            | "drama" | "reversal" | "interview" | "unboxing" | "product_pov" | "talking_head"
+            | "custom",
+          title: s.title,
+          totalDuration: s.totalDuration,
+          shots: s.shots,
+          ...(s.characters?.length && { characters: s.characters }),
+        })),
+      );
+      savedScripts = rows.map((r) => ({
+        id: r.id,
+        title: r.title ?? "",
+        styleType: r.styleType,
+        totalDuration: r.totalDuration ?? 0,
+        shots: r.shots ?? [],
+        selected: r.selected ?? false,
+      })) as typeof scripts;
+      await db
+        .update(projects)
+        .set({ status: "scripting", ...(analysis && { productAnalysis: analysis }), updatedAt: new Date() })
         .where(eq(projects.id, projectId));
-      if (proj.length > 0 && proj[0].contentType === "topic") {
-        return NextResponse.json(
-          { error: errText(req, "该项目是一句话主题项目，请勿用带货脚本覆盖", "This project is a one-sentence topic project — do not overwrite it with a commerce script"), projectId },
-          { status: 409 }
-        );
-      }
-      try {
-        // Regeneration appends a new version so existing assets and in-flight tasks keep their owners.
-        const rows = appendScriptVariants(projectId, scripts.map((s) => ({
-              styleType: (VALID_SCRIPT_STYLE.has(s.styleType) ? s.styleType : "custom") as
-                | "pain_point" | "scene" | "comparison" | "story"
-                | "drama" | "reversal" | "interview" | "unboxing" | "product_pov" | "talking_head"
-                | "custom",
-              title: s.title,
-              totalDuration: s.totalDuration,
-              shots: s.shots,
-              // dialogue-script cast (drama style) — read back at compose time for multi-voice TTS
-              ...(s.characters?.length && { characters: s.characters }),
-            })));
-        savedScripts = rows.map((r) => ({
-          id: r.id,
-          title: r.title ?? "",
-          styleType: r.styleType,
-          totalDuration: r.totalDuration ?? 0,
-          shots: r.shots ?? [],
-          selected: r.selected ?? false,
-        })) as typeof scripts;
-        // Sync project status and analysis result
-        await db
-          .update(projects)
-          .set({ status: "scripting", ...(analysis && { productAnalysis: analysis }), updatedAt: new Date() })
-          .where(eq(projects.id, projectId));
-      } catch (e) {
-        // DB write failure must surface as an error — returning 200 would let the frontend navigate away thinking it succeeded, then read empty scripts from the DB (which may already have had their old scripts deleted)
-        console.error("脚本落库失败:", e);
-        return NextResponse.json({ error: errText(req, "脚本落库失败，请重试", "Failed to save scripts to the database, please try again"), projectId }, { status: 500 });
-      }
     }
 
-    return NextResponse.json({ scripts: savedScripts, analysis });
+    return { scripts: savedScripts, analysis };
+  };
+
+  if (body.stream === true) {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (payload: Record<string, unknown>) => {
+          try {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+          } catch {
+            /* client disconnected */
+          }
+        };
+        try {
+          const result = await runCore(send);
+          send({ type: "done", ...result, ...(projectId ? { projectId } : {}) });
+        } catch (error) {
+          console.error("脚本生成失败:", error);
+          const { zh, en } = llmErrorPair(error);
+          send({
+            type: "error",
+            error: errText(req, `脚本生成失败: ${zh}`, `Script generation failed: ${en}`),
+            ...(projectId ? { projectId } : {}),
+          });
+        } finally {
+          try {
+            controller.close();
+          } catch {
+            /* already closed */
+          }
+        }
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      },
+    });
+  }
+
+  try {
+    const result = await runCore();
+    return NextResponse.json(result);
   } catch (error) {
     console.error("脚本生成失败:", error);
-    // LLM failures carry an actionable bilingual message (bad key / dead free endpoint / rate limit)
     const { zh, en } = llmErrorPair(error);
     return apiError(
       req,
       `脚本生成失败: ${zh}`,
       `Script generation failed: ${en}`,
-      500
+      500,
     );
   }
 }

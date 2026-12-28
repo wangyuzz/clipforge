@@ -1,7 +1,10 @@
 const fs = require("fs");
 const path = require("path");
 
-const KEYS = new Set(["settings", "brand", "characters", "products", "templates"].map((key) => `daihuo-jianshou-${key}`));
+const KEYS = new Set([
+  ...["settings", "brand", "characters", "products", "templates", "render-drafts"].map((key) => `daihuo-jianshou-${key}`),
+  "clipforge-drafts-v1",
+]);
 
 /** One atomic JSON file per store, independent of the server's ephemeral port. */
 function createSettingsStorage(directory) {

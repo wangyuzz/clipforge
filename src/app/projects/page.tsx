@@ -17,6 +17,8 @@ interface ProjectRow {
   productName: string | null;
   productImages?: string[] | null;
   status: string;
+  savedShots: number;
+  totalShots: number;
   updatedAt: string | null;
 }
 
@@ -199,7 +201,7 @@ export default function ProjectsPage() {
                   return (
                     <Card key={w.id} className="glass-card card-hover group overflow-hidden">
                       <CardContent className="p-0">
-                        <Link href={`/project/${w.projectId}/export`} className="block">
+                        <Link href={`/project/${w.projectId}/export?compositionId=${encodeURIComponent(w.id)}`} className="block">
                           <div className="relative aspect-[3/4] bg-muted/30">
                             {w.thumbnailUrl ? (
                               // eslint-disable-next-line @next/next/no-img-element -- local file server, next/image adds nothing
@@ -289,7 +291,13 @@ export default function ProjectsPage() {
                         </p>
                       </div>
                     </Link>
-                    <div className="flex justify-end px-2 pb-2">
+                    <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-xs">
+                      {p.totalShots > 0 && <Link className="rounded-md bg-muted px-2 py-2 hover:underline" href={`/project/${p.id}/assets`}>
+                        {locale === "zh" ? "素材" : "Media"} {p.savedShots}/{p.totalShots}
+                      </Link>}
+                      {(p.status === "done" || p.status === "video" || p.status === "composing" || (p.totalShots > 0 && p.savedShots === p.totalShots)) &&
+                        <Link className="rounded-md border px-2 py-2 hover:bg-muted" href={`/project/${p.id}/video`}>{locale === "zh" ? "合成设置" : "Render settings"}</Link>}
+                      <div className="flex-1" />
                       <button
                         type="button"
                         onClick={() => handleDelete(p)}

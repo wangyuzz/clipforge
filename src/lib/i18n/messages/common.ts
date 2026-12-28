@@ -42,7 +42,7 @@ export const common: NamespaceMessages = {
     // 项目四步流程（ProjectStepper 组件使用）
     stepScript: "脚本",
     stepAssets: "素材",
-    stepVideo: "视频",
+    stepVideo: "合成",
     stepExport: "导出",
     // 项目状态
     statusDraft: "草稿",
@@ -117,7 +117,7 @@ export const common: NamespaceMessages = {
     // Project four-step pipeline (used by the ProjectStepper component)
     stepScript: "Script",
     stepAssets: "Assets",
-    stepVideo: "Video",
+    stepVideo: "Render",
     stepExport: "Export",
     statusDraft: "Draft",
     statusScripting: "Scripting",

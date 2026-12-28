@@ -85,6 +85,114 @@ export async function POST(req: NextRequest) {
     projectId = created.id;
   }
 
+  const persistTopicScripts = async (generated: Awaited<ReturnType<typeof generateTopicScript>>) => {
+    const rows = appendScriptVariants(
+      projectId,
+      generated.map((s) => ({
+        styleType: "custom" as const, // topic videos always use custom style type
+        title: s.title,
+        totalDuration: s.totalDuration,
+        shots: s.shots,
+      })),
+    );
+    const saved = rows.map((r) => ({
+      id: r.id,
+      title: r.title ?? "",
+      styleType: r.styleType,
+      totalDuration: r.totalDuration ?? 0,
+      shots: r.shots ?? [],
+      selected: r.selected ?? false,
+    }));
+    await db
+      .update(projects)
+      .set({ status: "scripting", contentType: "topic", topic, updatedAt: new Date() })
+      .where(eq(projects.id, projectId));
+    return saved;
+  };
+
+  if (body.stream === true) {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (payload: Record<string, unknown>) => {
+          try {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+          } catch {
+            /* client disconnected */
+          }
+        };
+        try {
+          send({ type: "status", stage: "thinking", projectId });
+          let chars = 0;
+          let lastSentChars = 0;
+          let shots = 0;
+          let seenWriting = false;
+          let contentBuf = "";
+          const generated = await generateTopicScript(
+            {
+              topic,
+              narrationStyle,
+              targetDuration,
+              count,
+              platforms,
+              llmConfig: llmConfig as { baseUrl: string; apiKey: string; model: string },
+            },
+            {
+              onReasoning: (delta) => {
+                send({ type: "reasoning", delta });
+              },
+              onContent: (delta) => {
+                if (!seenWriting) {
+                  seenWriting = true;
+                  send({ type: "status", stage: "writing", projectId });
+                }
+                chars += delta.length;
+                contentBuf += delta;
+                const matched = contentBuf.match(/"shotId"\s*:/g)?.length ?? 0;
+                if (matched > shots || chars - lastSentChars >= 80) {
+                  shots = Math.max(shots, matched);
+                  lastSentChars = chars;
+                  send({ type: "progress", chars, shots });
+                }
+              },
+              onRetry: () => {
+                chars = 0;
+                lastSentChars = 0;
+                shots = 0;
+                contentBuf = "";
+                seenWriting = false;
+                send({ type: "status", stage: "retrying", projectId });
+              },
+            },
+          );
+          send({ type: "status", stage: "saving", projectId });
+          const savedScripts = await persistTopicScripts(generated);
+          send({ type: "done", projectId, scripts: savedScripts });
+        } catch (error) {
+          const { zh, en } = llmErrorPair(error);
+          send({
+            type: "error",
+            error: errText(req, `脚本生成失败: ${zh}`, `Script generation failed: ${en}`),
+            projectId,
+          });
+        } finally {
+          try {
+            controller.close();
+          } catch {
+            /* already closed */
+          }
+        }
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      },
+    });
+  }
+
   // generate scripts
   let generated;
   try {
@@ -104,26 +212,9 @@ export async function POST(req: NextRequest) {
   }
 
   // Append a new set of variants and select its first script.
-  let savedScripts = generated;
+  let savedScripts;
   try {
-    const rows = appendScriptVariants(projectId, generated.map((s) => ({
-          styleType: "custom" as const, // topic videos always use custom style type
-          title: s.title,
-          totalDuration: s.totalDuration,
-          shots: s.shots,
-        })));
-    savedScripts = rows.map((r) => ({
-      id: r.id,
-      title: r.title ?? "",
-      styleType: r.styleType,
-      totalDuration: r.totalDuration ?? 0,
-      shots: r.shots ?? [],
-      selected: r.selected ?? false,
-    })) as typeof generated;
-    await db
-      .update(projects)
-      .set({ status: "scripting", contentType: "topic", topic, updatedAt: new Date() })
-      .where(eq(projects.id, projectId));
+    savedScripts = await persistTopicScripts(generated);
   } catch (e) {
     // DB persistence failure must return an error, never fall back to 200 — the frontend would navigate as if successful but find empty scripts (old scripts may already be deleted = data loss)
     console.error("topic script DB persistence failed:", e);

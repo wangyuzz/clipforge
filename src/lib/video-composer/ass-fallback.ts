@@ -27,6 +27,7 @@ export function buildFallbackAss(config: ComposeConfig, karaoke?: KaraokeLine[])
   const size = config.subtitle?.fontSize ?? Math.round(width * (config.subtitle?.fontSizeRatio ?? .05));
   const bottom = config.productCard ? CAPTION_SAFE_BOTTOM_RATIO : config.subtitle?.bottomInset ?? CAPTION_SAFE_BOTTOM_RATIO_NOCARD;
   const header = buildKaraokeAss(karaoke ?? [], {
+    position: config.subtitle?.position,
     fontName: resolveChineseFontFamily(), fontSize: size, playResX: width, playResY: height, marginV: Math.round(height * bottom),
   });
   const events: string[] = [];

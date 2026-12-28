@@ -2,21 +2,22 @@
 
 import { useRecentProjects } from "@/components/recent-projects";
 import { formatVersion } from "@/lib/script-version-label";
-import { useState, useEffect, useRef, useMemo } from "react";
-import { useParams } from "next/navigation";
-import { LuArrowLeft, LuPlay, LuChevronDown, LuArrowRight, LuLoaderCircle } from "react-icons/lu";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { LuArrowLeft, LuPlay, LuArrowRight, LuLoaderCircle } from "react-icons/lu";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import { PODCAST_TEMPLATE_ID, SAAS_TEMPLATE_ID } from "@/lib/examples";
 import { NarrationControl } from "@/components/narration-control";
 import { narrationIssue, narrationRequest } from "@/lib/randian-narration";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { readRenderDraft, saveRenderDraft, type ComposeConfig, type Cut } from "@/lib/render-draft";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { useT, useLocale } from "@/lib/i18n";
-import { RENDER_PRESETS, DEFAULT_RENDER_PRESET, type RenderPreset } from "@/lib/compose-presets";
+import { RENDER_PRESETS, DEFAULT_RENDER_PRESET } from "@/lib/compose-presets";
 import { BUILTIN_STYLE_PACKS, parseStylePack, serializeStylePack, STYLE_PACK_FORMAT, type StylePack } from "@/lib/style-packs";
 import { decodeStoredAdTemplate, adTemplateStorageKey, adTemplateAppliedKey } from "@/lib/ad-templates";
 import { buildHookVariants } from "@/lib/script-engine/hook-variants";
@@ -38,32 +39,7 @@ interface VideoClipItem {
   type: Shot["type"];
   duration: number;
   voiceover: string;
-  transition: "ai_start_end" | "ai_reference" | "direct_concat" | "ffmpeg_fade";
-}
-
-// 合成配置
-interface ComposeConfig {
-  ttsEnabled?: boolean;
-  bgm: string;
-  subtitleSize: number;
-  subtitlePosition: "bottom" | "center" | "top";
-  aspectRatio: "9:16" | "16:9" | "1:1";
-  resolution: "720p" | "1080p";
-  /** 渲染质量预设：快速/标准/高清（决定分辨率 + 编码速度/质量） */
-  renderPreset: RenderPreset;
-  /** 带货：片尾购买 CTA 贴片 */
-  ctaEnabled: boolean;
-  ctaText: string;
-  /** 带货：左下角商品卡贴片（商品图缩略+名+购买引导，需商品图） */
-  productCard: boolean;
-  /** caption style preset: standard boxed / bold punch / minimal / word-by-word karaoke */
-  captionPreset: "standard" | "bold" | "minimal" | "karaoke";
-  /** 旁白闪避：旁白一响自动压低 BGM、停顿回升，旁白更清晰 */
-  bgmDuck: boolean;
-  /** 配乐强度（归一化 0..1，后端会再次做安全限制） */
-  bgmVolume: number;
-  /** voice grounding: TTS de-broadcast chain + room-tone bed (default on; off = clean studio read) */
-  voiceGround: boolean;
+  transition: Cut;
 }
 
 // 背景音乐选项（label 改为 i18n key）
@@ -74,14 +50,6 @@ const bgmOptions = [
   { value: "energetic", labelKey: "bgmEnergetic" },
   { value: "emotional", labelKey: "bgmEmotional" },
 ];
-
-// 转场标签（值为 i18n key）
-const transitionLabels: Record<string, string> = {
-  ai_start_end: "transitionAiStartEnd",
-  ai_reference: "transitionAiReference",
-  direct_concat: "transitionDirectConcat",
-  ffmpeg_fade: "transitionFfmpegFade",
-};
 
 // 镜头类型标签（labelKey 为 i18n key）
 const shotTypeLabels: Record<Shot["type"], { labelKey: string; color: string }> = {
@@ -114,6 +82,12 @@ interface DbAsset {
 const isVideoPath = (p: string) => /\.(mp4|webm|mov|m4v)(\?|$)/i.test(p);
 
 export default function VideoPage() {
+  const { id } = useParams<{ id: string }>();
+  const query = useSearchParams();
+  return <VideoEditor key={id + ":" + query.toString()} />;
+}
+
+function VideoEditor() {
   const t = useT("video");
   const locale = useLocale();
   const { id } = useParams<{ id: string }>();
@@ -129,10 +103,9 @@ export default function VideoPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [config, setConfig] = useState<ComposeConfig>({
     bgm: "upbeat",
-    subtitleSize: 24,
     subtitlePosition: "bottom",
-    aspectRatio: "9:16",
-    resolution: "1080p",
+    aspectRatio: defaultAspectRatio,
+    resolution: defaultResolution,
     renderPreset: DEFAULT_RENDER_PRESET,
     ctaEnabled: false,
     ctaText: "", // 默认空，开启时按当前语言用 ctaPlaceholder 预填（避免英文用户拿到中文默认 CTA）
@@ -155,10 +128,17 @@ export default function VideoPage() {
   const [outputUrl, setOutputUrl] = useState<string | null>(null);
   // 背景音乐
   const [bgm, setBgm] = useState<{ path: string; name: string } | null>(null);
+  const [draftError, setDraftError] = useState(false);
+  const [hasProduct, setHasProduct] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [panel, setPanel] = useState("sound");
+  const [selectedShot, setSelectedShot] = useState<number | null>(null);
+  const zh = locale === "zh";
   const [bgmUploading, setBgmUploading] = useState(false);
   const withNarration = (config.ttsEnabled ?? tts.enabled) && !narrationIssue(account, tts);
   const voiceOptions = withNarration ? { ttsConfig: narrationRequest(tts) } : {};
   const uploadBgm = async (file: File) => {
+    setUploadError("");
     setBgmUploading(true);
     try {
       const fd = new FormData();
@@ -167,12 +147,30 @@ export default function VideoPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || t("errorUploadFailed"));
       setBgm({ path: data.path, name: data.name });
-    } catch {
-      setBgm(null);
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : t("errorUploadFailed"));
     } finally {
       setBgmUploading(false);
     }
   };
+
+  const [packNotice, setPackNotice] = useState<string | null>(null);
+  const applyStylePack = useCallback((pack: StylePack) => {
+    const p = pack.compose;
+    if (p.bgm) setBgm(null);
+    setConfig((c) => ({
+      ...c,
+      ...(p.captionPreset && { captionPreset: p.captionPreset }),
+      ...(p.bgm && { bgm: p.bgm }),
+      ...(p.bgmVolume !== undefined && { bgmVolume: p.bgmVolume }),
+      ...(p.bgmDuck !== undefined && { bgmDuck: p.bgmDuck }),
+      ...(p.quality && { renderPreset: p.quality }),
+      ...(p.aspectRatio && { aspectRatio: p.aspectRatio }),
+      ...(p.ctaText ? { ctaEnabled: true, ctaText: p.ctaText } : {}),
+      ...(p.productCard !== undefined && { productCard: p.productCard }),
+    }));
+    setPackNotice(t("stylePackApplied").replace("{name}", pack.name));
+  }, [t]);
 
   // 载入真实分镜（已选脚本）+ 项目名 + 默认画面设置
   useEffect(() => {
@@ -203,6 +201,7 @@ export default function VideoPage() {
               captionPreset: wide ? "minimal" : "bold",
             }));
           }
+          setHasProduct(Boolean(project.productImages?.[0]));
           setProjectName(project.name ?? project.productName ?? "");
           setProjectCategory(typeof project.productCategory === "string" ? project.productCategory : "");
           if (Array.isArray(project.productionWorkflow)) {
@@ -231,8 +230,8 @@ export default function VideoPage() {
           setClips([]);
         } else {
           // raw shots feed the variant matrix (hook rewrites need full Shot objects)
-          if (project.status === "composing" || project.status === "done") {
-            const response = await fetch(`/api/project/${id}/compose`);
+          {
+            const response = await fetch(`/api/project/${id}/compose?scriptId=${encodeURIComponent(selected.id)}`);
             if (!response.ok) throw new Error(t("errorLoadFailed"));
             const { composition } = await response.json();
             if (cancelled) return;
@@ -244,7 +243,41 @@ export default function VideoPage() {
                 setComposeDone(true);
               }
               if (composition.status === "failed") setComposeError(composition.failureReason || t("errorComposeAssets"));
+              if (composition.status !== "done") {
+                const previous = await fetch(`/api/project/${id}/compositions`);
+                if (previous.ok) {
+                  const rows = (await previous.json()).compositions;
+                  if (cancelled) return;
+                  const last = rows.find((row: {scriptId: string}) => row.scriptId === selected.id);
+                  if (last?.url) {
+                    setOutputId(last.id);
+                    setOutputUrl(last.url);
+                    setComposeDone(true);
+                  }
+                }
+              }
             }
+          }
+          let draft = null;
+          try { draft = readRenderDraft(id, selected.id); } catch { setDraftError(true); }
+          const edits = draft?.transitions;
+          if (!draft) {
+            try {
+              const stored = localStorage.getItem(adTemplateStorageKey(id));
+              const tpl = stored && !localStorage.getItem(adTemplateAppliedKey(id)) && decodeStoredAdTemplate(stored);
+              if (tpl) {
+                applyStylePack({ format: STYLE_PACK_FORMAT, name: locale === "zh" ? tpl.name.zh : tpl.name.en, compose: tpl.compose });
+                localStorage.setItem(adTemplateAppliedKey(id), "1");
+              }
+            } catch { /* Optional template storage may be unavailable. */ }
+          }
+          if (draft) {
+            const { settings, music } = draft;
+            setConfig(current => ({ ...current, ...settings }));
+            setBgm(music);
+          }
+          if (new URLSearchParams(window.location.search).get("renderPreset") === "fast") {
+            setConfig(current => ({ ...current, renderPreset: "fast", resolution: RENDER_PRESETS.fast.resolution }));
           }
           setScriptId(selected.id);
           setVersionLabel(selected.shots[0]?.referenceCut ? formatVersion(selected.version, locale) : "");
@@ -255,7 +288,7 @@ export default function VideoPage() {
               type: s.type,
               duration: s.duration,
               voiceover: s.voiceover ?? "",
-              transition: s.transition ?? "ai_start_end",
+              transition: edits?.[s.shotId] ?? (s.transition === "ffmpeg_fade" ? "ffmpeg_fade" : "direct_concat"),
             }))
           );
         }
@@ -268,20 +301,31 @@ export default function VideoPage() {
     return () => {
       cancelled = true;
     };
-  }, [id, locale, t]);
+  }, [id, locale, t, applyStylePack]);
 
-  // 用设置里的默认分辨率/比例初始化一次
+  const pendingSave = useRef<(() => void) | null>(null);
+  useEffect(() => () => { pendingSave.current?.(); }, []);
+  const transitions = useMemo(() => Object.fromEntries(clips.slice(1).map(c => [c.shotId, c.transition])), [clips]);
   useEffect(() => {
-    setConfig((c) => ({ ...c, resolution: defaultResolution, aspectRatio: defaultAspectRatio }));
-  }, [defaultResolution, defaultAspectRatio]);
+    if (loading || loadError || !scriptId || draftError) return;
+    // Defer disk writes while dragging sliders. Flush the latest edit on navigation.
+    const persist = () => {
+      pendingSave.current = null;
+      try { saveRenderDraft(scriptId, config, transitions, bgm); } catch { setDraftError(true); }
+    };
+    pendingSave.current = persist;
+    const timer = setTimeout(persist, 180);
+    window.addEventListener("pagehide", persist);
+    return () => { clearTimeout(timer); window.removeEventListener("pagehide", persist); };
+  }, [scriptId, config, transitions, bgm, loading, loadError, draftError]);
 
-  // Production-console preview hand-off: select the existing real fast profile
-  // (720p / veryfast / CRF 26) without touching any paid generation stage.
-  useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("renderPreset") !== "fast") return;
-    setConfig((current) => ({ ...current, renderPreset: "fast", resolution: RENDER_PRESETS.fast.resolution }));
-  }, []);
-
+  const timelineOptions = { transitions, subtitlePosition: config.subtitlePosition, bgmDuck: config.bgmDuck };
+  const missing = clips.filter(c => !thumbs[c.shotId]);
+  const active = clips.find(c => c.shotId === selectedShot) ?? clips[0];
+  const showResult = selectedShot === null && !!outputUrl;
+  const media = showResult ? outputUrl : active && thumbs[active.shotId];
+  const ready = clips.length > 0 && missing.length === 0 && !bgmUploading;
+  const exportHref = `/project/${id}/export?compositionId=${encodeURIComponent(outputId)}`;
   const totalDuration = clips.reduce((sum, c) => sum + c.duration, 0);
 
   // 更新片段转场
@@ -296,45 +340,6 @@ export default function VideoPage() {
   // style packs: declarative JSON recipes (caption preset / BGM / quality / CTA / product card).
   // Novice-safe "external skill": pure data validated against a whitelist — nothing executable.
   const packFileRef = useRef<HTMLInputElement>(null);
-  const [packNotice, setPackNotice] = useState<string | null>(null);
-
-  const applyStylePack = (pack: StylePack) => {
-    const p = pack.compose;
-    setConfig((c) => ({
-      ...c,
-      ...(p.captionPreset && { captionPreset: p.captionPreset }),
-      ...(p.bgm && { bgm: p.bgm }),
-      ...(p.bgmVolume !== undefined && { bgmVolume: p.bgmVolume }),
-      ...(p.bgmDuck !== undefined && { bgmDuck: p.bgmDuck }),
-      ...(p.quality && { renderPreset: p.quality }),
-      ...(p.aspectRatio && { aspectRatio: p.aspectRatio }),
-      ...(p.ctaText ? { ctaEnabled: true, ctaText: p.ctaText } : {}),
-      ...(p.productCard !== undefined && { productCard: p.productCard }),
-    }));
-    setPackNotice(t("stylePackApplied").replace("{name}", pack.name));
-  };
-
-  // Ad-template hand-off (set at project creation on the new-project page): apply the
-  // template's compose recipe ONCE per project, through the same whitelisted style-pack
-  // path — later manual tweaks are never overwritten on revisit.
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem(adTemplateStorageKey(id));
-      if (!stored || localStorage.getItem(adTemplateAppliedKey(id))) return;
-      // decodes both builtin ids and inline AI custom templates (custom:<json>)
-      const tpl = decodeStoredAdTemplate(stored);
-      if (!tpl) return;
-      applyStylePack({
-        format: STYLE_PACK_FORMAT,
-        name: locale === "zh" ? tpl.name.zh : tpl.name.en,
-        compose: tpl.compose,
-      });
-      localStorage.setItem(adTemplateAppliedKey(id), "1");
-    } catch {
-      // localStorage unavailable — the pre-fill is a convenience, never a blocker
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
 
   const importStylePack = async (file: File) => {
     const pack = parseStylePack(await file.text());
@@ -434,7 +439,7 @@ export default function VideoPage() {
 
   /** Run the matrix: sequential compose per combo, each polled by its own compositionId. */
   const runMatrix = async () => {
-    if (matrixRunning || matrixCombos.length === 0) return;
+    if (!ready || matrixRunning || matrixCombos.length === 0) return;
     setMatrixRunning(true);
     setMatrixResults(matrixCombos.map((c) => ({ label: c.label, status: "composing" as const })));
     for (let i = 0; i < matrixCombos.length; i++) {
@@ -454,10 +459,10 @@ export default function VideoPage() {
             label: combo.label,
             ...(hookShot && { voiceoverOverrides: [{ shotId: hookShot.shotId, voiceover: hookShot.voiceover ?? "" }] }),
             ...(config.ctaEnabled && config.ctaText.trim() && { ctaText: config.ctaText.trim() }),
-            ...(config.productCard && { productCard: true }),
+            ...(hasProduct && config.productCard && { productCard: true }),
             captionPreset: combo.caption,
             bgmVolume: config.bgmVolume,
-            ...(config.bgmDuck && { bgmDuck: true }),
+            ...timelineOptions,
             ...(!config.voiceGround && { voiceGround: false }),
             // uploaded BGM stays fixed across combos; otherwise the mood dimension picks the free track
             ...(bgm?.path ? { bgmPath: bgm.path } : { freeBgm: true, bgmMood: combo.bgm }),
@@ -515,6 +520,7 @@ export default function VideoPage() {
           return;
         }
         if (composition?.status === "done" && composition.url) {
+          setSelectedShot(null);
           setOutputId(renderId);
           setOutputUrl(composition.url);
           setComposeDone(true);
@@ -543,12 +549,10 @@ export default function VideoPage() {
   }, [id, renderId, refreshProjects, t]);
 
   const startCompose = async () => {
-    if (isComposing) return;
+    if (!ready || isComposing || matrixRunning) return;
     setSubmitting(true);
     setComposeError(null);
-    setComposeDone(false);
-    setOutputUrl(null);
-    setOutputId("");
+    // Keep the previous successful output available during a retry.
 
     try {
       // 提交合成任务（后台异步），随后轮询状态
@@ -561,10 +565,10 @@ export default function VideoPage() {
           renderPreset: config.renderPreset,
           aspectRatio: config.aspectRatio,
           ...(config.ctaEnabled && config.ctaText.trim() && { ctaText: config.ctaText.trim() }),
-          ...(config.productCard && { productCard: true }),
+          ...(hasProduct && config.productCard && { productCard: true }),
           ...(config.captionPreset !== "standard" && { captionPreset: config.captionPreset }),
           bgmVolume: config.bgmVolume,
-          ...(config.bgmDuck && { bgmDuck: true }),
+          ...timelineOptions,
           ...(bgm?.path && { bgmPath: bgm.path }),
           ...(!config.voiceGround && { voiceGround: false }),
           // 没上传 BGM 且选了非 none 的配乐情绪 → 自动取一条该情绪的免费 CC 配乐（之前这里漏发，下拉形同虚设）
@@ -590,7 +594,7 @@ export default function VideoPage() {
           inline non-clickable stepper this page carried while owned by a parallel session */}
       <ProjectHeader projectName={[projectName || t("defaultProjectName"), versionLabel].filter(Boolean).join(" · ")} />
 
-      <main className="mx-auto max-w-7xl px-6 py-8">
+      <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
         {/* page-level load feedback: these states existed but were never rendered,
             leaving an empty timeline with no explanation */}
         {loading && (
@@ -607,31 +611,60 @@ export default function VideoPage() {
             </Link>
           </div>
         )}
-        <div className={`grid grid-cols-1 lg:grid-cols-3 gap-6 ${loading || loadError ? "hidden" : ""}`}>
-          {/* 左侧：视频时间线 */}
-          <div className="lg:col-span-2">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h2 className="text-base font-semibold">{t("timelineTitle")}</h2>
-                <p className="text-xs text-muted-foreground mt-0.5">{t("timelineMeta", { count: clips.length, duration: totalDuration })}</p>
+        {!loading && !loadError && (
+          <>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <Link href={`/project/${id}/assets`} aria-label={t("backToAssets")} title={t("backToAssets")} className={buttonVariants({variant:"outline",size:"icon"})}><LuArrowLeft /></Link>
+                <div>
+                  <h1 className="text-lg font-semibold">{zh ? "视频合成" : "Compose video"}</h1>
+                  <p className="text-xs text-muted-foreground">{t("timelineMeta", { count: clips.length, duration: totalDuration })} · {zh ? "下次输出" : "Output"} {config.aspectRatio} · {config.resolution}</p>
+                </div>
               </div>
-              <Link href={`/project/${id}/assets`}>
-                <Button variant="outline" size="sm" className="text-xs">
-                  <LuArrowLeft className="w-3.5 h-3.5 mr-1" />
-                  {t("backToAssets")}
+              <div className="flex flex-wrap items-center gap-2">
+                {composeDone && outputUrl && <>
+                  <a className={buttonVariants({variant:"outline"})} href={outputUrl + "?download=1"} download>{t("downloadVideo")}</a>
+                  <Link className={buttonVariants({variant:"outline"})} href={exportHref}>{zh ? "导出成片" : "Export"}<LuArrowRight /></Link>
+                </>}
+                <Button onClick={startCompose} disabled={isComposing || matrixRunning || !ready}>
+                  {isComposing ? <LuLoaderCircle className="animate-spin"/> : <LuPlay/>}
+                  {isComposing ? t("composing") : composeDone ? t("composeRedo") : t("composeStart")}
                 </Button>
-              </Link>
+              </div>
             </div>
-
-            <div className="space-y-1">
-              {clips.map((clip, index) => {
-                const typeInfo = shotTypeLabels[clip.type];
-                return (
-                  <div key={clip.shotId}>
-                    {/* 片段卡片 */}
-                    <Card className="glass-card">
-                      <CardContent className="p-4">
-                        <div className="flex items-center gap-4">
+            {missing.length > 0 && <p role="alert" className="mb-3 rounded-lg bg-amber-500/10 p-3 text-sm">
+              {zh ? "以下镜头缺少素材，请先补齐" : "Missing media for shots"} · {missing.map(c => c.shotId).join("、")}
+              <Link href={`/project/${id}/assets`} className="ml-3 underline">{t("backToAssets")}</Link>
+            </p>}
+            {draftError && <p role="alert" className="mb-3 text-sm text-destructive">{zh ? "本地草稿不可用，离开页面后设置可能丢失。" : "Draft storage unavailable. Edits may be lost on leaving."}</p>}
+            {composeError && <p role="alert" className="mb-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{composeError}</p>}
+            {isComposing && <p role="status" className="mb-3 text-sm">{zh ? "正在合成，可离开此页，稍后从最近项目查看进度。" : "Rendering. Return from Recent projects to check progress."}</p>}
+            <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(330px,34%)]">
+              <section className="min-w-0 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold">{showResult ? (zh ? "已合成版本" : "Rendered video") : (zh ? "原素材预览" : "Source preview") + " · " + active?.shotId}</h2>
+                  {outputUrl && <button type="button" className="text-xs underline underline-offset-4" onClick={() => setSelectedShot(showResult ? active.shotId : null)}>
+                    {showResult ? zh ? "查看原素材" : "View source" : zh ? "查看成片" : "View render"}
+                  </button>}
+                </div>
+                <div className="grid h-[clamp(230px,42dvh,520px)] place-items-center overflow-hidden rounded-xl bg-zinc-950">
+                  {media ? isVideoPath(media) ? <video key={media} controls playsInline preload="auto" src={media} className="size-full min-h-0 object-contain" /> :
+                    /* eslint-disable-next-line @next/next/no-img-element -- local source */
+                    <img src={media} alt={active.voiceover} className="size-full min-h-0 object-contain" />
+                    : <Link href={`/project/${id}/assets`} className="text-sm text-white underline">{t("backToAssets")}</Link>}
+                </div>
+                <p className="break-words text-sm leading-6 text-muted-foreground">{showResult
+                  ? (zh ? "当前播放已生成的成片，修改设置后需重新合成。" : "Recompose to apply edits to this render.")
+                  : active?.voiceover || (zh ? "此镜头没有旁白" : "No narration for this shot")}</p>
+                <h2 className="text-sm font-semibold">{t("timelineTitle")}</h2>
+                <div className="divide-y rounded-xl border bg-card">
+                  {clips.map((clip, index) => {
+                    const typeInfo = shotTypeLabels[clip.type];
+                    const next = clips[index + 1];
+                    return <div key={clip.shotId}>
+                      <button type="button" aria-pressed={!showResult && active.shotId === clip.shotId}
+                        onClick={() => setSelectedShot(clip.shotId)} className="flex w-full items-center gap-3 rounded-lg p-3 transition-colors hover:bg-muted/60 aria-pressed:bg-muted">
+                        <span className="text-xs tabular-nums text-muted-foreground">{String(index + 1).padStart(2,"0")}</span>
                           {/* 缩略图：有已生成的画面就直接预览，否则回退占位图 */}
                           <div className="w-20 h-14 bg-muted/30 rounded-md shrink-0 overflow-hidden border border-border/30 relative">
                             <div className="absolute inset-0 bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center">
@@ -657,7 +690,7 @@ export default function VideoPage() {
                           </div>
 
                           {/* 信息 */}
-                          <div className="flex-1 min-w-0">
+                          <div className="flex-1 min-w-0 text-left">
                             <div className="flex items-center gap-2 mb-1">
                               {typeInfo?.labelKey && <Badge className={`${typeInfo.color} border-0 text-[10px]`}>
                                 {t(typeInfo.labelKey)}
@@ -665,46 +698,288 @@ export default function VideoPage() {
                               <span className="text-xs text-muted-foreground">{clip.duration}s</span>
                             </div>
                             <p className="text-xs text-muted-foreground truncate">
-                              🎙 {clip.voiceover}
+                              {!thumbs[clip.shotId] ? <span className="text-amber-600">{zh ? "缺少素材" : "Missing media"}</span> : clip.voiceover || (zh ? "无旁白" : "No narration")}
                             </p>
                           </div>
 
-                          {/* 序号 */}
-                          <span className="text-sm font-bold text-muted-foreground/30 shrink-0">
-                            {String(clip.shotId).padStart(2, "0")}
-                          </span>
-                        </div>
-                      </CardContent>
-                    </Card>
 
-                    {/* 转场选择器（最后一个片段后面不显示） */}
-                    {index < clips.length - 1 && (
-                      <div className="flex items-center justify-center py-1.5">
-                        <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-muted/20 border border-border/30">
-                          <LuChevronDown className="w-3 h-3 text-muted-foreground" />
-                          <select
-                            value={clip.transition}
-                            onChange={(e) => updateTransition(clip.shotId, e.target.value)}
-                            className="text-[11px] text-muted-foreground bg-transparent border-none outline-none cursor-pointer"
-                          >
-                            <option value="ai_start_end">{t(transitionLabels.ai_start_end)}</option>
-                            <option value="ai_reference">{t(transitionLabels.ai_reference)}</option>
-                            <option value="direct_concat">{t(transitionLabels.direct_concat)}</option>
-                            <option value="ffmpeg_fade">{t(transitionLabels.ffmpeg_fade)}</option>
-                          </select>
-                        </div>
-                      </div>
-                    )}
+                      </button>
+                      {next && !scriptShots[index + 1]?.referenceCut && <label className="flex items-center justify-center gap-2 pb-2 text-xs text-muted-foreground">
+                        {zh ? "转场" : "Transition"}
+                        <select aria-label={(zh ? "转入镜头 " : "Transition into shot ") + next.shotId} className="rounded-md border bg-background px-2 py-1 text-foreground"
+                          value={next.transition} onChange={e => updateTransition(next.shotId, e.target.value)}>
+                          <option value="direct_concat">{t("transitionDirectConcat")}</option>
+                          <option value="ffmpeg_fade">{t("transitionFfmpegFade")}</option>
+                        </select>
+                      </label>}
+                    </div>;
+                  })}
+                </div>
+              </section>
+              <aside className="min-w-0 space-y-3 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto lg:pr-1">
+                <nav aria-label={t("composeSettings")} className="sticky top-0 z-10 grid grid-cols-4 rounded-lg bg-muted p-1">
+                  {([["sound",zh ? "声音" : "Audio"],["frame",zh ? "画面" : "Video"],["caption",zh ? "字幕" : "Text"],["more",zh ? "更多" : "More"]] as const).map(([key, title]) =>
+                    <button type="button" key={key} aria-pressed={key === panel} onClick={event => { setPanel(key); event.currentTarget.closest("aside")?.scrollTo(0,0); }}
+                      className="h-9 rounded-md text-sm font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">{title}</button>)}
+                </nav>
+                <div hidden={panel !== "sound"} className="space-y-3">
+            {/* 配音设置 */}
+            <Card className="glass-card">
+              <CardContent className="p-4 space-y-4">
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm font-medium">{t("ttsLabel")}</Label>
+                  <Link className="text-xs text-primary underline-offset-4 hover:underline" href="/settings?tab=tts">
+                    {locale === "zh" ? "配音设置 →" : "Voice settings →"}
+                  </Link>
+                </div>
+                <NarrationControl checked={withNarration} disabled={isComposing || matrixRunning}
+                  onChange={ttsEnabled => setConfig(current => ({ ...current, ttsEnabled }))} />
+              </CardContent>
+            </Card>
+
+            {/* 背景音乐 */}
+            <Card className="glass-card">
+              <CardContent className="p-4 space-y-3">
+                <Label className="text-sm font-medium">{t("bgmSectionLabel")}</Label>
+                {!bgm && <Select value={config.bgm} onValueChange={(v) => setConfig((c) => ({ ...c, bgm: v ?? c.bgm }))}>
+                  <SelectTrigger className="bg-muted/30 border-border/50 text-xs">
+                    {/* Base UI 的 Select.Value 默认显示原始 value，用函数子节点映射为中文标签 */}
+                    <SelectValue>
+                      {(value: string) => {
+                        const o = bgmOptions.find((o) => o.value === value);
+                        return o ? t(o.labelKey) : value;
+                      }}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bgmOptions.map((o) => (
+                      <SelectItem key={o.value} value={o.value}>
+                        {t(o.labelKey)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>}
+              {/* 背景音乐（可选，合成时混入并自动压低让位配音） */}
+              <div className="flex items-center justify-between p-3 rounded-lg border border-border/40 bg-muted/10">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium">{t("bgmOptionalTitle")}</p>
+                  <p className="text-[11px] text-muted-foreground truncate">{bgm ? t("bgmSelected", { name: bgm.name }) : t("bgmUploadHint")}</p>
+                </div>
+                <label className="shrink-0">
+                  <input type="file" accept="audio/*" className="hidden" disabled={isComposing || bgmUploading}
+                    onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadBgm(f); e.target.value = ""; }} />
+                  <span className={`inline-flex items-center h-8 px-3 rounded-md border border-border/60 text-xs cursor-pointer hover:border-primary/50 ${(isComposing || bgmUploading) ? "opacity-50 pointer-events-none" : ""}`}>
+                    {bgmUploading ? t("bgmUploading") : bgm ? t("bgmReplace") : t("bgmUploadCta")}
+                  </span>
+                </label>
+              </div>
+
+
+                {bgm && <div className="flex items-center gap-2">
+                  <audio src={bgm.path} controls preload="metadata" className="h-9 min-w-0 flex-1" />
+                  <button type="button" className="text-xs underline" disabled={bgmUploading} onClick={() => { setBgm(null); setConfig(c => ({ ...c, bgm: "none" })); }}>{zh ? "移除" : "Remove"}</button>
+                </div>}
+                {uploadError && <p role="alert" className="text-xs text-destructive">{uploadError}</p>}
+                {(bgm || config.bgm !== "none") && <>
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>{t("bgmVolumeLabel")}</span>
+                    <span className="tabular-nums">{Math.round(config.bgmVolume * 100)}%</span>
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={40}
+                    step={1}
+                    value={Math.round(config.bgmVolume * 100)}
+                    onChange={(event) => setConfig((c) => ({ ...c, bgmVolume: Number(event.target.value) / 100 }))}
+                    className="w-full accent-primary"
+                    aria-label={t("bgmVolumeLabel")}
+                  />
+                </div>
+                {/* 旁白闪避：旁白一响压低 BGM、停顿回升，旁白更清晰 */}
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-xs text-muted-foreground">{t("bgmDuckLabel")}</span>
+                  <button role="switch" aria-label={t("bgmDuckLabel")} aria-checked={config.bgmDuck}
+                    onClick={() => setConfig((c) => ({ ...c, bgmDuck: !c.bgmDuck }))}
+                    className={`relative w-10 h-5 rounded-full transition-colors ${config.bgmDuck ? "bg-primary" : "bg-muted"}`}
+                  >
+                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.bgmDuck ? "translate-x-5" : "translate-x-0.5"}`} />
+                  </button>
+                </div>
+                </>}
+                {withNarration && (
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-xs text-muted-foreground">{t("voiceGroundLabel")}</span>
+                  <button role="switch" aria-label={t("voiceGroundLabel")} aria-checked={config.voiceGround}
+                    onClick={() => setConfig((c) => ({ ...c, voiceGround: !c.voiceGround }))}
+                    className={`relative w-10 h-5 rounded-full transition-colors ${config.voiceGround ? "bg-primary" : "bg-muted"}`}
+                  >
+                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.voiceGround ? "translate-x-5" : "translate-x-0.5"}`} />
+                  </button>
+                </div>)}
+              </CardContent>
+            </Card>
 
-          {/* 右侧：合成配置 */}
-          <div className="lg:col-span-1 space-y-4">
-            <h2 className="text-base font-semibold">{t("composeSettings")}</h2>
+                </div>
+                <div hidden={panel !== "frame"} className="space-y-3">
+            {/* 画面设置 */}
+            <Card className="glass-card">
+              <CardContent className="p-4 space-y-4">
+                <Label className="text-sm font-medium">{t("canvasLabel")}</Label>
+                {/* Encoding and frame dimensions are independent. */}
+                <div className="space-y-2">
+                  <span className="text-xs text-muted-foreground">{t("renderQualityLabel")}</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(["fast", "standard", "hd"] as const).map((preset) => (
+                      <button
+                        key={preset}
+                        aria-pressed={config.renderPreset === preset}
+                        onClick={() =>
+                          setConfig((c) => ({ ...c, renderPreset: preset }))
+                        }
+                        className={`flex flex-col items-center gap-0.5 rounded-md py-1.5 text-xs border transition-all ${
+                          config.renderPreset === preset
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
+                        }`}
+                      >
+                        <span className="font-medium">{t(`renderPreset_${preset}`)}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">{t(`renderPresetDesc_${config.renderPreset}`)}</p>
+                </div>
+                {/* 比例 */}
+                <div className="space-y-2">
+                  <span className="text-xs text-muted-foreground">{t("aspectRatioLabel")}</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(["9:16", "16:9", "1:1"] as const).map((ratio) => (
+                      <button
+                        key={ratio} aria-pressed={config.aspectRatio === ratio}
+                        onClick={() => setConfig((c) => ({ ...c, aspectRatio: ratio }))}
+                        className={`h-9 rounded-md text-xs border transition-all ${
+                          config.aspectRatio === ratio
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
+                        }`}
+                      >
+                        {ratio === "9:16" ? t("aspectVertical") : ratio === "16:9" ? t("aspectHorizontal") : t("aspectSquare")}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {/* 分辨率 */}
+                <div className="space-y-2">
+                  <span className="text-xs text-muted-foreground">{t("resolutionLabel")}</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(["720p", "1080p"] as const).map((res) => (
+                      <button
+                        key={res}
+                        aria-pressed={config.resolution === res}
+                        onClick={() => setConfig((c) => ({ ...c, resolution: res }))}
+                        className={`h-9 rounded-md text-xs border transition-all ${
+                          config.resolution === res
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
+                        }`}
+                      >
+                        {res}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
 
+
+                </div>
+                <div hidden={panel !== "caption"} className="space-y-3">
+            {/* 字幕设置 */}
+            <Card className="glass-card">
+              <CardContent className="p-4 space-y-3">
+                <Label className="text-sm font-medium">{t("subtitleLabel")}</Label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(["bottom", "center", "top"] as const).map((pos) => (
+                    <button
+                      key={pos} aria-pressed={config.subtitlePosition === pos}
+                      onClick={() => setConfig((c) => ({ ...c, subtitlePosition: pos }))}
+                      className={`h-9 rounded-md text-xs border transition-all ${
+                        config.subtitlePosition === pos
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
+                      }`}
+                    >
+                      {pos === "bottom" ? t("subtitleBottom") : pos === "center" ? t("subtitleCenter") : t("subtitleTop")}
+                    </button>
+                  ))}
+                </div>
+                {/* caption style preset: standard boxed / bold punch / minimal / karaoke word-by-word */}
+                <div className="space-y-1.5 pt-1">
+                  <span className="text-xs text-muted-foreground">{t("captionStyleLabel")}</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(["standard", "bold", "minimal", "karaoke"] as const).map((preset) => (
+                      <button
+                        key={preset}
+                        aria-pressed={config.captionPreset === preset}
+                        onClick={() => setConfig((c) => ({ ...c, captionPreset: preset }))}
+                        className={`h-9 rounded-md text-xs border transition-all ${
+                          config.captionPreset === preset
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
+                        }`}
+                      >
+                        {t(`captionPreset_${preset}`)}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">{t(`captionPresetDesc_${config.captionPreset}`)}</p>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* 带货转化：购买 CTA 片尾 */}
+            <Card className="glass-card">
+              <CardContent className="p-4 space-y-3">
+                <Label className="text-sm font-medium">{t("complianceLabel")}</Label>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-muted-foreground">{t("ctaLabel")}</span>
+                  <button role="switch" aria-label={t("ctaLabel")} aria-checked={config.ctaEnabled}
+                    onClick={() =>
+                      setConfig((c) => {
+                        const enabling = !c.ctaEnabled;
+                        // 开启且文案为空时，用当前语言的 placeholder 预填，保留一键便利又随语言走
+                        return { ...c, ctaEnabled: enabling, ctaText: enabling && !c.ctaText.trim() ? t("ctaPlaceholder") : c.ctaText };
+                      })
+                    }
+                    className={`relative w-10 h-5 rounded-full transition-colors ${config.ctaEnabled ? "bg-primary" : "bg-muted"}`}
+                  >
+                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.ctaEnabled ? "translate-x-5" : "translate-x-0.5"}`} />
+                  </button>
+                </div>
+                {config.ctaEnabled && (
+                  <Input
+                    value={config.ctaText}
+                    onChange={(e) => setConfig((c) => ({ ...c, ctaText: e.target.value }))}
+                    placeholder={t("ctaPlaceholder")}
+                    className="bg-muted/30 border-border/50 text-xs"
+                  />
+                )}
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-muted-foreground">{t("productCardLabel")}</span>
+                  <button disabled={!hasProduct} aria-checked={hasProduct && config.productCard} role="switch" aria-label={t("productCardLabel")}
+                    onClick={() => setConfig((c) => ({ ...c, productCard: !c.productCard }))}
+                    className={`relative w-10 h-5 rounded-full transition-colors ${hasProduct && config.productCard ? "bg-primary" : "bg-muted"}`}
+                  >
+                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${hasProduct && config.productCard ? "translate-x-5" : "translate-x-0.5"}`} />
+                  </button>
+                </div>
+              </CardContent>
+            </Card>
+
+
+                </div>
+                <div hidden={panel !== "more"} className="space-y-3">
             {/* style packs: apply a whole look at once; import shared packs / export the current settings */}
             <Card className="glass-card">
               <CardContent className="p-4 space-y-3">
@@ -750,299 +1025,6 @@ export default function VideoPage() {
                 <p className="text-[11px] text-muted-foreground">{t("stylePackHint")}</p>
               </CardContent>
             </Card>
-
-            {/* 配音设置 */}
-            <Card className="glass-card">
-              <CardContent className="p-4 space-y-4">
-                <div className="flex items-center justify-between">
-                  <Label className="text-sm font-medium">{t("ttsLabel")}</Label>
-                  <Link className="text-xs text-primary underline-offset-4 hover:underline" href="/settings?tab=tts">
-                    {locale === "zh" ? "配音设置 →" : "Voice settings →"}
-                  </Link>
-                </div>
-                <NarrationControl checked={withNarration} disabled={isComposing || matrixRunning}
-                  onChange={ttsEnabled => setConfig(current => ({ ...current, ttsEnabled }))} />
-              </CardContent>
-            </Card>
-
-            {/* 背景音乐 */}
-            <Card className="glass-card">
-              <CardContent className="p-4 space-y-3">
-                <Label className="text-sm font-medium">{t("bgmSectionLabel")}</Label>
-                <Select value={config.bgm} onValueChange={(v) => setConfig((c) => ({ ...c, bgm: v ?? c.bgm }))}>
-                  <SelectTrigger className="bg-muted/30 border-border/50 text-xs">
-                    {/* Base UI 的 Select.Value 默认显示原始 value，用函数子节点映射为中文标签 */}
-                    <SelectValue>
-                      {(value: string) => {
-                        const o = bgmOptions.find((o) => o.value === value);
-                        return o ? t(o.labelKey) : value;
-                      }}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {bgmOptions.map((o) => (
-                      <SelectItem key={o.value} value={o.value}>
-                        {t(o.labelKey)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span>{t("bgmVolumeLabel")}</span>
-                    <span className="tabular-nums">{Math.round(config.bgmVolume * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={5}
-                    max={40}
-                    step={1}
-                    value={Math.round(config.bgmVolume * 100)}
-                    onChange={(event) => setConfig((c) => ({ ...c, bgmVolume: Number(event.target.value) / 100 }))}
-                    className="w-full accent-primary"
-                    aria-label={t("bgmVolumeLabel")}
-                  />
-                </div>
-                {/* 旁白闪避：旁白一响压低 BGM、停顿回升，旁白更清晰 */}
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-xs text-muted-foreground">{t("bgmDuckLabel")}</span>
-                  <button
-                    onClick={() => setConfig((c) => ({ ...c, bgmDuck: !c.bgmDuck }))}
-                    className={`relative w-10 h-5 rounded-full transition-colors ${config.bgmDuck ? "bg-primary" : "bg-muted"}`}
-                  >
-                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.bgmDuck ? "translate-x-5" : "translate-x-0.5"}`} />
-                  </button>
-                </div>
-                {/* 人声落地：TTS 旁白过手机麦频段+AGC 压缩+房间底噪垫底，摆脱「播音棚干声」感（原生模型人声不经过此链） */}
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-xs text-muted-foreground">{t("voiceGroundLabel")}</span>
-                  <button
-                    onClick={() => setConfig((c) => ({ ...c, voiceGround: !c.voiceGround }))}
-                    className={`relative w-10 h-5 rounded-full transition-colors ${config.voiceGround ? "bg-primary" : "bg-muted"}`}
-                  >
-                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.voiceGround ? "translate-x-5" : "translate-x-0.5"}`} />
-                  </button>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* 字幕设置 */}
-            <Card className="glass-card">
-              <CardContent className="p-4 space-y-3">
-                <Label className="text-sm font-medium">{t("subtitleLabel")}</Label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["bottom", "center", "top"] as const).map((pos) => (
-                    <button
-                      key={pos}
-                      onClick={() => setConfig((c) => ({ ...c, subtitlePosition: pos }))}
-                      className={`h-9 rounded-md text-xs border transition-all ${
-                        config.subtitlePosition === pos
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
-                      }`}
-                    >
-                      {pos === "bottom" ? t("subtitleBottom") : pos === "center" ? t("subtitleCenter") : t("subtitleTop")}
-                    </button>
-                  ))}
-                </div>
-                {/* caption style preset: standard boxed / bold punch / minimal / karaoke word-by-word */}
-                <div className="space-y-1.5 pt-1">
-                  <span className="text-xs text-muted-foreground">{t("captionStyleLabel")}</span>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(["standard", "bold", "minimal", "karaoke"] as const).map((preset) => (
-                      <button
-                        key={preset}
-                        aria-pressed={config.captionPreset === preset}
-                        onClick={() => setConfig((c) => ({ ...c, captionPreset: preset }))}
-                        className={`h-9 rounded-md text-xs border transition-all ${
-                          config.captionPreset === preset
-                            ? "border-primary bg-primary/10 text-primary"
-                            : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
-                        }`}
-                      >
-                        {t(`captionPreset_${preset}`)}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">{t(`captionPresetDesc_${config.captionPreset}`)}</p>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* 带货转化：购买 CTA 片尾 */}
-            <Card className="glass-card">
-              <CardContent className="p-4 space-y-3">
-                <Label className="text-sm font-medium">{t("complianceLabel")}</Label>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">{t("ctaLabel")}</span>
-                  <button
-                    onClick={() =>
-                      setConfig((c) => {
-                        const enabling = !c.ctaEnabled;
-                        // 开启且文案为空时，用当前语言的 placeholder 预填，保留一键便利又随语言走
-                        return { ...c, ctaEnabled: enabling, ctaText: enabling && !c.ctaText.trim() ? t("ctaPlaceholder") : c.ctaText };
-                      })
-                    }
-                    className={`relative w-10 h-5 rounded-full transition-colors ${config.ctaEnabled ? "bg-primary" : "bg-muted"}`}
-                  >
-                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.ctaEnabled ? "translate-x-5" : "translate-x-0.5"}`} />
-                  </button>
-                </div>
-                {config.ctaEnabled && (
-                  <Input
-                    value={config.ctaText}
-                    onChange={(e) => setConfig((c) => ({ ...c, ctaText: e.target.value }))}
-                    placeholder={t("ctaPlaceholder")}
-                    className="bg-muted/30 border-border/50 text-xs"
-                  />
-                )}
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">{t("productCardLabel")}</span>
-                  <button
-                    onClick={() => setConfig((c) => ({ ...c, productCard: !c.productCard }))}
-                    className={`relative w-10 h-5 rounded-full transition-colors ${config.productCard ? "bg-primary" : "bg-muted"}`}
-                  >
-                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.productCard ? "translate-x-5" : "translate-x-0.5"}`} />
-                  </button>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* 画面设置 */}
-            <Card className="glass-card">
-              <CardContent className="p-4 space-y-4">
-                <Label className="text-sm font-medium">{t("canvasLabel")}</Label>
-                {/* Encoding and frame dimensions are independent. */}
-                <div className="space-y-2">
-                  <span className="text-xs text-muted-foreground">{t("renderQualityLabel")}</span>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(["fast", "standard", "hd"] as const).map((preset) => (
-                      <button
-                        key={preset}
-                        aria-pressed={config.renderPreset === preset}
-                        onClick={() =>
-                          setConfig((c) => ({ ...c, renderPreset: preset }))
-                        }
-                        className={`flex flex-col items-center gap-0.5 rounded-md py-1.5 text-xs border transition-all ${
-                          config.renderPreset === preset
-                            ? "border-primary bg-primary/10 text-primary"
-                            : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
-                        }`}
-                      >
-                        <span className="font-medium">{t(`renderPreset_${preset}`)}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">{t(`renderPresetDesc_${config.renderPreset}`)}</p>
-                </div>
-                {/* 比例 */}
-                <div className="space-y-2">
-                  <span className="text-xs text-muted-foreground">{t("aspectRatioLabel")}</span>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(["9:16", "16:9", "1:1"] as const).map((ratio) => (
-                      <button
-                        key={ratio}
-                        onClick={() => setConfig((c) => ({ ...c, aspectRatio: ratio }))}
-                        className={`h-9 rounded-md text-xs border transition-all ${
-                          config.aspectRatio === ratio
-                            ? "border-primary bg-primary/10 text-primary"
-                            : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
-                        }`}
-                      >
-                        {ratio === "9:16" ? t("aspectVertical") : ratio === "16:9" ? t("aspectHorizontal") : t("aspectSquare")}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {/* 分辨率 */}
-                <div className="space-y-2">
-                  <span className="text-xs text-muted-foreground">{t("resolutionLabel")}</span>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(["720p", "1080p"] as const).map((res) => (
-                      <button
-                        key={res}
-                        aria-pressed={config.resolution === res}
-                        onClick={() => setConfig((c) => ({ ...c, resolution: res }))}
-                        className={`h-9 rounded-md text-xs border transition-all ${
-                          config.resolution === res
-                            ? "border-primary bg-primary/10 text-primary"
-                            : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
-                        }`}
-                      >
-                        {res}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* 合成按钮 */}
-            <div className="space-y-3">
-              {/* 背景音乐（可选，合成时混入并自动压低让位配音） */}
-              <div className="flex items-center justify-between p-3 rounded-lg border border-border/40 bg-muted/10">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium">{t("bgmOptionalTitle")}</p>
-                  <p className="text-[11px] text-muted-foreground truncate">{bgm ? t("bgmSelected", { name: bgm.name }) : t("bgmUploadHint")}</p>
-                </div>
-                <label className="shrink-0">
-                  <input type="file" accept="audio/*" className="hidden" disabled={isComposing || bgmUploading}
-                    onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadBgm(f); e.target.value = ""; }} />
-                  <span className={`inline-flex items-center h-8 px-3 rounded-md border border-border/60 text-xs cursor-pointer hover:border-primary/50 ${(isComposing || bgmUploading) ? "opacity-50 pointer-events-none" : ""}`}>
-                    {bgmUploading ? t("bgmUploading") : bgm ? t("bgmReplace") : t("bgmUploadCta")}
-                  </span>
-                </label>
-              </div>
-
-              {composeDone && <p role="status" className="text-center text-sm text-emerald-600">{t("composeDoneMsg")}</p>}
-
-              {/* 合成失败提示 */}
-              {composeError && (
-                <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20">
-                  <p className="text-xs text-destructive">⚠ {composeError}</p>
-                </div>
-              )}
-
-              {/* 成片预览 */}
-              {composeDone && outputUrl && (
-                <div className="rounded-lg overflow-hidden border border-border/50 bg-black">
-                  <video src={outputUrl} controls className="w-full max-h-[360px]" />
-                </div>
-              )}
-
-              <Button
-                onClick={startCompose}
-                disabled={isComposing || matrixRunning || clips.length === 0}
-                className="w-full brand-gradient text-white"
-              >
-                {isComposing ? (
-                  <>
-                    <LuLoaderCircle className="animate-spin mr-2 h-4 w-4" />
-                    {t("composing")}
-                  </>
-                ) : composeDone ? (
-                  t("composeRedo")
-                ) : (
-                  <>
-                    <LuPlay className="w-4 h-4 mr-1" />
-                    {t("composeStart")}
-                  </>
-                )}
-              </Button>
-
-              {composeDone && outputUrl && (
-                <>
-                  <a href={`${outputUrl}?download=1`} download>
-                    <Button variant="outline" className="w-full">{[t("downloadVideo"), versionLabel].filter(Boolean).join(" · ")}</Button>
-                  </a>
-                  <Link href={`/project/${id}/export?compositionId=${encodeURIComponent(outputId)}`}>
-                    <Button className="w-full bg-emerald-600 hover:bg-emerald-700 text-white">
-                      {t("nextExport")}
-                      <LuArrowRight className="w-4 h-4 ml-1" />
-                    </Button>
-                  </Link>
-                </>
-              )}
 
               {/* Variant matrix: hook × caption × BGM combos as
                   labeled outputs — same assets, compose-only reruns, zero AI-gen cost */}
@@ -1121,7 +1103,7 @@ export default function VideoPage() {
                         <Button
                           size="sm"
                           className="text-xs"
-                          disabled={matrixRunning || matrixCombos.length === 0 || isComposing}
+                          disabled={!ready || matrixRunning || matrixCombos.length === 0 || isComposing}
                           onClick={runMatrix}
                         >
                           {matrixRunning ? (
@@ -1163,9 +1145,12 @@ export default function VideoPage() {
                   )}
                 </div>
               )}
+
+                </div>
+              </aside>
             </div>
-          </div>
-        </div>
+          </>
+        )}
       </main>
     </div>
   );

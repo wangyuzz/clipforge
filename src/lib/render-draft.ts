@@ -1,0 +1,69 @@
+import type { RenderPreset } from "./compose-presets";
+import { parseStylePack, STYLE_PACK_FORMAT } from "./style-packs";
+
+export interface ComposeConfig {
+  ttsEnabled?: boolean;
+  bgm: string;
+  subtitlePosition: "bottom" | "center" | "top";
+  aspectRatio: "9:16" | "16:9" | "1:1";
+  resolution: "720p" | "1080p";
+  /** 渲染质量预设：快速/标准/高清 */
+  renderPreset: RenderPreset;
+  /** 带货：片尾购买 CTA 贴片 */
+  ctaEnabled: boolean;
+  ctaText: string;
+  /** 带货：左下角商品卡贴片（商品图缩略+名+购买引导，需商品图） */
+  productCard: boolean;
+  /** caption style preset: standard boxed / bold punch / minimal / word-by-word karaoke */
+  captionPreset: "standard" | "bold" | "minimal" | "karaoke";
+  /** 旁白闪避：旁白一响自动压低 BGM、停顿回升，旁白更清晰 */
+  bgmDuck: boolean;
+  /** 配乐强度（归一化 0..1，后端会再次做安全限制） */
+  bgmVolume: number;
+  /** voice grounding: TTS de-broadcast chain + room-tone bed (default on; off = clean studio read) */
+  voiceGround: boolean;
+}
+
+export type Cut = "direct_concat" | "ffmpeg_fade";
+type Draft = {
+  scriptId: string;
+  settings: Partial<Omit<ComposeConfig, "ttsEnabled">>;
+  transitions: Record<number, Cut>;
+  music: { path: string; name: string } | null;
+};
+
+const KEY = "daihuo-jianshou-render-drafts";
+function drafts(): Draft[] {
+  const value = JSON.parse((window.clipforgeStorage ?? window.localStorage).getItem(KEY) ?? "[]");
+  return Array.isArray(value) ? value.filter(row => typeof row?.scriptId === "string") : [];
+}
+
+// Only store edit decisions. Paid narration is a per-render choice.
+export function saveRenderDraft(scriptId: string, config: ComposeConfig, transitions: Draft["transitions"], music: Draft["music"]) {
+  const settings = { ...config };
+  delete settings.ttsEnabled;
+  const rows = drafts().filter(row => row.scriptId !== scriptId);
+  (window.clipforgeStorage ?? window.localStorage).setItem(KEY,
+    JSON.stringify([{ scriptId, settings, transitions, music }, ...rows.slice(0, 99)]));
+}
+
+export function readRenderDraft(projectId: string, scriptId: string): Draft | null {
+  const draft = drafts().find(row => row.scriptId === scriptId);
+  if (!draft?.settings) return null;
+  const c = draft.settings;
+  const pack = parseStylePack(JSON.stringify({ format: STYLE_PACK_FORMAT, name: "Draft", compose: { ...c, quality: c.renderPreset } }));
+  const { quality, ...style } = pack?.compose ?? {};
+  const settings: Draft["settings"] = { ...style };
+  if (quality) settings.renderPreset = quality;
+  if (c.resolution === "720p" || c.resolution === "1080p") settings.resolution = c.resolution;
+  if (c.subtitlePosition === "top" || c.subtitlePosition === "center" || c.subtitlePosition === "bottom") settings.subtitlePosition = c.subtitlePosition;
+  if (typeof c.voiceGround === "boolean") settings.voiceGround = c.voiceGround;
+  if (typeof c.ctaEnabled === "boolean") settings.ctaEnabled = c.ctaEnabled;
+  const music = draft.music;
+  const transitions: Draft["transitions"] = {};
+  for (const [id, mode] of Object.entries(draft.transitions ?? {})) {
+    if (mode === "direct_concat" || mode === "ffmpeg_fade") transitions[Number(id)] = mode;
+  }
+  return { scriptId, settings, transitions, music: typeof music?.path === "string" && typeof music.name === "string"
+    && music.path.startsWith("/api/files/" + projectId + "/bgm.") && /^bgm\.(?:[a-f0-9-]+\.)?(mp3|wav|aac|m4a)$/.test(music.path.split("/").at(-1) ?? "") && music.path.split("/").length === 5 ? music : null };
+}
