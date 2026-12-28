@@ -9,7 +9,7 @@ import { BUILTIN_INSPIRATION_TEMPLATES, type InspirationTemplate } from "@/lib/i
 import { useDraftStore } from "@/lib/stores/draft-store";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { formatQuotaYuan, getVideoModelSpec } from "@/lib/randian";
-import { Settings2, ChevronLeft, Sparkles, ImagePlus, ChevronDown, ArrowRight, FileVideo, FolderOpen, BookOpen, Link2, Type, ImageIcon, Layers } from "lucide-react";
+import { Settings2, ChevronLeft, Sparkles, ImagePlus, ChevronDown, ArrowRight, FileVideo, FolderOpen, BookOpen, Link2, Type, ImageIcon } from "lucide-react";
 import { useRecentProjects, stepFor, stageKeyFor } from "@/components/recent-projects";
 import { randomUUID } from "@/lib/uuid";
 import { useState, useRef, useEffect } from "react";
@@ -88,9 +88,6 @@ export default function StartPage() {
   const examples = getExampleProducts(locale);
 
   const [mode, setModeState] = useState<Mode>("topic");
-  // generation-task mode: the free/paid fork, explicit with cost up front
-  // (open-source BYOK — AI charges go to the user's own model platform, never to us)
-  const [genMode, setGenModeState] = useState<"free" | "ai">("ai");
   // commerce form (AI mode only): what the finished video looks like
   const [form, setFormState] = useState<FormId>("auto");
   const { characters } = useCharacterStore();
@@ -105,10 +102,6 @@ export default function StartPage() {
   const setMode = (v: Mode) => {
     setModeState(v);
     patchStartDraft({ mode: v });
-  };
-  const setGenMode = (v: "free" | "ai") => {
-    setGenModeState(v);
-    patchStartDraft({ genMode: v });
   };
   const setForm = (v: FormId) => {
     setFormState(v);
@@ -143,7 +136,6 @@ export default function StartPage() {
       const { startDraft, activeRemixTemplateId } = useDraftStore.getState();
       if (!new URLSearchParams(window.location.search).has("productId")) {
         setModeState(startDraft.mode);
-        setGenModeState(startDraft.genMode);
         setFormState(startDraft.form);
         setPresenterIdState(startDraft.presenterId);
         setProductNameState(startDraft.productName);
@@ -432,9 +424,8 @@ export default function StartPage() {
   };
 
   // creation-time choices flow into script generation and the script page's finishing gate
-  const creationPreset = () => (genMode === "ai" ? FORM_PRESETS[form] : FORM_PRESETS.auto);
+  const creationPreset = () => FORM_PRESETS[form];
   const genQuery = () => {
-    if (genMode !== "ai") return "";
     const p =
       (form === "presenter" || form === "drama") && presenterId
         ? `&presenter=${encodeURIComponent(presenterId)}`
@@ -442,7 +433,7 @@ export default function StartPage() {
     return `&gen=ai${p}`;
   };
   const creationCharacter = () => {
-    if (genMode !== "ai" || (form !== "presenter" && form !== "drama") || !presenterId) return null;
+    if ((form !== "presenter" && form !== "drama") || !presenterId) return null;
     const c = characters.find((x) => x.id === presenterId);
     return c ? { id: c.id, name: c.name, appearance: c.appearance || "", voiceStyle: c.voiceProfile?.style } : null;
   };
@@ -543,8 +534,7 @@ export default function StartPage() {
     return donePayload;
   };
 
-  const defaultTargetDuration = (freeFallback: number) => {
-    if (genMode !== "ai") return freeFallback;
+  const defaultTargetDuration = () => {
     const { defaultVideoModel, account: acc } = useSettingsStore.getState();
     const spec = getVideoModelSpec(defaultVideoModel || "", acc?.videoSpecs);
     const maxDur = spec.durations.length ? Math.max(...spec.durations) : 15;
@@ -555,7 +545,7 @@ export default function StartPage() {
     setStageIdx(0);
     const data = await postScriptStream(
       "/api/topic/script",
-      { topic: topic.trim(), narrationStyle: "knowledge", targetDuration: defaultTargetDuration(25), llmConfig: llmConfig() },
+      { topic: topic.trim(), narrationStyle: "knowledge", targetDuration: defaultTargetDuration(), llmConfig: llmConfig() },
       t("errTopicScript"),
     );
     if (!data.projectId) {
@@ -623,7 +613,7 @@ export default function StartPage() {
         productName,
         category: "other",
         productDescription: sellingPoints,
-        targetDuration: defaultTargetDuration(30),
+        targetDuration: defaultTargetDuration(),
         styleType: creationPreset().styleType,
         videoMode: creationPreset().videoMode,
         productImages: paths,
@@ -656,7 +646,7 @@ export default function StartPage() {
         productName: p.title || t("linkProductFallback"),
         category: "other",
         productDescription: p.description || "",
-        targetDuration: defaultTargetDuration(30),
+        targetDuration: defaultTargetDuration(),
         styleType: creationPreset().styleType,
         videoMode: creationPreset().videoMode,
         productImages: data.productImages || [],
@@ -898,19 +888,8 @@ export default function StartPage() {
               </div>
             )}
 
-            {mobile && (
-              <div className="cf-methods" role="group" aria-label={t("creationMethod")}>
-                <button aria-pressed={genMode === "free"} onClick={() => setGenMode("free")}>
-                  <Layers size={16} />{t("genFree")}
-                </button>
-                <button aria-pressed={genMode === "ai"} onClick={() => setGenMode("ai")}>
-                  <Sparkles size={16} />{t("genAi")}
-                </button>
-              </div>
-            )}
-            {/* commerce form: only asked when it actually changes the outcome (AI visuals);
-                the free quick cut uses generic stock footage where this choice is moot */}
-            {genMode === "ai" && mode !== "topic" && (
+            {/* commerce form: what the finished AI video looks like */}
+            {mode !== "topic" && (
               <div className="cf-formrow">
                 <span className="cf-form-lbl">{t("formLabel")}</span>
                 {(Object.keys(FORM_PRESETS) as FormId[]).map((f) => (
@@ -927,7 +906,7 @@ export default function StartPage() {
               </div>
             )}
             {/* presenter picking follows the domestic digital-human convention: face → lines → voice */}
-            {genMode === "ai" && mode !== "topic" && (form === "presenter" || form === "drama") && characters.length > 0 && (
+            {mode !== "topic" && (form === "presenter" || form === "drama") && characters.length > 0 && (
               <div className="cf-formrow">
                 <span className="cf-form-lbl">{t("presenterLabel")}</span>
                 <select className="cf-form-select" value={presenterId} onChange={(e) => setPresenterId(e.target.value)}>
@@ -943,34 +922,25 @@ export default function StartPage() {
                 <button className="cf-token" onClick={() => setAccessOpen(true)}>
                   <Settings2 size={15} />{t("modelDefaults")} · {token?.name || "#" + account.selected}<ChevronDown size={14} />
                 </button>
-                <CreationModels visuals={genMode === "ai"} />
+                <CreationModels visuals />
                 {!account.catalog.text.length && <p className="cf-err">{t("noTextModel")}</p>}
               </div>
             ) : null}
-            {genMode === "ai" && (
-              <details className="cf-options">
-                <summary>{t("moreOptions")}</summary>
-                <ProductionProfilePicker />
-              </details>
-            )}
+            <details className="cf-options">
+              <summary>{t("moreOptions")}</summary>
+              <ProductionProfilePicker />
+            </details>
             <div className="cf-cta-row">
               {(!mobile || mode !== "upload") && <button type="button" aria-label={t("dropTitle")} title={t("dropTitle")} className="rc-add" onClick={() => {
                 switchMode("upload");
                 requestAnimationFrame(() => fileRef.current?.click());
               }}><ImagePlus size={17} />{mobile && t("tabUpload")}</button>}
-              {!mobile && <label className="rc-choice rc-method">
-                <Layers size={15} />
-                <select aria-label={t("creationMethod")} value={genMode} onChange={e => setGenMode(e.target.value as "ai" | "free")}>
-                  <option value="free">{t("genFree")}</option>
-                  <option value="ai">{t("genAi")}</option>
-                </select><ChevronDown size={13} />
-              </label>}
               {!account?.selected && (
                 <button className="cf-pick-models" onClick={() => setAccessOpen(true)}>
                   <Settings2 size={15} />{t("selectModels")}
                 </button>
               )}
-              <span className="rc-mode-note" aria-live="polite">{canStart ? t(genMode === "ai" ? "genAiDesc" : "genFreeDesc") : startHint}</span>
+              <span className="rc-mode-note" aria-live="polite">{canStart ? t("genAiDesc") : startHint}</span>
               <button className="cf-cta" aria-label={t("ctaStart")} title={t("ctaStart")} onClick={onStart} disabled={!canStart || busy}>
                 <Sparkles size={16} />{t("ctaStart")}
               </button>

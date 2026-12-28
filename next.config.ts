@@ -21,6 +21,10 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  // Allow large multipart video/audio uploads (up to 80MB in API routes) to pass through src/proxy.ts without hitting Next.js 16's 10MB default proxy buffer cap.
+  experimental: {
+    proxyClientMaxBodySize: "100mb",
+  },
   // better-sqlite3 and sharp are native modules; mark them external (loaded via require, so the bundler won't try to bundle .node files)
   serverExternalPackages: ["better-sqlite3", "sharp"],
   // Keep the file trace honest: nft's conservative directory collection was dragging the local

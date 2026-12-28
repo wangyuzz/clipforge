@@ -25,6 +25,22 @@ const EXTENSIONS: Record<string, string> = {
   "video/webm": ".webm",
   "video/quicktime": ".mov",
 };
+const MIME_BY_EXT: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+};
+
+function resolveMime(file: File): string {
+  const raw = (file.type || "").split(";")[0].trim().toLowerCase();
+  if (IMAGE_MIME.has(raw) || VIDEO_MIME.has(raw)) return raw;
+  return MIME_BY_EXT[extname(file.name).toLowerCase()] || raw;
+}
 
 function parseConfig(value: FormDataEntryValue | null): LLMConfig | null {
   if (typeof value !== "string") return null;
@@ -50,7 +66,8 @@ export async function POST(req: NextRequest) {
   if (!(file instanceof File)) return apiError(req, "请选择图片或视频", "Choose an image or video", 400);
   if (!config) return apiError(req, "请先配置可看图的视觉模型", "Configure a vision-capable model first", 400);
 
-  const mediaType = IMAGE_MIME.has(file.type) ? "image" : VIDEO_MIME.has(file.type) ? "video" : null;
+  const resolvedMime = resolveMime(file);
+  const mediaType = IMAGE_MIME.has(resolvedMime) ? "image" : VIDEO_MIME.has(resolvedMime) ? "video" : null;
   if (!mediaType) return apiError(req, "仅支持 JPG、PNG、WebP、MP4、WebM、MOV", "Only JPG, PNG, WebP, MP4, WebM, and MOV are supported", 400);
   const limit = mediaType === "image" ? IMAGE_MAX : VIDEO_MAX;
   if (file.size > limit) {
@@ -59,7 +76,7 @@ export async function POST(req: NextRequest) {
 
   const workingDir = await mkdtemp(join(tmpdir(), "clipforge-media-"));
   try {
-    const extension = EXTENSIONS[file.type] || extname(file.name) || ".bin";
+    const extension = EXTENSIONS[resolvedMime] || extname(file.name) || ".bin";
     const mediaPath = join(workingDir, `source${extension}`);
     await writeFile(mediaPath, Buffer.from(await file.arrayBuffer()));
     const metadata = await probeMedia(mediaPath);
@@ -79,7 +96,7 @@ export async function POST(req: NextRequest) {
     }
 
     const bytes = await readFile(visualPath);
-    const mime = mediaType === "video" ? "image/png" : file.type;
+    const mime = mediaType === "video" ? "image/png" : resolvedMime;
     const sampleContext = mediaType === "video"
       ? `duration ${metadata.duration.toFixed(1)}s; ${cuts.length + 1} detected shots; representative frames at ${frameTimes.map((time) => `${time}s`).join(", ") || "even intervals"}`
       : undefined;

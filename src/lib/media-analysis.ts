@@ -1,6 +1,6 @@
 import type OpenAI from "openai";
 import type { LLMConfig } from "@/lib/script-engine/generator";
-import { extractJSON } from "@/lib/script-engine/generator";
+import { extractJSON, reasoningParams } from "@/lib/script-engine/generator";
 import { createLLMClient, jsonModeParams, withLLMErrors } from "@/lib/llm-error";
 
 export interface MediaAnalysisResult {
@@ -115,10 +115,15 @@ export async function analyzeVisualMedia(input: {
       model,
       messages: [{ role: "user", content }],
       temperature: 0.2,
-      max_tokens: 2500,
+      max_tokens: 6000,
+      ...reasoningParams(input.config.baseUrl),
       ...jsonModeParams(input.config.baseUrl),
     }),
     { ...input.config, model },
   );
-  return parseMediaAnalysis(response.choices[0]?.message?.content || "", input.mediaType);
+  const rawContent = response.choices[0]?.message?.content || "";
+  if (!rawContent.trim()) {
+    throw new Error("当前模型未返回视觉解构结果，请在设置中选择支持看图的多模态模型（如 GPT / Claude / Gemini / Qwen-VL）");
+  }
+  return parseMediaAnalysis(rawContent, input.mediaType);
 }

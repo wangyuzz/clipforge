@@ -17,12 +17,11 @@ import { Input } from "@/components/ui/input";
 import type { Shot } from "@/lib/db/schema";
 import { JUDGE_META, type JudgeReport, autoApplicableRewrites, autoApplicableDescriptionRewrites } from "@/lib/script-judge";
 import { useTemplateStore } from "@/lib/stores/template-store";
-import { narrationSettings, useSettingsStore } from "@/lib/stores/settings-store";
+import { useSettingsStore } from "@/lib/stores/settings-store";
 import { useCharacterStore } from "@/lib/stores/project-store";
 import { resolveDefaultModelTarget, buildImageOptions, filmVideoRequest, toEditVariant } from "@/lib/gen-params";
 import type { FilmPreview } from "@/lib/storyboard-film";
 import { useT, useLocale } from "@/lib/i18n";
-import { STAGE_LABEL_KEYS } from "@/lib/pipeline-stages";
 import { friendlyError } from "@/lib/friendly-error";
 import { ProjectHeader } from "@/components/project-header";
 
@@ -161,7 +160,7 @@ export default function ScriptPage() {
       const isTopic = projectMeta.contentType === "topic";
       // topic projects use /api/topic/script (no product needed); otherwise use the commerce script engine
       const endpoint = isTopic ? "/api/topic/script" : "/api/llm/script";
-      const defaultTargetDuration = genPref === "ai" ? 15 : (isTopic ? 25 : 30);
+      const defaultTargetDuration = 15;
       const payload = isTopic
         ? {
             projectId: id,
@@ -302,124 +301,13 @@ export default function ScriptPage() {
     setEditingShotId(null);
     setEditStatus("");
   };
-  // ---- one-click auto-finish: script → auto-fill footage → compose → export, all keyless.
-  // Mirrors the batch page's autoCompose so the single-project web flow isn't the only path that
-  // can't run end-to-end automatically. Compose is polled by the exact compositionId (precise, race-free). ----
-  const [autoFinishing, setAutoFinishing] = useState(false);
-  const [autoFinishStage, setAutoFinishStage] = useState("");
-  const [autoFinishError, setAutoFinishError] = useState("");
-  // Hands-off mode (?auto=1, set by the /start hero flows): auto-run the same chain and show a
-  // takeover progress card instead of dropping beginners into the full editor. "转手动" simply
-  // reveals the editor — the running chain is untouched.
-  const [autoMode, setAutoMode] = useState(false);
-  const [autoModeTriggered, setAutoModeTriggered] = useState(false);
-  // generation-task mode chosen on the studio card (?gen=ai): the free chain stays hands-off,
-  // the AI chain stops at the script gate — money is only spent after one explicit click here
-  const [genPref, setGenPref] = useState<"free" | "ai">("free");
   // presenter picked at creation time (?presenter=<id>) — resolved to their sheet for identity locking
   const [presenterParam, setPresenterParam] = useState("");
   useEffect(() => {
     const qs = new URLSearchParams(window.location.search);
-    if (qs.get("auto") === "1") setAutoMode(true);
-    if (qs.get("gen") === "ai") setGenPref("ai");
     const p = qs.get("presenter");
     if (p) setPresenterParam(p);
   }, []);
-  // (the ?auto=1 fresh-start trigger lives below, after the pipeline re-attach check)
-
-  // The free chain now runs SERVER-SIDE (pipeline_runs): the page only starts a run and
-  // observes it, so closing/refreshing the tab no longer kills the chain — reopening the
-  // project re-attaches to the live run, and a failed run offers resume-from-breakpoint.
-  const [resumableRun, setResumableRun] = useState<{ id: string; stage: string; interrupted?: boolean; error?: string | null } | null>(null);
-
-  /** Poll the project's latest pipeline run to a terminal status, mirroring stage labels. */
-  const attachPipeline = async () => {
-    setAutoFinishing(true);
-    setAutoFinishError("");
-    setResumableRun(null);
-    try {
-      // 2.5s × 312 ≈ 13 min, above the server-side compose polling budget
-      for (let i = 0; i < 312; i++) {
-        const d = await fetch(`/api/project/${id}/pipeline`).then((x) => x.json()).catch(() => ({}));
-        const run = d?.run;
-        if (!run) throw new Error(t("autoFinishFailed"));
-        const labelKey = STAGE_LABEL_KEYS[run.stage as keyof typeof STAGE_LABEL_KEYS];
-        setAutoFinishStage(labelKey ? t(labelKey) : t("autoFinishSelecting"));
-        if (run.status === "done") { router.push(`/project/${id}/export`); return; }
-        if (run.status === "failed") {
-          setResumableRun({ id: run.id, stage: run.stage, interrupted: run.interrupted });
-          throw new Error(run.error === "interrupted" ? t("pipelineInterrupted") : run.error || t("autoFinishFailed"));
-        }
-        await new Promise((r) => setTimeout(r, 2500));
-      }
-      throw new Error(t("autoFinishFailed"));
-    } catch (err) {
-      setAutoFinishError(friendlyError(err, locale));
-      setAutoFinishing(false);
-    }
-  };
-
-  /** Start (or resume) the server-side run, then attach as an observer. */
-  const startPipeline = async (resume: boolean) => {
-    if (autoFinishing) return;
-    if (!resume && !currentScript) return;
-    setAutoFinishing(true);
-    setAutoFinishError("");
-    setAutoFinishStage(t("autoFinishSelecting"));
-    try {
-      const res = await fetch(`/api/project/${id}/pipeline`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...narrationSettings(),
-          ...(resume ? { resume: true } : { scriptId: currentScript!.id }),
-          // LLM config opt-in: enables the judge quality pass + semantic footage rerank
-          ...(llm.baseUrl && llm.model ? { llmConfig: { baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model } } : {}),
-        }),
-      });
-      if (!res.ok) throw new Error(t("autoFinishFailed"));
-      await attachPipeline();
-    } catch (err) {
-      setAutoFinishError(friendlyError(err, locale));
-      setAutoFinishing(false);
-    }
-  };
-
-  const autoFinish = () => startPipeline(false);
-
-  // On entry, look for a live or breakpointed run BEFORE any fresh auto start:
-  // live → re-attach (the "came back after closing the tab" path);
-  // failed → surface the resume/restart choice instead of silently starting over.
-  const [pipelineChecked, setPipelineChecked] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const d = await fetch(`/api/project/${id}/pipeline`).then((x) => x.json()).catch(() => ({}));
-        if (cancelled) return;
-        const run = d?.run;
-        if (run?.status === "running") {
-          setAutoModeTriggered(true); // suppress the fresh ?auto=1 trigger — we're already attached
-          void attachPipeline();
-        } else if (run?.status === "failed") {
-          setResumableRun({ id: run.id, stage: run.stage, interrupted: run.interrupted, error: run.error ?? null });
-        }
-      } finally {
-        if (!cancelled) setPipelineChecked(true);
-      }
-    })();
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot on mount; attachPipeline is a stable page-level handler
-  }, [id]);
-
-  // ?auto=1 fresh start (from the /start hero flows) — only after the re-attach check settled,
-  // so an already-live or breakpointed run is never silently restarted from the top
-  useEffect(() => {
-    if (!autoMode || autoModeTriggered || loading || loadFailed || !currentScript || !pipelineChecked || resumableRun) return;
-    setAutoModeTriggered(true);
-    // the AI path lands on the "script ready" gate instead of auto-running the free chain
-    if (!savedShots && genPref !== "ai") autoFinish();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- autoFinish is a stable page-level handler; triggering once per auto entry
-  }, [autoMode, autoModeTriggered, loading, loadFailed, savedShots, currentScript, genPref, pipelineChecked, resumableRun]);
 
   // ---- AI film chain (grid → one-call film): the paid path. The free script above is the
   // zero-cost "video plan" gate — money is only spent after this one explicit click, and the
@@ -462,7 +350,7 @@ export default function ScriptPage() {
   // Phase 1 — free preview only (no forced judge pass that delays generation by 30-60s).
   // Money moves only after the user confirms THIS preview.
   const runAiFilm = async () => {
-    if (!currentScript || aiFilming || autoFinishing) return;
+    if (!currentScript || aiFilming) return;
     setAiFilming(true);
     setAiFilmError("");
     setFilmPreview(null);
@@ -854,7 +742,7 @@ export default function ScriptPage() {
     );
   }
 
-  if ((autoMode && !resumableRun && !autoFinishError && (autoFinishing || !autoModeTriggered)) || aiFilming) {
+  if (aiFilming) {
     return (
       <div className="min-h-screen grid-bg">
         {headerBar}
@@ -867,17 +755,11 @@ export default function ScriptPage() {
           </div>
           <h2 className="text-xl font-bold">{t("autoModeTitle")}</h2>
           <p className="mt-2 text-sm text-primary">
-            {aiFilming ? (aiFilmStage || t("aiFilmRender")) : (autoFinishStage || t("autoFinishSelecting"))}
+            {aiFilmStage || t("aiFilmRender")}
           </p>
           <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-            {aiFilming ? t("aiFilmHint") : t("autoModeHint")}
+            {t("aiFilmHint")}
           </p>
-          {/* the paid film call keeps running server-side — no "go manual" escape mid-flight */}
-          {!aiFilming && (
-            <Button variant="outline" size="sm" className="mt-8 text-xs" onClick={() => setAutoMode(false)}>
-              {t("autoModeManual")}
-            </Button>
-          )}
         </main>
       </div>
     );
@@ -888,40 +770,6 @@ export default function ScriptPage() {
       {headerBar}
 
       <main className="mx-auto max-w-7xl px-6 py-8">
-        {/* breakpoint choice: a failed/interrupted server-side run offers resume (default) or a
-            clean restart — the beginner never loses a half-finished chain to a closed tab again */}
-        {resumableRun && !autoFinishing && !aiFilming && (
-          <div className="mx-auto mb-5 max-w-2xl rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
-            <p className="text-sm font-medium text-amber-500">
-              ⏸ {resumableRun.interrupted ? t("pipelineInterruptedTitle") : t("pipelineFailedTitle")}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t("pipelineResumeDesc", {
-                stage: STAGE_LABEL_KEYS[resumableRun.stage as keyof typeof STAGE_LABEL_KEYS]
-                  ? t(STAGE_LABEL_KEYS[resumableRun.stage as keyof typeof STAGE_LABEL_KEYS])
-                  : resumableRun.stage,
-              })}
-            </p>
-            {resumableRun.error && resumableRun.error !== "interrupted" && (
-              <p className="mt-1.5 rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
-                {resumableRun.error}
-              </p>
-            )}
-            <div className="mt-2.5 flex flex-wrap gap-2">
-              <Button size="sm" className="brand-gradient text-white" onClick={() => startPipeline(true)}>
-                {t("pipelineResume")}
-              </Button>
-              <Button size="sm" variant="outline" disabled={!currentScript} onClick={() => startPipeline(false)}>
-                {t("pipelineRestart")}
-              </Button>
-              <Link href={`/project/${id}/assets`}>
-                <Button size="sm" variant="outline">
-                  {locale === "en" ? "Open Assets" : "去素材页补充画面"}
-                </Button>
-              </Link>
-            </div>
-          </div>
-        )}
         {uiMode === "simple" ? (
           /* Beginner view: script text + one big button. No storyboard, no panels. */
           <div className="mx-auto max-w-2xl space-y-4">
@@ -956,9 +804,9 @@ export default function ScriptPage() {
                 </p>
               </CardContent>
             </Card>
-            {(autoFinishError || aiFilmError) && (
+            {aiFilmError && (
               <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-destructive">
-                {autoFinishError || aiFilmError}
+                {aiFilmError}
               </div>
             )}
             <div className="flex flex-col items-center gap-3">
@@ -966,36 +814,18 @@ export default function ScriptPage() {
                 <summary className={savedShots ? "mb-3 cursor-pointer text-center text-sm text-muted-foreground" : "hidden"}>
                   {locale === "zh" ? "重新生成成片" : "Generate another film"}
                 </summary>
-              {/* two finishing paths, primary = what was chosen on the studio card; the AI one
-                  is the single paid click (billed to the user's own model platform) */}
-              <div className="grid w-full gap-3 sm:grid-cols-2">
-                <Button
-                  size="lg"
-                  variant={genPref === "ai" ? "outline" : "default"}
-                  className={`h-auto w-full flex-col gap-1 py-3 ${genPref === "ai" ? "" : "brand-gradient text-white"}`}
-                  disabled={autoFinishing || aiFilming || !currentScript}
-                  onClick={autoFinish}
-                >
-                  <span className="text-sm font-semibold">
-                    {autoFinishing ? (autoFinishStage || t("autoFinish")) : `⚡ ${t("autoFinish")}`}
-                  </span>
-                  <span className={`text-[11px] font-normal ${genPref === "ai" ? "text-muted-foreground" : "text-white/85"}`}>
-                    {t("autoFinishDesc")}
-                  </span>
-                </Button>
-                <Button
-                  size="lg"
-                  variant={genPref === "ai" ? "default" : "outline"}
-                  className={`h-auto w-full flex-col gap-1 py-3 ${genPref === "ai" ? "brand-gradient text-white -order-1" : ""}`}
-                  disabled={autoFinishing || aiFilming || !currentScript}
-                  onClick={runAiFilm}
-                >
-                  <span className="text-sm font-semibold">{`✨ ${t("aiFilmCta")}`}</span>
-                  <span className={`text-[11px] font-normal ${genPref === "ai" ? "text-white/85" : "text-muted-foreground"}`}>
-                    {t("aiFilmCtaDesc")}
-                  </span>
-                </Button>
-              </div>
+              <Button
+                size="lg"
+                variant="default"
+                className="brand-gradient h-auto w-full flex-col gap-1 py-3 text-white"
+                disabled={aiFilming || !currentScript}
+                onClick={runAiFilm}
+              >
+                <span className="text-sm font-semibold">{`✨ ${t("aiFilmCta")}`}</span>
+                <span className="text-[11px] font-normal text-white/85">
+                  {t("aiFilmCtaDesc")}
+                </span>
+              </Button>
               <p className="mt-3 text-center text-xs text-muted-foreground">{t("aiFilmCostNote")}</p>
               </details>
               <div className="flex items-center gap-3">
@@ -1100,27 +930,8 @@ export default function ScriptPage() {
                       <>⚖️ {t("judgeButton")}</>
                     )}
                   </Button>
-                  <Button
-                    variant="outline"
-                    className="text-sm"
-                    disabled={autoFinishing}
-                    onClick={autoFinish}
-                    title={t("autoFinishHint")}
-                  >
-                    {autoFinishing ? (
-                      <>
-                        <LuLoaderCircle className="w-4 h-4 mr-1 animate-spin" />
-                        {autoFinishStage || t("autoFinish")}
-                      </>
-                    ) : (
-                      <>
-                        <LuWand className="w-4 h-4 mr-1" />
-                        {t("autoFinish")}
-                      </>
-                    )}
-                  </Button>
                   <Link href={`/project/${id}/assets`}>
-                    <Button className="brand-gradient text-white text-sm" disabled={autoFinishing}>
+                    <Button className="brand-gradient text-white text-sm">
                       {t("nextStepAssets")}
                       <LuArrowRight className="w-4 h-4 ml-1" />
                     </Button>
@@ -1208,11 +1019,6 @@ export default function ScriptPage() {
                 </Card>
               )}
 
-              {autoFinishError && (
-                <div className="mb-4 rounded-lg border border-red-500/40 bg-red-500/5 px-4 py-2.5 text-xs text-red-400">
-                  {autoFinishError}
-                </div>
-              )}
               {/* regenerate errors (e.g. missing LLM key) used to fail silently in this view —
                   render them here with a direct jump to Settings */}
               {genError && (
