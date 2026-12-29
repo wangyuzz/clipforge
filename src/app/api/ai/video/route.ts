@@ -153,6 +153,18 @@ export async function POST(req: NextRequest) {
       ...(controlPlan && { controlPlan }),
     });
 
+    // Two-phase client polling mode: return immediately with taskId so the UI can poll
+    // /api/ai/video/task for live progress bars without holding one long HTTP connection.
+    if (body.async === true) {
+      return NextResponse.json({
+        async: true,
+        taskId,
+        modelId,
+        recoveryRecorded: !!rowId,
+        status: "processing",
+      });
+    }
+
     // Phase 2: wait. Transient status-query failures are tolerated inside waitForTask;
     // if it still fails, the task is marked "unknown"/"failed" but never dropped.
     try {

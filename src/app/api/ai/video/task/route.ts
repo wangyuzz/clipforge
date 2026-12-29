@@ -79,6 +79,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         taskId,
         status: status.status,
+        progress: typeof status.progress === "number" ? status.progress : undefined,
         videoUrls,
         error: status.error,
       });

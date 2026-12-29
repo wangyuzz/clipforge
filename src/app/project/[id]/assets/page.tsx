@@ -173,8 +173,17 @@ export default function AssetsPage() {
   // real tail frames of videos generated THIS session (shotId → extracted last-frame URL);
   // tail-chain mode starts the next shot from here for a pixel-continuous cut
   const lastFrameByShot = useRef(new Map<number, string>());
-  // shots currently being converted to motion
+  // shots currently being converted to motion + live per-shot progress bar state
   const [motionShots, setMotionShots] = useState<Set<number>>(new Set());
+  const [motionProgress, setMotionProgress] = useState<
+    Record<number, { stage: "submitting" | "generating" | "saving"; apiProgress?: number; startedAt: number; taskId?: string }>
+  >({});
+  const [motionNowMs, setMotionNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (motionShots.size === 0) return;
+    const timer = window.setInterval(() => setMotionNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [motionShots.size]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isBatchGenerating, setIsBatchGenerating] = useState(false);
@@ -711,7 +720,10 @@ export default function AssetsPage() {
         if (prev) tailFirstFrame = prev.lastFrameUrl ?? lastFrameByShot.current.get(prev.shotId);
       }
       const effectiveFirstFrame = tailFirstFrame ?? firstFrame;
+      const startedAt = Date.now();
+      setMotionNowMs(startedAt);
       setMotionShots((prev) => new Set(prev).add(shotId));
+      setMotionProgress((prev) => ({ ...prev, [shotId]: { stage: "submitting", startedAt } }));
       // Motion prompt, not the static image prompt: the first frame already fixes the
       // composition — the text's job is camera path + subject action + fidelity constraints
       const motionPrompt = buildMotionPrompt({
@@ -808,6 +820,7 @@ export default function AssetsPage() {
             baseUrl: videoModelTarget.baseUrl,
             mode: controlPlan.mode,
             prompt: finalPrompt,
+            async: true,
             ...(controlPlan.firstFrameUrl && { imageUrl: controlPlan.firstFrameUrl }),
             ...(controlPlan.lastFrameUrl && { lastImageUrl: controlPlan.lastFrameUrl }),
             ...(referenceImageUrls.length && { referenceImageUrls }),
@@ -835,11 +848,97 @@ export default function AssetsPage() {
           }
           throw new Error(data.error || t("errorImageToVideoFailed"));
         }
-        const url = data.videoUrls?.[0];
+
+        let url: string | undefined = data.videoUrls?.[0];
+        const taskId: string | undefined = data.taskId;
+        const recoveryRecorded = Boolean(data.recoveryRecorded);
+        const resolvedModelId: string = data.modelId || videoModelTarget.model;
+
+        if (data.async && taskId) {
+          setMotionProgress((prev) => ({
+            ...prev,
+            [shotId]: { stage: "generating", startedAt, taskId },
+          }));
+          const deadline = Date.now() + 10 * 60 * 1000;
+          let consecutiveErrors = 0;
+          while (!url) {
+            if (Date.now() > deadline) {
+              await reloadPendingTasks();
+              throw new Error(
+                t("errorWithTaskId", {
+                  msg: locale === "zh" ? "视频生成等待超时，任务仍在云端运行，可在上方恢复结果" : "Video generation timed out; task is still running and recoverable",
+                  taskId,
+                })
+              );
+            }
+            await new Promise((resolve) => window.setTimeout(resolve, 3000));
+            try {
+              const pollRes = await fetch("/api/ai/video/task", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  provider: videoModelTarget.provider,
+                  apiKey: videoModelTarget.apiKey,
+                  baseUrl: videoModelTarget.baseUrl,
+                  model: resolvedModelId,
+                  taskId,
+                  wait: false,
+                }),
+              });
+              const pollData = await pollRes.json().catch(() => ({}));
+              if (!pollRes.ok) {
+                if (pollRes.status === 500 && pollData.recoverable === false) {
+                  throw new Error(pollData.error || t("errorImageToVideoFailed"));
+                }
+                consecutiveErrors += 1;
+                if (consecutiveErrors >= 6) {
+                  await reloadPendingTasks();
+                  throw new Error(
+                    t("errorWithTaskId", { msg: pollData.error || t("errorImageToVideoFailed"), taskId })
+                  );
+                }
+                continue;
+              }
+              consecutiveErrors = 0;
+              if (pollData.status === "failed" || pollData.status === "cancelled") {
+                throw new Error(pollData.error || t("errorImageToVideoFailed"));
+              }
+              if (typeof pollData.progress === "number" && Number.isFinite(pollData.progress)) {
+                const pct = Math.min(99, Math.max(0, Math.round(pollData.progress)));
+                setMotionProgress((prev) => {
+                  const cur = prev[shotId];
+                  return cur
+                    ? { ...prev, [shotId]: { ...cur, stage: "generating", apiProgress: Math.max(cur.apiProgress ?? 0, pct) } }
+                    : prev;
+                });
+              }
+              if (pollData.status === "completed") {
+                url = pollData.videoUrls?.[0];
+                if (!url) throw new Error(t("errorEmptyResult"));
+              }
+            } catch (pollErr) {
+              if (pollErr instanceof Error && !/Failed to fetch|NetworkError/i.test(pollErr.message)) {
+                throw pollErr;
+              }
+              consecutiveErrors += 1;
+              if (consecutiveErrors >= 6) {
+                await reloadPendingTasks();
+                throw new Error(
+                  t("errorWithTaskId", { msg: t("errorImageToVideoFailed"), taskId })
+                );
+              }
+            }
+          }
+        }
+
         if (!url) throw new Error(t("errorEmptyResult"));
+        setMotionProgress((prev) => ({
+          ...prev,
+          [shotId]: { ...(prev[shotId] ?? { startedAt }), stage: "saving" },
+        }));
         // save as this shot's asset (video will be downloaded locally); compose processes it as a video clip (including native audio track detection).
         // Persist the motion prompt actually sent AND the source keyframe (provenance + re-run/chaining)
-        await saveVideoAsset(shotId, url, finalPrompt, videoModelTarget.provider, data.modelId || videoModelTarget.model, effectiveFirstFrame, controlSummary, data.taskId && data.recoveryRecorded ? data.taskId : undefined);
+        await saveVideoAsset(shotId, url, finalPrompt, videoModelTarget.provider, resolvedModelId, effectiveFirstFrame, controlSummary, taskId && recoveryRecorded ? taskId : undefined);
         window.dispatchEvent(new Event("randian:refresh-quota"));
       } catch (e) {
         setAssets((prev) =>
@@ -849,6 +948,12 @@ export default function AssetsPage() {
         setMotionShots((prev) => {
           const next = new Set(prev);
           next.delete(shotId);
+          return next;
+        });
+        setMotionProgress((prev) => {
+          if (!(shotId in prev)) return prev;
+          const next = { ...prev };
+          delete next[shotId];
           return next;
         });
       }
@@ -1921,6 +2026,28 @@ export default function AssetsPage() {
                   asset.status === "generating" ||
                   motionShots.has(asset.shotId) ||
                   uploadingShot === asset.shotId;
+                const mProg = motionShots.has(asset.shotId) ? motionProgress[asset.shotId] : undefined;
+                const motionElapsedSec = mProg ? Math.max(0, Math.floor((motionNowMs - mProg.startedAt) / 1000)) : 0;
+                const motionPct = mProg
+                  ? mProg.stage === "submitting"
+                    ? 8
+                    : mProg.stage === "saving"
+                      ? 96
+                      : Math.min(
+                          92,
+                          Math.max(
+                            mProg.apiProgress ?? 0,
+                            Math.round(12 + 78 * (1 - Math.exp(-motionElapsedSec / 32)))
+                          )
+                        )
+                  : 0;
+                const motionStageLabel = mProg
+                  ? mProg.stage === "submitting"
+                    ? (locale === "zh" ? "准备素材中" : "Preparing…")
+                    : mProg.stage === "saving"
+                      ? (locale === "zh" ? "保存视频中" : "Saving video…")
+                      : (locale === "zh" ? "视频生成中" : "Generating video")
+                  : "";
                 // per-shot real/AI chip (same classification as the mix meter above)
                 const reality = shotReality({
                   visualSource: asset.visualSource,
@@ -1952,6 +2079,12 @@ export default function AssetsPage() {
                                     {asset.isVideo ? <LuPlay className="w-3.5 h-3.5" /> : <LuMaximize2 className="w-3.5 h-3.5" />}
                                   </span>
                                 </span>
+                                {mProg && (
+                                  <span className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-medium tabular-nums text-white backdrop-blur-sm">
+                                    <LuLoaderCircle className="h-3 w-3 animate-spin" />
+                                    {motionPct}%
+                                  </span>
+                                )}
                               </button>
                             ) : asset.status === "done" ? (
                               <div className="w-full h-full bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center">
@@ -2118,6 +2251,25 @@ export default function AssetsPage() {
                             <p className="text-xs text-amber-600 dark:text-amber-500 mt-2">
                               {t("keyframeStaticWarn", { words: keyframeStaticWarnings(asset.prompt || asset.description).join("、") })}
                             </p>
+                          )}
+                          {mProg && (
+                            <div className="mt-3 space-y-1.5 rounded-xl border border-border/70 bg-secondary/45 px-3 py-2.5">
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                                  <LuLoaderCircle className="h-3.5 w-3.5 animate-spin text-[var(--studio-accent)]" />
+                                  {motionStageLabel}
+                                </span>
+                                <span className="tabular-nums text-muted-foreground">
+                                  {motionPct}%{motionElapsedSec > 0 ? ` · ${motionElapsedSec}s` : ""}
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                                <div
+                                  className="h-full rounded-full bg-gradient-to-r from-[#f05a24] to-[#ff8552] transition-[width] duration-700 ease-out"
+                                  style={{ width: `${motionPct}%` }}
+                                />
+                              </div>
+                            </div>
                           )}
                           {asset.error && (
                             <p className="text-xs text-destructive mt-2">⚠ {asset.error}</p>

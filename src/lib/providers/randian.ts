@@ -18,7 +18,7 @@ interface Job {
   id?: string;
   task_id?: string;
   status?: string;
-  progress?: number;
+  progress?: number | string;
   data?: Job;
   content?: Job;
   metadata?: { url?: string };
@@ -191,10 +191,20 @@ export class RandianProvider extends OpenAIProvider {
         result: { taskId, modelId: "", videoUrls: [url] },
       };
     }
+    const rawProgress = job.progress;
+    const parsedProgress =
+      typeof rawProgress === "number" && Number.isFinite(rawProgress)
+        ? Math.min(99, Math.max(0, Math.round(rawProgress)))
+        : typeof rawProgress === "string" && rawProgress.trim()
+          ? (() => {
+              const n = Number.parseFloat(rawProgress.replace(/%/g, "").trim());
+              return Number.isFinite(n) ? Math.min(99, Math.max(0, Math.round(n))) : undefined;
+            })()
+          : undefined;
     return {
       taskId,
       status: state === "queued" ? "pending" : "processing",
-      progress: job.progress,
+      progress: parsedProgress,
     };
   }
 }
