@@ -1407,20 +1407,39 @@ export default function AssetsPage() {
                   </select>
                 </label>
               )}
-              {videoModelTarget && uiMode !== "pro" && (
-                <button
-                  type="button"
-                  onClick={() => setAutoMotion((v) => !v)}
-                  title={t("autoMotionTip")}
-                  className={`ml-auto flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-all ${
-                    autoMotion
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border/60 bg-background text-muted-foreground"
-                  }`}
-                >
-                  <span className={`h-1.5 w-1.5 rounded-full ${autoMotion ? "bg-primary" : "bg-muted-foreground/40"}`} />
-                  {t("autoMotion")}{autoMotion ? t("on") : t("off")}
-                </button>
+              {uiMode !== "pro" && (videoModelTarget || productImages.length > 0) && (
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  {productImages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setProductSafe((v) => !v)}
+                      title={t("productSafeTip")}
+                      className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-all ${
+                        productSafe
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border/60 bg-background text-muted-foreground"
+                      }`}
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${productSafe ? "bg-primary" : "bg-muted-foreground/40"}`} />
+                      {t("productSafe")}{productSafe ? t("on") : t("off")}
+                    </button>
+                  )}
+                  {videoModelTarget && (
+                    <button
+                      type="button"
+                      onClick={() => setAutoMotion((v) => !v)}
+                      title={t("autoMotionTip")}
+                      className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-all ${
+                        autoMotion
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border/60 bg-background text-muted-foreground"
+                      }`}
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${autoMotion ? "bg-primary" : "bg-muted-foreground/40"}`} />
+                      {t("autoMotion")}{autoMotion ? t("on") : t("off")}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           );

@@ -591,6 +591,7 @@ export default function StartPage() {
     let buffer = "";
     let donePayload: Record<string, unknown> | null = null;
 
+    let notifiedProject = false;
     const handleEvent = (raw: string) => {
       const line = raw
         .split("\n")
@@ -606,6 +607,10 @@ export default function StartPage() {
       }
       if (typeof evt.projectId === "string" && evt.projectId) {
         setRetryProject(evt.projectId);
+        if (!notifiedProject) {
+          notifiedProject = true;
+          refreshProjects();
+        }
       }
       if (evt.type === "status" && typeof evt.stage === "string") {
         setScriptPhase(evt.stage as "analyzing" | "searching" | "thinking" | "writing" | "retrying" | "saving");
@@ -668,6 +673,7 @@ export default function StartPage() {
     if (!data.projectId) {
       throw new Error(typeof data.error === "string" ? data.error : t("errTopicScript"));
     }
+    refreshProjects();
     resetStartDraft();
     router.push(`/project/${data.projectId}/script?auto=1${genQuery()}`);
   };
@@ -684,6 +690,7 @@ export default function StartPage() {
       throw new Error(errData.error ? `${t("errProjectCreate")}: ${errData.error}` : t("errProjectCreate"));
     }
     const project = await projectRes.json();
+    refreshProjects();
 
     setStageIdx(1);
     const filesToUpload: File[] = [];
@@ -739,6 +746,7 @@ export default function StartPage() {
       },
       t("errScript"),
     );
+    refreshProjects();
     resetStartDraft();
     router.push(`/project/${project.id}/script?auto=1${genQuery()}`);
   };
