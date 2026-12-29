@@ -1,6 +1,6 @@
-# 发版流水线：push 形如 vX.Y.Z 的 tag 时，在 mac + windows + linux runner 上分别打桌面安装包，
-# 并把 .dmg / .exe / .AppImage 上传到对应的 GitHub Release（即"别人一键下载即用"）；
-# 另出一份 clipforge-skill.zip（zip 根即 skill 文件夹，可直接上传 claude.ai 的 Skills 面板）。
+# 全平台发版流水线：push 形如 vX.Y.Z 的 tag 时，在 macOS + Windows + Linux runner 上分别打包，
+# Windows 同时产出 NSIS 安装包 (.exe) 与免安装压缩包 (.zip) 并执行无头 SQLite 冒烟测试，
+# 全部产物汇总到单一 publish 任务原子发布到 GitHub Release（含 SHA256SUMS.txt）。
 name: Release Desktop
 
 on:
@@ -8,7 +8,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write # 创建 Release / 上传产物需要
+  contents: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -17,11 +17,13 @@ concurrency:
 jobs:
   build:
     strategy:
-      fail-fast: false # 一个平台失败不影响另一个平台继续出包
+      fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 45
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -35,46 +37,60 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      # 注意：这里【不】跳过 electron 二进制下载——打包需要它
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
-      - name: 打包桌面安装包（mac=.dmg / win=.exe / linux=.AppImage）
+      - name: 打包桌面安装包（mac=.dmg / win=.exe+zip / linux=.AppImage）
         run: pnpm dist
 
-      - name: 上传安装包到 Release（草稿，审核产物后再发布）
-        uses: softprops/action-gh-release@v2
+      - name: Windows 无头 SQLite 冒烟测试并整理安装包与免安装 ZIP
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "${{ github.ref_name }}"
+          $env:HEADLESS_SMOKE = "1"
+          $smokeDir = Join-Path $env:RUNNER_TEMP "pianxiaoer-smoke"
+          $app = Start-Process -FilePath "./release/win-unpacked/片小二.exe" -ArgumentList "--user-data-dir=$smokeDir" -PassThru -WindowStyle Hidden -RedirectStandardOutput smoke.log -RedirectStandardError smoke.err
+          if (!$app.WaitForExit(120000)) { $app.Kill(); throw "片小二 startup timed out" }
+          Get-Content smoke.log, smoke.err -ErrorAction SilentlyContinue
+          if ($app.ExitCode -ne 0 -or !(Select-String -Path smoke.log -Pattern "DB_ROUTE status=200" -Quiet)) {
+            throw "Windows SQLite smoke test failed"
+          }
+          New-Item -ItemType Directory -Force -Path dist-out | Out-Null
+          $exes = @(Get-ChildItem release -File -Filter "*.exe")
+          if ($exes.Count -lt 1) { throw "Expected Windows NSIS installer .exe" }
+          Copy-Item -LiteralPath $exes[0].FullName -Destination "dist-out/pianxiaoer-Setup-$tag-x64.exe"
+          Push-Location release/win-unpacked
+          7z a -tzip -mcu=on -mx=5 "../../dist-out/pianxiaoer-Windows-$tag-x64.zip" .\*
+          Pop-Location
+
+      - name: 整理 macOS 安装包（ASCII 安全文件名）
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-out
+          dmg=$(ls release/*.dmg | head -n 1)
+          cp "$dmg" "dist-out/pianxiaoer-macOS-${{ github.ref_name }}-arm64.dmg"
+
+      - name: 整理 Linux AppImage（ASCII 安全文件名）
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-out
+          appimage=$(ls release/*.AppImage | head -n 1)
+          cp "$appimage" "dist-out/pianxiaoer-Linux-${{ github.ref_name }}-x64.AppImage"
+
+      - name: 上传平台构建产物
+        uses: actions/upload-artifact@v4
         with:
-          files: |
-            release/*.dmg
-            release/*.exe
-            release/*.AppImage
-          fail_on_unmatched_files: false
-          draft: true
-          # 双语发布说明（中文优先 + 英文），国际化友好；品牌统一为 ClipForge、数据目录与 build.productName 一致
-          body: |
-            ClipForge 桌面版 —— 双击即用，内置 ffmpeg / sqlite，无需安装 Node。
+          name: desktop-${{ matrix.os }}
+          path: dist-out/*
+          if-no-files-found: error
+          compression-level: 0
 
-            - **macOS (Apple Silicon)**：下载 `.dmg`。未签名，首次打开右键「打开」绕过 Gatekeeper。
-            - **Windows (x64)**：下载 `.exe` 安装。未签名，SmartScreen 提示时点「更多信息 → 仍要运行」。⚠️ 自动构建、未经实测，欢迎反馈。
-            - **Linux (x64)**：下载 `.AppImage`，`chmod +x` 后直接运行。⚠️ 自动构建、未经实测，欢迎反馈。
-
-            首次启动后数据存于系统用户目录（macOS：`~/Library/Application Support/ClipForge`）。
-
-            ---
-
-            ClipForge Desktop — double-click to run. FFmpeg / SQLite bundled, no Node install required.
-
-            - **macOS (Apple Silicon)**: download the `.dmg`. Unsigned — on first launch, right-click → "Open" to bypass Gatekeeper.
-            - **Windows (x64)**: download the `.exe` installer. Unsigned — if SmartScreen appears, click "More info → Run anyway". ⚠️ Auto-built and untested — feedback welcome.
-            - **Linux (x64)**: download the `.AppImage`, `chmod +x` it and run. ⚠️ Auto-built and untested — feedback welcome.
-
-            On first launch, app data is stored under your user directory (macOS: `~/Library/Application Support/ClipForge`).
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  # Agent-skill bundle for claude.ai: the zip root must be the skill folder itself
-  # (clipforge-video/SKILL.md), matching claude.ai's upload requirement.
   skill-bundle:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -82,29 +98,73 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
 
-      - name: 打包 agent skill（clipforge-skill.zip + clipforge-script-judges.zip）
+      - name: 打包 Skill 与 MCP 安装包
         run: |
-          cd skills
-          zip -r ../clipforge-skill.zip clipforge-video
-          zip -r ../clipforge-script-judges.zip script-judges
+          set -euo pipefail
+          mkdir -p dist-out
+          (cd skills && zip -r ../dist-out/clipforge-skill.zip clipforge-video && zip -r ../dist-out/clipforge-script-judges.zip script-judges)
+          (cd mcp && npm pack --ignore-scripts --pack-destination ../dist-out)
 
-      - name: 打包可选的 KittenTTS 本地配音适配器
-        working-directory: integrations
-        run: zip ../clipforge-kitten-tts.zip kitten-tts/README.md kitten-tts/requirements.txt kitten-tts/server.py
+      - name: 上传 Skill 与 MCP 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: skill-and-mcp
+          path: dist-out/*
+          if-no-files-found: error
 
-      - name: 打包 MCP 安装包
-        working-directory: mcp
-        run: npm pack --ignore-scripts --pack-destination ..
+  publish:
+    needs: [build, skill-bundle]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 下载全部平台产物
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
 
-      - name: 上传 Skill 与 MCP 安装包到 Release
+      - name: 生成 SHA256 校验文件
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          ls -lh
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: 发布全平台 GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            clipforge-skill.zip
-            clipforge-script-judges.zip
-            clipforge-mcp-*.tgz
-            clipforge-kitten-tts.zip
+          name: "片小二 ${{ github.ref_name }}"
+          draft: false
+          files: release-assets/*
           fail_on_unmatched_files: true
-          draft: true
+          body: |
+            ## 片小二 ${{ github.ref_name }}（全平台桌面版）
+
+            内置 FFmpeg / FFprobe / SQLite，下载即可使用，无需安装 Node.js。
+
+            ### 下载与安装
+            - **Windows (x64 安装版)**：下载 `pianxiaoer-Setup-${{ github.ref_name }}-x64.exe` 双击安装。
+            - **Windows (x64 免安装版)**：下载 `pianxiaoer-Windows-${{ github.ref_name }}-x64.zip` 解压后运行 `片小二.exe`。
+              - 首次启动若触发 SmartScreen，点「更多信息 → 仍要运行」。
+            - **macOS (Apple Silicon / M 系列)**：下载 `pianxiaoer-macOS-${{ github.ref_name }}-arm64.dmg` 拖入「应用程序」。
+              - 未签名，首次打开请右键「打开」绕过 Gatekeeper。
+            - **Linux (x64)**：下载 `pianxiaoer-Linux-${{ github.ref_name }}-x64.AppImage`，执行 `chmod +x` 后运行。
+
+            ### 本次核心更新
+            - **全新品牌与 Studio UI 2.0 视觉重构**：全面升级为「片小二」，采用沉浸式桌面侧边栏与浮动主工作台设计，适配浅色/深色主题。
+            - **带货灵感模板广场与「做同款」精准还原**：本地参考图自动上传至燃点 OSS 并通过 JSON `/v1/video/generations` 精准透传，解决参考商品/人物丢失问题；支持异步实时进度条、页面切换/重启自动断点恢复与小红书图文卡片直出。
+            - **模型动态能力与高效分镜生产**：按所选视频模型自动展示真实支持的清晰度（480P/720P/768P/1080P/2K/4K）与完整逐秒时长范围；支持多镜并发转动态与「一键全部转动态」实时进度条。
+            - **更完整的电商工作流**：新增目标时长选择、自定义商品卡三图贴片、项目文件夹管理、燃点账号实时余额刷新与应用内新建令牌、默认联网搜索与全流程思考过程展示。
+
+            ---
+
+            ## PianXiaoEr ${{ github.ref_name }} (Cross-Platform Desktop)
+
+            Bundled with FFmpeg / FFprobe / SQLite — ready to run out of the box with no Node.js required.
+
+            - **Windows (x64)**: Installer (`pianxiaoer-Setup-${{ github.ref_name }}-x64.exe`) or Portable ZIP (`pianxiaoer-Windows-${{ github.ref_name }}-x64.zip`).
+            - **macOS (Apple Silicon)**: `pianxiaoer-macOS-${{ github.ref_name }}-arm64.dmg` (unsigned: right-click → Open on first launch).
+            - **Linux (x64)**: `pianxiaoer-Linux-${{ github.ref_name }}-x64.AppImage` (`chmod +x` and run).
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
