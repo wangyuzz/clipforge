@@ -274,8 +274,11 @@ export default function AssetsPage() {
   const doneCount = assets.filter((a) => a.status === "done").length;
   const isReference = Boolean(assets[0]?.referenceCut);
   const canCompose = assets.length > 0 && assets.every((a) => a.status === "done" || Boolean(a.referenceCut?.productImage));
-  const busy = isBatchGenerating || isGridGenerating || isFilmGenerating || isFillingStock ||
-    uploadingShot !== null || motionShots.size > 0 || assets.some(a => a.status === "generating");
+  const globalBusy = isBatchGenerating || isGridGenerating || isFilmGenerating || isFillingStock;
+  const busy = globalBusy || uploadingShot !== null || motionShots.size > 0 || assets.some(a => a.status === "generating");
+  const staticImageShots = assets.filter(
+    (a) => !a.referenceCut?.locked && a.status === "done" && Boolean(a.thumbnailUrl) && !a.isVideo && !motionShots.has(a.shotId)
+  );
   const videoCount = assets.filter(a => a.status === "done" && a.isVideo).length;
   const composeLink = canCompose && !busy && !loadError && !loading ? (
     <Link className={buttonVariants({ size: "lg" })} href={`/project/${id}/video?scriptId=${encodeURIComponent(scriptId)}`}>
@@ -1178,6 +1181,54 @@ export default function AssetsPage() {
     }
   }, [assets, generateOne, generateMotion, videoModelTarget, chainMode]);
 
+  // Convert all remaining static image shots to motion videos concurrently (3 at a time, or 1 in tail-chain mode).
+  const convertAllToMotion = useCallback(async () => {
+    if (!videoModelTarget || globalBusy) return;
+    const targets = assets
+      .map((row, index) => ({ row, index }))
+      .filter(({ row }) => !row.referenceCut?.locked && row.status === "done" && Boolean(row.thumbnailUrl) && !row.isVideo && !motionShots.has(row.shotId));
+    if (targets.length === 0) return;
+
+    batchStopRef.current = false;
+    setBatchStopping(false);
+    setIsBatchGenerating(true);
+    setBatchProgress({ phase: "motion", done: 0, total: targets.length });
+    let cursor = 0;
+    let done = 0;
+    const concurrency = chainMode === "tail" ? 1 : 3;
+    try {
+      const runners = Array.from({ length: Math.min(concurrency, targets.length) }, async () => {
+        while (true) {
+          if (batchStopRef.current) return;
+          const i = cursor++;
+          if (i >= targets.length) return;
+          const { row, index } = targets[i];
+          const tailFrame =
+            chainMode === "tail" && index > 0
+              ? assets[index - 1].lastFrameUrl ?? lastFrameByShot.current.get(assets[index - 1].shotId)
+              : undefined;
+          const firstFrame = tailFrame ?? row.thumbnailUrl;
+          if (firstFrame) {
+            const next = assets[index + 1];
+            const nextFrame = next && next.status === "done" && !next.isVideo ? next.thumbnailUrl : undefined;
+            const lastFrame =
+              chainMode === "pin" && next && chainByDefault(row.type) ? nextFrame : undefined;
+            await generateMotion(row.shotId, firstFrame, lastFrame ?? null);
+          }
+          done += 1;
+          setBatchProgress({ phase: "motion", done, total: targets.length });
+        }
+      });
+      await Promise.all(runners);
+      window.dispatchEvent(new Event("randian:refresh-quota"));
+    } finally {
+      batchStopRef.current = false;
+      setBatchStopping(false);
+      setBatchProgress(null);
+      setIsBatchGenerating(false);
+    }
+  }, [assets, videoModelTarget, globalBusy, motionShots, chainMode, generateMotion]);
+
   return (
     <div className="min-h-screen grid-bg">
       {/* project context strip: name + step navigation (global chrome lives in AppShell) */}
@@ -1292,6 +1343,45 @@ export default function AssetsPage() {
                 </>
               );
             })()}
+            {videoModelTarget && !loading && !loadError && (staticImageShots.length > 0 || (isBatchGenerating && batchProgress?.phase === "motion")) && (
+              <div className="inline-flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={convertAllToMotion}
+                  disabled={globalBusy || staticImageShots.length === 0}
+                  className="text-xs"
+                  title={locale === "zh" ? "并发将所有静态图分镜转为动态视频（最多 3 路同时运行）" : "Convert all static image shots to motion videos concurrently"}
+                >
+                  {isBatchGenerating && batchProgress?.phase === "motion" ? (
+                    <>
+                      <LuLoaderCircle className="animate-spin mr-1.5 h-3.5 w-3.5" />
+                      {locale === "zh" ? `转动态 ${batchProgress.done}/${batchProgress.total}` : `Motion ${batchProgress.done}/${batchProgress.total}`}
+                    </>
+                  ) : (
+                    <>
+                      <LuPlay className="w-3.5 h-3.5 mr-1" />
+                      {locale === "zh" ? `一键全部转动态 (${staticImageShots.length})` : `Animate all (${staticImageShots.length})`}
+                    </>
+                  )}
+                </Button>
+                {isBatchGenerating && batchProgress?.phase === "motion" && canCompose && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={batchStopping}
+                    onClick={stopBatchGenerate}
+                    className="h-9 text-xs text-destructive hover:text-destructive"
+                  >
+                    <LuSquare className="mr-1 h-3 w-3" />
+                    {batchStopping
+                      ? (locale === "zh" ? "停止中…" : "Stopping…")
+                      : (locale === "zh" ? "停止后续" : "Stop")}
+                  </Button>
+                )}
+              </div>
+            )}
             {composeLink ?? (!loading && !loadError && (!canCompose || isBatchGenerating) && (
               <div className="inline-flex items-center gap-1.5">
                 <Button
@@ -1826,6 +1916,11 @@ export default function AssetsPage() {
             <div className="space-y-4">
               {visibleRows.map((asset) => {
                 const typeInfo = shotTypeLabels[asset.type];
+                const shotBusy =
+                  globalBusy ||
+                  asset.status === "generating" ||
+                  motionShots.has(asset.shotId) ||
+                  uploadingShot === asset.shotId;
                 // per-shot real/AI chip (same classification as the mix meter above)
                 const reality = shotReality({
                   visualSource: asset.visualSource,
@@ -2036,7 +2131,7 @@ export default function AssetsPage() {
                               variant="outline"
                               size="sm"
                               className="text-xs"
-                              disabled={busy}
+                              disabled={shotBusy}
                               onClick={() => generateOne(asset.shotId, asset.visualSource === "product_image" ? { forceAi: true } : undefined)}
                             >
                               {asset.status === "generating"
@@ -2055,7 +2150,7 @@ export default function AssetsPage() {
                             variant={asset.visualSource === "user_upload" && asset.status !== "done" ? "outline" : "ghost"}
                             size="sm"
                             className="text-xs text-muted-foreground hover:text-primary"
-                            disabled={busy}
+                            disabled={shotBusy}
                             onClick={() => openUploadFor(asset.shotId)}
                           >
                             {uploadingShot === asset.shotId ? (
@@ -2070,7 +2165,7 @@ export default function AssetsPage() {
                               variant="ghost"
                               size="sm"
                               className="text-xs text-muted-foreground hover:text-primary"
-                              disabled={busy}
+                              disabled={shotBusy}
                               onClick={() => generateMotion(asset.shotId)}
                               // pre-call transparency (issue #16): show which provider/model this
                               // paid call actually uses, so a t2v/i2v mix-up is visible up front
@@ -2092,7 +2187,7 @@ export default function AssetsPage() {
                               variant="ghost"
                               size="sm"
                               className="text-xs text-muted-foreground hover:text-primary"
-                              disabled={busy}
+                              disabled={shotBusy}
                               onClick={() => generateMotion(asset.shotId, asset.keyframeUrl)}
                               title={`${t("redoMotionTip")}\n${videoModelTarget.provider} · ${videoModelTarget.model}`}
                             >
@@ -2104,7 +2199,7 @@ export default function AssetsPage() {
                           {asset.isVideo && asset.keyframeUrl && videoModelTarget && (
                             <select
                               className="h-7 w-24 rounded-md border border-border/60 bg-background px-1 text-xs text-muted-foreground"
-                              disabled={busy}
+                              disabled={shotBusy}
                               value=""
                               title={t("retakeDiagTip")}
                               onChange={(e) => {
