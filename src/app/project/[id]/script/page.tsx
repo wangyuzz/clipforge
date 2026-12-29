@@ -3,7 +3,7 @@
 import { randomUUID } from "@/lib/uuid";
 import { useRecentProjects } from "@/components/recent-projects";
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import { LuWand, LuClock, LuImage, LuArrowRight, LuBookmarkPlus, LuLoaderCircle, LuTriangleAlert, LuCircleCheck, LuCircleX, LuPencil } from "react-icons/lu";
 import { checkScriptCompliance } from "@/lib/ad-compliance";
 import { checkPublishReadiness } from "@/lib/publish-readiness";
@@ -18,9 +18,6 @@ import type { Shot } from "@/lib/db/schema";
 import { JUDGE_META, type JudgeReport, autoApplicableRewrites, autoApplicableDescriptionRewrites } from "@/lib/script-judge";
 import { useTemplateStore } from "@/lib/stores/template-store";
 import { useSettingsStore } from "@/lib/stores/settings-store";
-import { useCharacterStore } from "@/lib/stores/project-store";
-import { resolveDefaultModelTarget, buildImageOptions, filmVideoRequest, toEditVariant } from "@/lib/gen-params";
-import type { FilmPreview } from "@/lib/storyboard-film";
 import { useT, useLocale } from "@/lib/i18n";
 import { friendlyError } from "@/lib/friendly-error";
 import { ProjectHeader } from "@/components/project-header";
@@ -60,7 +57,6 @@ export default function ScriptPage() {
   const tc = useT("common");
   const locale = useLocale();
   const { id } = useParams<{ id: string }>();
-  const router = useRouter();
   const [selectedScript, setSelectedScript] = useState(0);
   const [scripts, setScripts] = useState<
     { id: string; title: string; styleType: string; totalDuration: number; shots: Shot[] }[]
@@ -83,8 +79,7 @@ export default function ScriptPage() {
   const [genStage, setGenStage] = useState("");
   const [genChars, setGenChars] = useState(0);
   const { llm } = useSettingsStore();
-  // beginner/director split: simple mode swaps the 3-column editor for a read-and-go card
-  const spendCapCny = useSettingsStore((st) => st.spendCapCny);
+  // beginner/director split: simple mode keeps a clean storyboard preview + Next step to Assets
   const uiMode = useSettingsStore((st) => st.uiMode);
   const setUiMode = useSettingsStore((st) => st.setUiMode);
   // judge panel: four narrow judges tear the lines apart before generation money is spent
@@ -171,7 +166,8 @@ export default function ScriptPage() {
       const isTopic = projectMeta.contentType === "topic";
       // topic projects use /api/topic/script (no product needed); otherwise use the commerce script engine
       const endpoint = isTopic ? "/api/topic/script" : "/api/llm/script";
-      const defaultTargetDuration = 15;
+      const existingDur = scripts[selectedScript]?.totalDuration ?? 0;
+      const defaultTargetDuration = existingDur >= 15 && existingDur <= 60 ? existingDur : 25;
       const payload = isTopic
         ? {
             projectId: id,
@@ -328,182 +324,6 @@ export default function ScriptPage() {
   const cancelEditShot = () => {
     setEditingShotId(null);
     setEditStatus("");
-  };
-  // presenter picked at creation time (?presenter=<id>) — resolved to their sheet for identity locking
-  const [presenterParam, setPresenterParam] = useState("");
-  useEffect(() => {
-    const qs = new URLSearchParams(window.location.search);
-    const p = qs.get("presenter");
-    if (p) setPresenterParam(p);
-  }, []);
-
-  // ---- AI film chain (grid → one-call film): the paid path. The free script above is the
-  // zero-cost "video plan" gate — money is only spent after this one explicit click, and the
-  // bill goes to the user's own model platform (open-source BYOK, ClipForge itself is free) ----
-  const { characters: presenterLib, updateCharacter } = useCharacterStore();
-  const [aiFilming, setAiFilming] = useState(false);
-  const [aiFilmStage, setAiFilmStage] = useState("");
-  /** Ticked by the user to allow a generation whose estimate exceeds their spend cap */
-  const [overCapAck, setOverCapAck] = useState(false);
-  const [aiFilmError, setAiFilmError] = useState("");
-  /** dryRun preview of the film pass — the paid submit needs an explicit confirm on this exact prompt */
-  const [filmPreview, setFilmPreview] = useState<FilmPreview | null>(null);
-
-  const fetchFilmPreview = async (scriptId: string) => {
-    const settings = useSettingsStore.getState();
-    const target = await resolveDefaultModelTarget(settings.providers, settings.defaultVideoModel, settings.customModels, "video");
-    if (!target) throw new Error(t("aiFilmNeedModels"));
-    const video = filmVideoRequest(target, settings.videoParams);
-    const presenter = presenterLib.find((c) => c.id === presenterParam);
-    const res = await fetch(`/api/project/${id}/storyboard-film`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        scriptId,
-        dryRun: true,
-        spendCapCny: settings.spendCapCny,
-        ...video,
-        // a picked presenter WILL ride as a reference sheet (generated on demand later), so the
-        // preview must count its slot now — the dryRun branch only reads truthiness
-        ...((presenter?.referenceImages?.[0] || presenter?.appearance?.trim()) && { characterSheetUrl: presenter.referenceImages?.[0] || "planned" }),
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || t("aiFilmFailed"));
-    return { preview: data as FilmPreview, settings, video, videoKey: target.apiKey, presenter };
-  };
-
-  // Skip re-running storyboard-grid on retry if keyframes were already generated for this script
-  const [gridDoneScriptId, setGridDoneScriptId] = useState<string | null>(null);
-
-  // Phase 1 — free preview only (no forced judge pass that delays generation by 30-60s).
-  // Money moves only after the user confirms THIS preview.
-  const runAiFilm = async () => {
-    if (!currentScript || aiFilming) return;
-    setAiFilming(true);
-    setAiFilmError("");
-    setFilmPreview(null);
-    try {
-      // make sure the picked variant is the one the pipeline uses
-      await fetch(`/api/project/${id}/scripts`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ selectedScriptId: currentScript.id }),
-      }).catch(() => {});
-      setAiFilmStage(t("aiFilmPreviewing"));
-      setOverCapAck(false); // a fresh estimate must be acknowledged on its own merits
-      setFilmPreview((await fetchFilmPreview(currentScript.id)).preview);
-      setAiFilming(false); // hand over to the preview card; nothing has been billed yet
-    } catch (err) {
-      setAiFilmError(friendlyError(err, locale));
-      setAiFilming(false);
-    }
-  };
-
-  // 第二次免费预览必须与用户确认的线路、参数、脚本和报价完全一致。
-  const confirmAiFilm = async () => {
-    if (!currentScript || !filmPreview || aiFilming) return;
-    setAiFilming(true);
-    setAiFilmError("");
-    try {
-      setAiFilmStage(t("aiFilmVerifying"));
-      const { preview: fresh, settings: s, video, videoKey, presenter } = await fetchFilmPreview(currentScript.id);
-      if (fresh.previewKey !== filmPreview.previewKey) {
-        // stale confirmation: show the new preview instead of submitting outdated content
-        setFilmPreview(fresh);
-        setOverCapAck(false);
-        setAiFilming(false);
-        setAiFilmError(t("aiFilmPreviewChanged"));
-        return;
-      }
-      // resolve the configured default image + video models to their providers
-      setAiFilmStage(t("aiFilmResolve"));
-      const imgTarget = await resolveDefaultModelTarget(s.providers, s.defaultImageModel, s.customModels, "image");
-      if (!imgTarget) throw new Error(t("aiFilmNeedModels"));
-      let sheet = presenter?.referenceImages?.[0];
-      // multi-view sheet on demand: a presenter picked at creation but never "sheeted" gets their
-      // 2x2 four-view reference generated right here (one square generation, physically the same
-      // person) and saved back to the library — identity stays locked across this film AND future
-      // ones. Needs an appearance description; failure just falls back to today's no-sheet path.
-      if (presenter && !sheet && presenter.appearance?.trim()) {
-        setAiFilmStage(t("aiFilmSheet"));
-        try {
-          const sheetRes = await fetch("/api/characters/sheet", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              appearance: presenter.appearance,
-              name: presenter.name,
-              provider: imgTarget.provider,
-              model: imgTarget.model,
-              apiKey: imgTarget.apiKey,
-              baseUrl: imgTarget.baseUrl,
-              options: buildImageOptions(s.imageParams ? { ...s.imageParams, aspectRatio: "1:1", count: 1 } : undefined),
-            }),
-          });
-          const sheetData = await sheetRes.json().catch(() => ({}));
-          if (sheetRes.ok && sheetData.url) {
-            sheet = sheetData.url as string;
-            updateCharacter(presenter.id, { referenceImages: [sheet, ...(presenter.referenceImages ?? []).slice(1)] });
-          }
-        } catch {
-          /* sheet is an upgrade, not a dependency — the grid still locks identity within this film */
-        }
-      }
-      const productRef = projectMeta?.productImages?.[0];
-      const hasAllKeyframes =
-        gridDoneScriptId === currentScript.id ||
-        (savedShots > 0 && savedShots >= currentScript.shots.length);
-      if (!hasAllKeyframes) {
-        // 1) storyboard grid: ONE image generation renders every shot as a keyframe (identity locked)
-        setAiFilmStage(t("aiFilmGrid"));
-        const gridRes = await fetch(`/api/project/${id}/storyboard-grid`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            scriptId: currentScript.id,
-            provider: imgTarget.provider,
-            model: sheet || productRef ? toEditVariant(imgTarget.model) : imgTarget.model,
-            apiKey: imgTarget.apiKey,
-            baseUrl: imgTarget.baseUrl,
-            ...(sheet && { characterSheetUrl: sheet }),
-            ...(productRef && { productImageUrl: productRef }),
-            options: buildImageOptions(s.imageParams ? { ...s.imageParams, aspectRatio: "9:16", count: 1 } : undefined),
-          }),
-        });
-        const gridData = await gridRes.json().catch(() => ({}));
-        if (!gridRes.ok) throw new Error(gridData.error || t("aiFilmFailed"));
-        setGridDoneScriptId(currentScript.id);
-        window.dispatchEvent(new Event("randian:refresh-quota"));
-      }
-      // 2) film pass: keyframes ride reference-to-video (auto-segmented + stitched if longer than model cap)
-      setAiFilmStage(t("aiFilmRender"));
-      const filmRes = await fetch(`/api/project/${id}/storyboard-film`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scriptId: currentScript.id,
-          ...video,
-          apiKey: videoKey,
-          confirmedPreviewKey: fresh.previewKey,
-          spendCapCny: s.spendCapCny,
-          // the user ticked "spend anyway" against a cap-busting estimate
-          acknowledgeOverCap: overCapAck,
-          ...(sheet && { characterSheetUrl: sheet }),
-        }),
-      });
-      const filmData = await filmRes.json().catch(() => ({}));
-      if (filmRes.status === 409 && filmData.code === "FILM_PREVIEW_CHANGED") {
-        // 分镜已经生成，去素材页用同一组关键帧复核报价，避免再次付生图费。
-        const params = new URLSearchParams({ filmReview: "1", presenter: presenterParam });
-        router.push(`/project/${id}/assets?${params}`);
-        return;
-      }
-      if (!filmRes.ok) throw new Error(filmData.error || t("aiFilmFailed"));
-      // 3) the film landed in compositions — the export page shows it
-      window.dispatchEvent(new Event("randian:refresh-quota"));
-      setFilmPreview(null);
-      router.push(`/project/${id}/export`);
-    } catch (err) {
-      // keep the preview card open: retrying confirm re-verifies via a fresh dryRun
-      setAiFilmError(friendlyError(err, locale));
-      setAiFilming(false);
-    }
   };
 
   // switching scripts invalidates the report — it was ruled on another script's lines
@@ -716,153 +536,60 @@ export default function ScriptPage() {
     );
   }
 
-  // Hands-off takeover: while the auto chain (free) or the AI film chain (paid) runs,
-  // beginners see one progress card, not the editor
-  // dryRun preview card: the paid film call waits for an explicit confirm on this exact prompt
-  if (filmPreview && !aiFilming) {
-    const overQuota = filmPreview.referenceQuota && !filmPreview.referenceQuota.ok;
-    // cap gate: a priced run above the ceiling needs an explicit tick before it can be confirmed
-    const overCap = spendCapCny > 0;
-    return (
-      <div className="min-h-screen grid-bg">
-        {headerBar}
-        <main className="mx-auto max-w-2xl px-6 py-12">
-          <Card className="glass-card">
-            <CardContent className="space-y-4 p-6">
-              <h2 className="text-lg font-bold">🎬 {t("aiFilmPreviewTitle")}</h2>
-              <p className="text-sm text-muted-foreground">
-                {t("aiFilmPreviewMeta", { shots: filmPreview.shotCount, seconds: filmPreview.seconds, refs: filmPreview.referenceImages })}
-              </p>
-              {filmPreview.segmentCount && filmPreview.segmentCount > 1 && (
-                <div className="rounded-lg border border-primary/30 bg-primary/5 px-4 py-2.5 text-xs text-foreground">
-                  {t("aiFilmSegmentNote", {
-                    count: filmPreview.segmentCount,
-                    max: filmPreview.modelMaxSeconds,
-                    parts: (filmPreview.segmentDurations ?? []).map((s) => `${s}s`).join(" + "),
-                  })}
-                </div>
-              )}
-              <p className="break-all text-xs text-muted-foreground">{filmPreview.platform} · {filmPreview.model} · {filmPreview.width} × {filmPreview.height}</p>
-              {filmPreview.swappedFrom && (
-                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-600 dark:text-amber-500">
-                  {t("aiFilmModelSwap", { from: filmPreview.swappedFrom, to: filmPreview.model })}
-                </div>
-              )}
-              {filmPreview.durationOverflow && <p className="text-sm text-destructive">{t("aiFilmDurationWarn", { seconds: filmPreview.scriptSeconds, max: filmPreview.modelMaxSeconds })}</p>}
-              {overQuota && (
-                <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-destructive">
-                  {t("aiFilmQuotaWarn", { count: filmPreview.referenceQuota!.count, limit: filmPreview.referenceQuota!.limit ?? 0 })}
-                </div>
-              )}
-              {filmPreview.dialogueWarnings.length > 0 && (
-                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-600 dark:text-amber-500">
-                  {t("aiFilmDensityWarn", { shots: filmPreview.dialogueWarnings.map((w) => `#${w.index + 1}`).join("、") })}
-                </div>
-              )}
-              {aiFilmError && (
-                <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-destructive">{aiFilmError}</div>
-              )}
-              <div className="rounded-lg border border-border/60 bg-muted/30 px-4 py-2.5 text-xs">
-                <span className="text-muted-foreground">{t("aiFilmEstimateUnknown", { model: filmPreview.model })}</span>
-              </div>
-              {overCap && (
-                <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-600 dark:text-amber-500">
-                  <input
-                    type="checkbox"
-                    checked={overCapAck}
-                    onChange={(e) => setOverCapAck(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 accent-primary"
-                  />
-                  <span>{t("aiFilmUnknownCap", { cap: spendCapCny })}</span>
-                </label>
-              )}
-              <details className="rounded-lg border border-border/60 p-3 text-xs">
-                <summary className="cursor-pointer font-medium">{t("aiFilmPromptToggle")}</summary>
-                <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap text-muted-foreground">{filmPreview.prompt}</pre>
-              </details>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button className="brand-gradient text-white" disabled={overQuota || filmPreview.durationOverflow || (overCap && !overCapAck)} onClick={confirmAiFilm}>
-                  ✨ {t("aiFilmConfirm")}
-                </Button>
-                <Button variant="outline" onClick={() => { setFilmPreview(null); setAiFilmError(""); }}>
-                  {t("aiFilmBackToEdit")}
-                </Button>
-              </div>
-              <p className="text-xs text-muted-foreground/80">{t("aiFilmCostNote")}</p>
-            </CardContent>
-          </Card>
-        </main>
-      </div>
-    );
-  }
-
-  if (aiFilming) {
-    return (
-      <div className="min-h-screen grid-bg">
-        {headerBar}
-        <main className="mx-auto flex max-w-lg flex-col items-center px-6 py-24 text-center">
-          <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl brand-gradient">
-            <svg className="h-6 w-6 animate-spin text-white" viewBox="0 0 24 24" fill="none">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-              <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V0C5.4 0 0 5.4 0 12h4z" />
-            </svg>
-          </div>
-          <h2 className="text-xl font-bold">{t("autoModeTitle")}</h2>
-          <p className="mt-2 text-sm text-primary">
-            {aiFilmStage || t("aiFilmRender")}
-          </p>
-          <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-            {t("aiFilmHint")}
-          </p>
-        </main>
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-screen grid-bg">
       {headerBar}
 
       <main className="mx-auto max-w-7xl px-6 py-8">
         {uiMode === "simple" ? (
-          /* Beginner view: script text + one big button. No storyboard, no panels. */
-          <div className="mx-auto max-w-2xl space-y-4">
-            <div className="text-center">
-              <h2 className="text-xl font-bold">{savedShots ? currentScript.title : t("simpleTitle")}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{savedShots
-                ? locale === "zh" ? `已保存 ${savedShots}/${currentScript.shots.length} 个分镜素材` : `${savedShots}/${currentScript.shots.length} shots saved`
-                : t("simpleSubtitle")}</p>
-            </div>
-            {savedShots > 0 && (
-              <div className="flex flex-wrap justify-center gap-2">
-                <Link className={buttonVariants({ size: "lg" })} href={`/project/${id}/assets`}>
-                  {locale === "zh" ? "继续编辑素材" : "Continue editing media"} <LuArrowRight />
+          /* Beginner view: clear storyboard preview → Step 2 Assets (follows 1 脚本 → 2 素材 → 3 合成 → 4 导出 strictly) */
+          <div className="mx-auto max-w-3xl space-y-5">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-bold">{currentScript?.title || t("simpleTitle")}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {locale === "zh"
+                    ? `共 ${currentScript?.shots.length ?? 0} 个分镜 · 约 ${currentScript?.totalDuration ?? 0} 秒${savedShots > 0 ? ` · 已完成 ${savedShots}/${currentScript?.shots.length ?? 0} 个素材` : " · 确认分镜后进入下一步生成素材"}`
+                    : `${currentScript?.shots.length ?? 0} shots · ~${currentScript?.totalDuration ?? 0}s${savedShots > 0 ? ` · ${savedShots}/${currentScript?.shots.length ?? 0} assets ready` : " · Review shots then generate assets"}`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link className={buttonVariants({ size: "lg", className: "brand-gradient text-white" })} href={`/project/${id}/assets`}>
+                  {savedShots > 0
+                    ? (locale === "zh" ? "继续编辑素材" : "Continue to assets")
+                    : t("nextStepAssets")}
+                  <LuArrowRight className="ml-1.5 h-4 w-4" />
                 </Link>
-                {savedShots === currentScript.shots.length && (
+                {savedShots > 0 && savedShots === currentScript?.shots.length && (
                   <Link className={buttonVariants({ size: "lg", variant: "outline" })} href={`/project/${id}/video?scriptId=${encodeURIComponent(currentScript.id)}`}>
-                    {locale === "zh" ? "合成视频" : "Compose video"}
+                    {locale === "zh" ? "去合成视频" : "Compose video"}
                   </Link>
                 )}
               </div>
-            )}
-            <Card className="glass-card">
-              <CardContent className="p-5">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <h3 className="min-w-0 truncate text-sm font-semibold">{savedShots ? (locale === "zh" ? "口播文案" : "Voiceover") : currentScript?.title}</h3>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {currentScript ? `${currentScript.totalDuration}s` : ""}
-                  </span>
-                </div>
-                <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
-                  {currentScript?.shots.map((sh) => sh.voiceover).filter(Boolean).join("\n\n")}
-                </p>
-              </CardContent>
-            </Card>
-            {aiFilmError && (
-              <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-destructive">
-                {aiFilmError}
+            </div>
+
+            {scripts.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-muted-foreground">{t("scriptOptions")}</span>
+                {scripts.map((s, idx) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    disabled={switching}
+                    onClick={() => void persistSelection(idx)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      selectedScript === idx
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border/70 bg-card text-muted-foreground hover:border-foreground/30 hover:text-foreground"
+                    }`}
+                  >
+                    <span>{s.title}</span>
+                    <span className="opacity-70">{s.shots.length}{locale === "zh" ? "镜" : " shots"} · {s.totalDuration}s</span>
+                  </button>
+                ))}
               </div>
             )}
+
             <ThinkingProgress
               active={isGenerating}
               locale={locale}
@@ -870,33 +597,51 @@ export default function ScriptPage() {
               thinkingText={genThinking}
               writtenChars={genChars}
             />
-            <div className="flex flex-col items-center gap-3">
-              <details key={currentScript?.id} open={!savedShots} className="w-full">
-                <summary className={savedShots ? "mb-3 cursor-pointer text-center text-sm text-muted-foreground" : "hidden"}>
-                  {locale === "zh" ? "重新生成成片" : "Generate another film"}
-                </summary>
-              <Button
-                size="lg"
-                variant="default"
-                className="brand-gradient h-auto w-full flex-col gap-1 py-3 text-white"
-                disabled={aiFilming || !currentScript}
-                onClick={runAiFilm}
-              >
-                <span className="text-sm font-semibold">{`✨ ${t("aiFilmCta")}`}</span>
-                <span className="text-[11px] font-normal text-white/85">
-                  {t("aiFilmCtaDesc")}
-                </span>
-              </Button>
-              <p className="mt-3 text-center text-xs text-muted-foreground">{t("aiFilmCostNote")}</p>
-              </details>
-              <div className="flex items-center gap-3">
+
+            <div className="space-y-2.5">
+              {currentScript?.shots.map((shot, idx) => {
+                const info = shotTypeLabels[shot.type] ?? { labelKey: "shotTypeDemo", color: "bg-muted text-muted-foreground" };
+                return (
+                  <Card key={shot.shotId} className="glass-card">
+                    <CardContent className="p-4 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold tabular-nums text-muted-foreground">
+                          {String(idx + 1).padStart(2, "0")}
+                        </span>
+                        <Badge className={`${info.color} border-0 text-[11px]`}>{t(info.labelKey)}</Badge>
+                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
+                          <LuClock className="h-3 w-3" />
+                          {shot.duration}s
+                        </span>
+                      </div>
+                      {shot.voiceover && (
+                        <p className="text-sm font-medium leading-relaxed text-foreground">{shot.voiceover}</p>
+                      )}
+                      {shot.description && (
+                        <p className="text-xs leading-relaxed text-muted-foreground">{shot.description}</p>
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <div className="flex items-center gap-2">
                 <Button variant="outline" size="sm" className="text-xs" disabled={isGenerating} onClick={() => setRegenConfirmOpen(true)}>
+                  <LuWand className="mr-1.5 h-3.5 w-3.5" />
                   {t("regenerate")}
                 </Button>
                 <Button variant="ghost" size="sm" className="text-xs text-muted-foreground" onClick={() => setUiMode("pro")}>
                   {t("simpleGoPro")}
                 </Button>
               </div>
+              <Link className={buttonVariants({ size: "lg", className: "brand-gradient text-white" })} href={`/project/${id}/assets`}>
+                {savedShots > 0
+                  ? (locale === "zh" ? "继续编辑素材" : "Continue to assets")
+                  : t("nextStepAssets")}
+                <LuArrowRight className="ml-1.5 h-4 w-4" />
+              </Link>
             </div>
           </div>
         ) : (

@@ -560,7 +560,7 @@ export const OUTPUT_FORMAT_PROMPT = `
 
 {
   "title": "脚本标题（10字以内，抓人眼球）",
-  "totalDuration": 15,
+  "totalDuration": 25,
   "characters": [
     {
       "id": "char_a",
@@ -574,7 +574,7 @@ export const OUTPUT_FORMAT_PROMPT = `
     {
       "shotId": 1,
       "type": "hook",
-      "duration": 5,
+      "duration": 4,
       "description": "画面描述：要足够具体，包含场景布置、人物动作、物品位置、光线氛围等细节（严禁写叠加字幕/箭头动效/价格标签等UI元素）",
       "camera": "镜头运动描述（从下方运镜词表中选择或微调，如：镜头围绕主体缓慢环绕半圈，高光沿表面流动）",
       "visualSource": "ai_generate",
@@ -628,8 +628,8 @@ export const OUTPUT_FORMAT_PROMPT = `
 
 注意事项：
 1. 第一个分镜的 type 必须是 "hook"，最后一个必须是 "cta"
-2. totalDuration 贴合目标总时长（默认 15-30 秒）
-3. 单镜时长控制在 4-6 秒（适配主流视频模型 4-5 秒起拍，避免 2-3 秒过碎镜头被裁切）；15 秒视频建议 3 个分镜，20-30 秒建议 4-6 个分镜
+2. totalDuration 贴合上方给出的目标总时长（通常 15-45 秒），所有分镜 duration 之和等于 totalDuration
+3. 分镜数量与单镜时长必须根据内容节奏自然变化，绝不要机械固定成 3 个分镜或每镜都是 5 秒！单镜通常 3-6 秒（钩子/转折/快切 3-4 秒，重点演示/细节/讲解 4-6 秒）：15 秒约 3-5 个分镜，20-30 秒约 5-8 个分镜，40-45 秒约 7-10 个分镜
 4. prompt 字段要用英文，风格描述要专业（如 cinematic, soft lighting, macro shot 等）
 5. 每个分镜都必须填写具体可执行的英文 prompt（即使 visualSource 为 "product_image" 也须填写，方便一键 AI 场景重绘），且不要让多个分镜重复使用同一张商品原图
 `;
@@ -748,7 +748,7 @@ export function buildUserPrompt(input: ScriptGenerationInput): string {
     category,
     productDescription,
     styleType,
-    targetDuration = 15,
+    targetDuration = 25,
     targetAudience,
     productAnalysis,
     videoMode = "product_closeup",
@@ -987,12 +987,12 @@ const TOPIC_OUTPUT_FORMAT_PROMPT = `
 
 {
   "title": "脚本标题（10字以内，抓人眼球）",
-  "totalDuration": 15,
+  "totalDuration": 25,
   "shots": [
     {
       "shotId": 1,
       "type": "hook",
-      "duration": 5,
+      "duration": 4,
       "description": "中文画面描述：这一镜呈现什么画面（主体、动作、场景、景别、光线），具体可直接用于 AI 生图与生视频，不写字幕/贴片",
       "camera": "镜头运动描述：特写/中景/全景 + 推拉摇移",
       "visualSource": "ai_generate",
@@ -1018,8 +1018,8 @@ const TOPIC_OUTPUT_FORMAT_PROMPT = `
 
 注意事项：
 1. 第一个分镜 type 必须是 "hook"，最后一个必须是 "cta"（收尾升华）
-2. totalDuration 贴合目标总时长（默认 15-30 秒）
-3. 单镜时长控制在 4-6 秒（适配主流视频模型 4-5 秒起拍，避免 2-3 秒过碎镜头被裁切）；15 秒视频建议 3 个分镜，20-30 秒建议 4-6 个分镜
+2. totalDuration 贴合上方给出的目标总时长（通常 15-45 秒），所有分镜 duration 之和等于 totalDuration
+3. 分镜数量与单镜时长根据主题信息量灵活安排，绝不机械固定成 3 个分镜！单镜通常 3-6 秒错落有致：15 秒约 3-5 个分镜，20-30 秒约 5-8 个分镜，40-45 秒约 7-10 个分镜
 4. 全程不得出现任何商品、卖点、价格、购买/下单引导
 5. 每个分镜的 prompt 与 searchTerms 都不能省略
 `;
@@ -1045,7 +1045,7 @@ export function buildTopicPrompt(input: TopicScriptInput): string {
   const {
     topic,
     narrationStyle = "knowledge",
-    targetDuration = 15,
+    targetDuration = 25,
     platforms,
     customRequirements,
     webContext,

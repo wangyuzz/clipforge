@@ -5,11 +5,13 @@ import type { TemplateResolution } from "@/lib/inspiration-templates";
 
 export type StartDraftMode = "upload" | "topic" | "link";
 export type StartDraftForm = "auto" | "presenter" | "drama" | "montage";
+export type StartDraftDuration = "auto" | 15 | 20 | 30 | 45;
 
 export interface StartDraft {
   mode: StartDraftMode;
   genMode: "free" | "ai";
   form: StartDraftForm;
+  targetDuration: StartDraftDuration;
   presenterId: string;
   productName: string;
   sellingPoints: string;
@@ -36,6 +38,7 @@ export const DEFAULT_START_DRAFT: StartDraft = {
   mode: "topic",
   genMode: "ai",
   form: "auto",
+  targetDuration: "auto",
   presenterId: "",
   productName: "",
   sellingPoints: "",

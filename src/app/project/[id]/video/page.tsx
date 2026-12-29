@@ -123,6 +123,7 @@ function VideoEditor() {
   const [composeDone, setComposeDone] = useState(false);
   const [composeError, setComposeError] = useState<string | null>(null);
   const [outputId, setOutputId] = useState("");
+  const [outputLabel, setOutputLabel] = useState("");
   const [versionLabel, setVersionLabel] = useState("");
   const [outputUrl, setOutputUrl] = useState<string | null>(null);
   // 背景音乐
@@ -236,6 +237,7 @@ function VideoEditor() {
               if (composition.status === "composing") setRenderId(composition.id);
               if (composition.status === "done" && composition.url) {
                 setOutputId(composition.id);
+                setOutputLabel(typeof composition.label === "string" ? composition.label : "");
                 setOutputUrl(composition.url);
                 setComposeDone(true);
               }
@@ -245,9 +247,10 @@ function VideoEditor() {
                 if (previous.ok) {
                   const rows = (await previous.json()).compositions;
                   if (cancelled) return;
-                  const last = rows.find((row: {scriptId: string}) => row.scriptId === selected.id);
+                  const last = rows.find((row: {scriptId: string; label?: string}) => row.scriptId === selected.id);
                   if (last?.url) {
                     setOutputId(last.id);
+                    setOutputLabel(typeof last.label === "string" ? last.label : "");
                     setOutputUrl(last.url);
                     setComposeDone(true);
                   }
@@ -317,6 +320,7 @@ function VideoEditor() {
   }, [scriptId, config, transitions, bgm, loading, loadError, draftError]);
 
   const timelineOptions = { transitions, subtitlePosition: config.subtitlePosition, bgmDuck: config.bgmDuck };
+  const isDirectFilm = Boolean(outputLabel && /^九宫格整片/.test(outputLabel));
   const missing = clips.filter(c => !thumbs[c.shotId]);
   const active = clips.find(c => c.shotId === selectedShot) ?? clips[0];
   const showResult = selectedShot === null && !!outputUrl;
@@ -517,6 +521,7 @@ function VideoEditor() {
         if (composition?.status === "done" && composition.url) {
           setSelectedShot(null);
           setOutputId(renderId);
+          setOutputLabel(typeof composition.label === "string" ? composition.label : "");
           setOutputUrl(composition.url);
           setComposeDone(true);
         } else {
@@ -635,11 +640,25 @@ function VideoEditor() {
             <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(330px,34%)]">
               <section className="min-w-0 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold">{showResult ? (zh ? "已合成版本" : "Rendered video") : (zh ? "原素材预览" : "Source preview") + " · " + active?.shotId}</h2>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h2 className="text-sm font-semibold">{showResult ? (isDirectFilm ? (zh ? "历史整片预览" : "Previous direct film") : (zh ? "已合成版本" : "Rendered video")) : (zh ? "原素材预览" : "Source preview") + " · " + active?.shotId}</h2>
+                    {showResult && isDirectFilm && (
+                      <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[11px] font-normal text-amber-600 dark:text-amber-400">
+                        {zh ? "九宫格直出整片" : "Direct film pass"}
+                      </Badge>
+                    )}
+                  </div>
                   {outputUrl && <button type="button" className="text-xs underline underline-offset-4" onClick={() => setSelectedShot(showResult ? active.shotId : null)}>
                     {showResult ? zh ? "查看原素材" : "View source" : zh ? "查看成片" : "View render"}
                   </button>}
                 </div>
+                {showResult && isDirectFilm && (
+                  <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                    {zh
+                      ? "当前播放的是此前生成的「九宫格直出整片」，并非由下方分镜素材合成。如需按下方分镜画面、字幕与配乐合成新版本，请点击右上角【重新合成】。"
+                      : "This preview is an earlier direct-film render, not composed from the timeline shots below. Click Re-compose to render from your timeline assets."}
+                  </p>
+                )}
                 <div className="grid h-[clamp(230px,42dvh,520px)] place-items-center overflow-hidden rounded-xl bg-zinc-950">
                   {media ? isVideoPath(media) ? <video key={media} controls playsInline preload="auto" src={media} className="size-full min-h-0 object-contain" /> :
                     /* eslint-disable-next-line @next/next/no-img-element -- local source */

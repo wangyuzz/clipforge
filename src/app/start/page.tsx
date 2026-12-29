@@ -6,8 +6,8 @@ import { LaunchpadWave } from "./launchpad-wave";
 import { TemplatesPlaza } from "@/components/templates/templates-plaza";
 import { TemplateRemixStudio } from "@/components/templates/template-remix-studio";
 import { BUILTIN_INSPIRATION_TEMPLATES, type InspirationTemplate } from "@/lib/inspiration-templates";
-import { useDraftStore } from "@/lib/stores/draft-store";
-import { formatQuotaYuan, getVideoModelSpec } from "@/lib/randian";
+import { useDraftStore, type StartDraftDuration } from "@/lib/stores/draft-store";
+import { formatQuotaYuan } from "@/lib/randian";
 import { Settings2, ChevronLeft, Sparkles, ImagePlus, ChevronDown, ArrowRight, FileVideo, FolderOpen, Type, ImageIcon, Plus, X } from "lucide-react";
 import { useRecentProjects, stepFor, stageKeyFor } from "@/components/recent-projects";
 import { randomUUID } from "@/lib/uuid";
@@ -89,6 +89,7 @@ export default function StartPage() {
   const [mode, setModeState] = useState<Mode>("topic");
   // commerce form (AI mode only): what the finished video looks like
   const [form, setFormState] = useState<FormId>("auto");
+  const [targetDuration, setTargetDurationState] = useState<StartDraftDuration>("auto");
   const { characters } = useCharacterStore();
   const [presenterId, setPresenterIdState] = useState("");
   const [images, setImages] = useState<PickedImage[]>([]);
@@ -108,6 +109,10 @@ export default function StartPage() {
   const setForm = (v: FormId) => {
     setFormState(v);
     patchStartDraft({ form: v });
+  };
+  const setTargetDuration = (v: StartDraftDuration) => {
+    setTargetDurationState(v);
+    patchStartDraft({ targetDuration: v });
   };
   const setPresenterId = (v: string) => {
     setPresenterIdState(v);
@@ -139,6 +144,7 @@ export default function StartPage() {
       if (!new URLSearchParams(window.location.search).has("productId")) {
         setModeState(startDraft.mode === "link" ? "topic" : startDraft.mode);
         setFormState(startDraft.form);
+        setTargetDurationState(startDraft.targetDuration ?? "auto");
         setPresenterIdState(startDraft.presenterId);
         setProductNameState(startDraft.productName);
         setSellingPointsState(startDraft.sellingPoints);
@@ -644,18 +650,19 @@ export default function StartPage() {
     return donePayload;
   };
 
-  const defaultTargetDuration = () => {
-    const { defaultVideoModel, account: acc } = useSettingsStore.getState();
-    const spec = getVideoModelSpec(defaultVideoModel || "", acc?.videoSpecs);
-    const maxDur = spec.durations.length ? Math.max(...spec.durations) : 15;
-    return Math.min(15, Math.max(10, maxDur));
+  const resolveTargetDuration = () => {
+    if (typeof targetDuration === "number") return targetDuration;
+    // Smart default: let scripts breathe with varied 5–7 shot pacing instead of locking everything to 3×5s=15s
+    if (form === "drama") return 30;
+    if (form === "montage") return 20;
+    return 25;
   };
 
   const startTopic = async () => {
     setStageIdx(0);
     const data = await postScriptStream(
       "/api/topic/script",
-      { topic: topic.trim(), narrationStyle: "knowledge", targetDuration: defaultTargetDuration(), llmConfig: llmConfig() },
+      { topic: topic.trim(), narrationStyle: "knowledge", targetDuration: resolveTargetDuration(), llmConfig: llmConfig() },
       t("errTopicScript"),
     );
     if (!data.projectId) {
@@ -723,7 +730,7 @@ export default function StartPage() {
         productName,
         category: "other",
         productDescription: sellingPoints,
-        targetDuration: defaultTargetDuration(),
+        targetDuration: resolveTargetDuration(),
         styleType: creationPreset().styleType,
         videoMode: creationPreset().videoMode,
         productImages: paths,
@@ -756,7 +763,7 @@ export default function StartPage() {
         productName: p.title || t("linkProductFallback"),
         category: "other",
         productDescription: p.description || "",
-        targetDuration: defaultTargetDuration(),
+        targetDuration: resolveTargetDuration(),
         styleType: creationPreset().styleType,
         videoMode: creationPreset().videoMode,
         productImages: data.productImages || [],
@@ -1072,6 +1079,20 @@ export default function StartPage() {
                 ))}
               </div>
             )}
+            {/* target duration: flexible shot pacing (never hardcoded to 3×5s) */}
+            <div className="cf-formrow">
+              <span className="cf-form-lbl">{locale === "zh" ? "目标时长" : "Duration"}</span>
+              {(["auto", 15, 20, 30, 45] as const).map((dur) => (
+                <button
+                  key={String(dur)}
+                  type="button"
+                  className={`cf-fchip${targetDuration === dur ? " on" : ""}`}
+                  onClick={() => setTargetDuration(dur)}
+                >
+                  {dur === "auto" ? (locale === "zh" ? "智能（20-30s）" : "Auto (20-30s)") : `${dur}s`}
+                </button>
+              ))}
+            </div>
             {/* presenter picking follows the domestic digital-human convention: face → lines → voice */}
             {mode !== "topic" && (form === "presenter" || form === "drama") && characters.length > 0 && (
               <div className="cf-formrow">

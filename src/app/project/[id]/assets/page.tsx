@@ -1251,39 +1251,41 @@ export default function AssetsPage() {
               return (
                 <>
                   {uiMode === "pro" && (
-                  <Button
-                    onClick={runStoryboardGrid}
-                    disabled={!gridReady || busy}
-                    variant="outline"
-                    className="text-xs"
-                    title={gridReason}
-                  >
-                    {isGridGenerating ? (
-                      <>
-                        <LuLoaderCircle className="animate-spin mr-1.5 h-3.5 w-3.5" />
-                        {t("gridRunning")}
-                      </>
-                    ) : (
-                      <>{t("gridButton")}</>
-                    )}
-                  </Button>
+                    <>
+                      <Button
+                        onClick={runStoryboardGrid}
+                        disabled={!gridReady || busy}
+                        variant="outline"
+                        className="text-xs"
+                        title={gridReason}
+                      >
+                        {isGridGenerating ? (
+                          <>
+                            <LuLoaderCircle className="animate-spin mr-1.5 h-3.5 w-3.5" />
+                            {t("gridRunning")}
+                          </>
+                        ) : (
+                          <>{t("gridButton")}</>
+                        )}
+                      </Button>
+                      <Button
+                        onClick={previewStoryboardFilm}
+                        disabled={!filmReady || busy}
+                        variant="outline"
+                        className="text-xs border-primary/50 text-primary hover:bg-primary/10 disabled:border-border/60 disabled:text-muted-foreground"
+                        title={filmReason}
+                      >
+                        {isFilmGenerating ? (
+                          <>
+                            <LuLoaderCircle className="animate-spin mr-1.5 h-3.5 w-3.5" />
+                            {t("filmRunning")}
+                          </>
+                        ) : (
+                          <>{t("filmButton")}</>
+                        )}
+                      </Button>
+                    </>
                   )}
-                  <Button
-                    onClick={previewStoryboardFilm}
-                    disabled={!filmReady || busy}
-                    variant="outline"
-                    className="text-xs border-primary/50 text-primary hover:bg-primary/10 disabled:border-border/60 disabled:text-muted-foreground"
-                    title={filmReason}
-                  >
-                    {isFilmGenerating ? (
-                      <>
-                        <LuLoaderCircle className="animate-spin mr-1.5 h-3.5 w-3.5" />
-                        {t("filmRunning")}
-                      </>
-                    ) : (
-                      <>{t("filmButton")}</>
-                    )}
-                  </Button>
                 </>
               );
             })()}
