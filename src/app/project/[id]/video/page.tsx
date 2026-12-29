@@ -7,8 +7,6 @@ import { useParams, useSearchParams } from "next/navigation";
 import { LuArrowLeft, LuPlay, LuArrowRight, LuLoaderCircle } from "react-icons/lu";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import { PODCAST_TEMPLATE_ID, SAAS_TEMPLATE_ID } from "@/lib/examples";
-import { NarrationControl } from "@/components/narration-control";
-import { narrationIssue, narrationRequest } from "@/lib/randian-narration";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -91,7 +89,7 @@ function VideoEditor() {
   const t = useT("video");
   const locale = useLocale();
   const { id } = useParams<{ id: string }>();
-  const { defaultResolution, defaultAspectRatio, tts, account } = useSettingsStore();
+  const { defaultResolution, defaultAspectRatio } = useSettingsStore();
   const [scriptId, setScriptId] = useState("");
   const [scriptShots, setScriptShots] = useState<Shot[]>([]);
   const [projectCategory, setProjectCategory] = useState("");
@@ -135,8 +133,6 @@ function VideoEditor() {
   const [selectedShot, setSelectedShot] = useState<number | null>(null);
   const zh = locale === "zh";
   const [bgmUploading, setBgmUploading] = useState(false);
-  const withNarration = (config.ttsEnabled ?? tts.enabled) && !narrationIssue(account, tts);
-  const voiceOptions = withNarration ? { ttsConfig: narrationRequest(tts) } : {};
   const uploadBgm = async (file: File) => {
     setUploadError("");
     setBgmUploading(true);
@@ -463,10 +459,8 @@ function VideoEditor() {
             captionPreset: combo.caption,
             bgmVolume: config.bgmVolume,
             ...timelineOptions,
-            ...(!config.voiceGround && { voiceGround: false }),
             // uploaded BGM stays fixed across combos; otherwise the mood dimension picks the free track
             ...(bgm?.path ? { bgmPath: bgm.path } : { freeBgm: true, bgmMood: combo.bgm }),
-            ...voiceOptions,
           }),
         });
         const data = await res.json();
@@ -570,10 +564,8 @@ function VideoEditor() {
           bgmVolume: config.bgmVolume,
           ...timelineOptions,
           ...(bgm?.path && { bgmPath: bgm.path }),
-          ...(!config.voiceGround && { voiceGround: false }),
           // 没上传 BGM 且选了非 none 的配乐情绪 → 自动取一条该情绪的免费 CC 配乐（之前这里漏发，下拉形同虚设）
           ...(!bgm?.path && config.bgm !== "none" && { freeBgm: true, bgmMood: config.bgm }),
-          ...voiceOptions,
         }),
       });
       const data = await res.json();
@@ -723,20 +715,6 @@ function VideoEditor() {
                       className="h-9 rounded-md text-sm font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">{title}</button>)}
                 </nav>
                 <div hidden={panel !== "sound"} className="space-y-3">
-            {/* 配音设置 */}
-            <Card className="glass-card">
-              <CardContent className="p-4 space-y-4">
-                <div className="flex items-center justify-between">
-                  <Label className="text-sm font-medium">{t("ttsLabel")}</Label>
-                  <Link className="text-xs text-primary underline-offset-4 hover:underline" href="/settings?tab=tts">
-                    {locale === "zh" ? "配音设置 →" : "Voice settings →"}
-                  </Link>
-                </div>
-                <NarrationControl checked={withNarration} disabled={isComposing || matrixRunning}
-                  onChange={ttsEnabled => setConfig(current => ({ ...current, ttsEnabled }))} />
-              </CardContent>
-            </Card>
-
             {/* 背景音乐 */}
             <Card className="glass-card">
               <CardContent className="p-4 space-y-3">
@@ -808,16 +786,6 @@ function VideoEditor() {
                   </button>
                 </div>
                 </>}
-                {withNarration && (
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-xs text-muted-foreground">{t("voiceGroundLabel")}</span>
-                  <button role="switch" aria-label={t("voiceGroundLabel")} aria-checked={config.voiceGround}
-                    onClick={() => setConfig((c) => ({ ...c, voiceGround: !c.voiceGround }))}
-                    className={`relative w-10 h-5 rounded-full transition-colors ${config.voiceGround ? "bg-primary" : "bg-muted"}`}
-                  >
-                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.voiceGround ? "translate-x-5" : "translate-x-0.5"}`} />
-                  </button>
-                </div>)}
               </CardContent>
             </Card>
 

@@ -8,11 +8,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useT } from "@/lib/i18n";
 import { useBrandStore } from "@/lib/stores/brand-store";
-import { NarrationControl } from "@/components/narration-control";
 import { GenerationSettings } from "@/components/generation-settings";
 import { PresenterManager } from "@/components/presenter-manager";
 import {
-  LuAudioLines,
   LuCheck,
   LuChevronDown,
   LuChevronRight,
@@ -36,7 +34,6 @@ const SETTINGS_SECTIONS = [
   { id: "llm", labelKey: "tabLlm", icon: LuFileText },
   { id: "image", labelKey: "tabImage", icon: LuImage },
   { id: "video", labelKey: "tabVideo", icon: LuClapperboard },
-  { id: "tts", labelKey: "tabTts", icon: LuAudioLines },
   { id: "characters", labelKey: "tabCharacters", icon: LuUsersRound },
   { id: "brand", labelKey: "tabBrand", icon: LuPalette },
 ];
@@ -82,7 +79,7 @@ function subscribeTab(listener: () => void) {
 export default function SettingsPage() {
   const t = useT("settings");
   const s = useSettingsStore();
-  const { account, llm, tts } = s;
+  const { account, llm } = s;
   const catalog = account?.catalog;
   // Active tab, synced with ?tab= so "go to settings" links can deep-link a section
   const tab = useSyncExternalStore(subscribeTab, currentTab, () => "providers");
@@ -155,7 +152,7 @@ export default function SettingsPage() {
             {SETTINGS_SECTIONS.map((item, index) => (
               <div
                 key={item.id}
-                className={index === 5 ? styles.navDivider : undefined}
+                className={index === 4 ? styles.navDivider : undefined}
               >
                 <button
                   type="button"
@@ -234,39 +231,6 @@ export default function SettingsPage() {
                     s.defaultVideoModel,
                     s.setDefaultVideoModel,
                   )}
-                {tab === "tts" && (
-                  <>
-                    <NarrationControl global checked={tts.enabled} onChange={enabled => s.setTTS({ ...tts, enabled })} />
-                    {picker("配音模型", catalog.audio, tts.model, (model) =>
-                      s.setTTS({ ...tts, model }),
-                    )}
-                    <label className="grid gap-2 text-sm">
-                      音色 ID
-                      <Input
-                        value={tts.voice}
-                        onChange={(e) =>
-                          s.setTTS({ ...tts, voice: e.target.value })
-                        }
-                      />
-                    </label>
-                    <label className="grid gap-2 text-sm">
-                      语速 · {tts.speed}×
-                      <input
-                        type="range"
-                        min="0.5"
-                        max="2"
-                        step="0.1"
-                        value={tts.speed ?? 1}
-                        onChange={(e) =>
-                          s.setTTS({
-                            ...tts,
-                            speed: Number(e.target.value),
-                          })
-                        }
-                      />
-                    </label>
-                  </>
-                )}
               </div>
             )}
             <div className={styles.tools}>

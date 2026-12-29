@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   // Title/description are bilingual (Chinese first): prioritize domestic traffic while covering overseas search indexing
   title: "片小二",
   description:
-    "一句话主题或一张商品图，一键产出抖音 / 快手 / 小红书 / TikTok 竖屏带货短视频：AI 写脚本、自动配画面、燃点配音、烧字幕。Turn one sentence or a product photo into a vertical short video — AI script, stock footage, Randian voiceover & subtitles in one click.",
+    "一句话主题或一张商品图，一键产出抖音 / 快手 / 小红书 / TikTok 竖屏带货短视频：AI 写脚本、AI 生图与图生视频、烧字幕。Turn one sentence or a product photo into a vertical short video — AI script, AI visuals & video generation, and subtitles in one click.",
   keywords: [
     "AI 短视频",
     "带货短视频",

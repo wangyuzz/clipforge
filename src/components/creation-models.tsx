@@ -1,6 +1,6 @@
 "use client";
 
-import { Clapperboard, FileText, ImageIcon, Mic2, Settings2 } from "lucide-react";
+import { Clapperboard, FileText, ImageIcon, Settings2 } from "lucide-react";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import { useT } from "@/lib/i18n";
 import { RandianAccount } from "@/components/randian-account";
@@ -11,7 +11,7 @@ import styles from "./creation-models.module.css";
 export function CreationModels({ visuals = true }: { visuals?: boolean }) {
   const t = useT("start");
   const { account, llm, setLLM, defaultImageModel, defaultVideoModel,
-    setDefaultImageModel, setDefaultVideoModel, tts, setTTS } = useSettingsStore();
+    setDefaultImageModel, setDefaultVideoModel } = useSettingsStore();
   if (!account?.selected) return null;
   const { catalog } = account;
   const fields = [
@@ -23,21 +23,18 @@ export function CreationModels({ visuals = true }: { visuals?: boolean }) {
       { icon: Clapperboard, label: t("videoChoice"), options: catalog.video,
         value: defaultVideoModel, select: setDefaultVideoModel },
     ] : []),
-    { icon: Mic2, label: t("audioChoice"), options: catalog.audio,
-      value: tts.enabled ? tts.model : "", off: t("voiceOff"),
-      select: (model: string) => setTTS({ ...tts, enabled: !!model, model: model || tts.model }) },
   ];
 
   return (
     <>
       {account.fallback && <p className={styles.notice}>{t("fallbackCatalog")}</p>}
-      <div className={styles.fields}>
-        {fields.map(({ label, icon: Icon, options, value, select, off }) => (
+      <div className={styles.fields} data-count={fields.length}>
+        {fields.map(({ label, icon: Icon, options, value, select }) => (
           <label key={label}>
             <span><Icon size={14} />{label}</span>
             <select aria-label={label} value={value || ""} disabled={!options.length}
               onChange={e => select(e.target.value)}>
-              {!options.length ? <option value="">{t("noModels")}</option> : off && <option value="">{off}</option>}
+              {!options.length && <option value="">{t("noModels")}</option>}
               {options.map(id => <option key={id} value={id}>{id}</option>)}
             </select>
           </label>

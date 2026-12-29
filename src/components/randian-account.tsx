@@ -163,7 +163,7 @@ export function RandianAccount({
           </div>
           <div className={styles.brandCopy}>
             <p>账号与创作模型</p>
-            <span>使用燃点账号管理脚本、生图、视频和配音。</span>
+            <span>使用燃点账号管理脚本、生图和视频。</span>
           </div>
         </aside>
       )}

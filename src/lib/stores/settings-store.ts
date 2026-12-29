@@ -334,17 +334,11 @@ export const useSettingsStore = create<SettingsState>()(
             model: trusted ? state.llm.model : "",
             visionModel: trusted ? state.llm.visionModel : "",
           },
-          tts:
-            state.tts?.baseUrl === BASE
-              ? {
-                  ...current.tts,
-                  enabled: state.tts.enabled,
-                  voice: state.tts.voice,
-                  model: state.tts.model,
-                  speed: state.tts.speed,
-                  baseUrl: BASE,
-                }
-              : current.tts,
+          tts: {
+            ...current.tts,
+            enabled: false,
+            baseUrl: BASE,
+          },
           defaultImageModel: trusted ? state.defaultImageModel : "",
           defaultVideoModel: trusted ? state.defaultVideoModel : "",
         };
@@ -376,10 +370,7 @@ export const useSettingsStore = create<SettingsState>()(
   ),
 );
 
-/** Explicit opt-in only. Never fall back to third-party speech services. */
+/** TTS narration has been removed from the product; always return empty so no caller sends ttsConfig. */
 export function narrationSettings() {
-  const { tts } = useSettingsStore.getState();
-  return tts.enabled && tts.apiKey && tts.model && tts.voice
-    ? { ttsConfig: tts }
-    : {};
+  return {};
 }

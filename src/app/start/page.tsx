@@ -9,7 +9,7 @@ import { BUILTIN_INSPIRATION_TEMPLATES, type InspirationTemplate } from "@/lib/i
 import { useDraftStore } from "@/lib/stores/draft-store";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { formatQuotaYuan, getVideoModelSpec } from "@/lib/randian";
-import { Settings2, ChevronLeft, Sparkles, ImagePlus, ChevronDown, ArrowRight, FileVideo, FolderOpen, BookOpen, Link2, Type, ImageIcon } from "lucide-react";
+import { Settings2, ChevronLeft, Sparkles, ImagePlus, ChevronDown, ArrowRight, FileVideo, FolderOpen, BookOpen, Link2, Type, ImageIcon, Plus, X } from "lucide-react";
 import { useRecentProjects, stepFor, stageKeyFor } from "@/components/recent-projects";
 import { randomUUID } from "@/lib/uuid";
 import { useState, useRef, useEffect } from "react";
@@ -56,7 +56,7 @@ interface PickedImage {
   persistedUrl?: string;
 }
 
-function ProductThumbnail({ image, alt }: { image: PickedImage; alt: string }) {
+function ProductThumbnail({ image, alt, className }: { image: PickedImage; alt: string; className?: string }) {
   const ref = useRef<HTMLImageElement>(null);
   useEffect(() => {
     if (image.persistedUrl) {
@@ -69,7 +69,7 @@ function ProductThumbnail({ image, alt }: { image: PickedImage; alt: string }) {
     return () => URL.revokeObjectURL(url);
   }, [image.file, image.persistedUrl]);
   // eslint-disable-next-line @next/next/no-img-element -- ephemeral or persisted local file
-  return <img ref={ref} src={image.persistedUrl} alt={alt} />;
+  return <img ref={ref} src={image.persistedUrl} alt={alt} className={className} />;
 }
 
 export default function StartPage() {
@@ -93,6 +93,7 @@ export default function StartPage() {
   const { characters } = useCharacterStore();
   const [presenterId, setPresenterIdState] = useState("");
   const [images, setImages] = useState<PickedImage[]>([]);
+  const [previewImageId, setPreviewImageId] = useState<string | null>(null);
   const [productName, setProductNameState] = useState("");
   const [sellingPoints, setSellingPointsState] = useState("");
   const [topic, setTopicState] = useState("");
@@ -404,6 +405,44 @@ export default function StartPage() {
     setImages(next);
     persistImageList(next);
   };
+
+  const fillFromLibraryProduct = async (product: (typeof libraryProducts)[number]) => {
+    const revision = ++imageRevision.current;
+    setProductName(product.name);
+    setSellingPoints(product.description || "");
+    const next: PickedImage[] = [];
+    for (const [i, src] of product.images.slice(0, 5).entries()) {
+      if (src.startsWith("/api/files/") || src.startsWith("/examples/")) {
+        next.push({ id: randomUUID(), persistedUrl: src });
+        continue;
+      }
+      try {
+        const res = await fetch(src);
+        if (!res.ok) continue;
+        const blob = await res.blob();
+        if (!blob.type.startsWith("image/")) continue;
+        const file = new File([blob], `product-${i}.png`, { type: blob.type || "image/png" });
+        next.push({ id: randomUUID(), file });
+      } catch {
+        /* non-fatal per image */
+      }
+    }
+    if (revision !== imageRevision.current) return;
+    if (next.length > 0) {
+      setImages(next);
+      persistImageList(next);
+    }
+  };
+
+  const previewImage = previewImageId ? images.find((img) => img.id === previewImageId) ?? null : null;
+  useEffect(() => {
+    if (!previewImageId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPreviewImageId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewImageId]);
 
   const canStart =
     mode === "topic"
@@ -825,33 +864,83 @@ export default function StartPage() {
             {mode === "upload" ? (
               <>
                 <div
-                  className={`cf-drop${isDragging ? " drag" : ""}`}
-                  role="button" tabIndex={0} aria-label={t("dropTitle")}
-                  onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); fileRef.current?.click(); } }}
-                  onClick={() => fileRef.current?.click()}
+                  className={`cf-drop${isDragging ? " drag" : ""}${images.length > 0 ? " has-images" : ""}`}
+                  role={images.length === 0 ? "button" : undefined}
+                  tabIndex={images.length === 0 ? 0 : undefined}
+                  aria-label={images.length === 0 ? t("dropTitle") : undefined}
+                  onKeyDown={images.length === 0 ? (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); fileRef.current?.click(); } } : undefined}
+                  onClick={images.length === 0 ? () => fileRef.current?.click() : undefined}
                   onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
                   onDragLeave={(e) => { e.preventDefault(); setIsDragging(false); }}
                   onDrop={(e) => { e.preventDefault(); setIsDragging(false); addFiles(e.dataTransfer.files); }}
                 >
-                  <div className="cf-dic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M17 8l-5-5-5 5" /><path d="M12 3v12" /></svg></div>
-                  <div className="cf-dt">{t("dropTitle")}</div>
-                  <div className="cf-ds">{t("dropSub")}</div>
+                  {images.length === 0 ? (
+                    <>
+                      <div className="cf-dic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M17 8l-5-5-5 5" /><path d="M12 3v12" /></svg></div>
+                      <div className="cf-dt">{t("dropTitle")}</div>
+                      <div className="cf-ds">{t("dropSub")}</div>
+                    </>
+                  ) : (
+                    <div className="cf-thumb-grid">
+                      {images.map((img, idx) => (
+                        <div key={img.id} className="cf-thumb" onClick={() => setPreviewImageId(img.id)} title={locale === "zh" ? "点击查看大图" : "Click to preview"}>
+                          <ProductThumbnail image={img} alt={t("imgAlt")} />
+                          {idx === 0 && (
+                            <span className="cf-thumb-badge">{locale === "zh" ? "主参考" : "Main"}</span>
+                          )}
+                          <button
+                            type="button"
+                            className="cf-thumb-rm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (previewImageId === img.id) setPreviewImageId(null);
+                              setImages((prev) => {
+                                const next = prev.filter((item) => item.id !== img.id);
+                                persistImageList(next);
+                                return next;
+                              });
+                            }}
+                            aria-label={t("removeAria")}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      ))}
+                      {images.length < 5 && (
+                        <button
+                          type="button"
+                          className="cf-thumb-add"
+                          onClick={() => fileRef.current?.click()}
+                        >
+                          <Plus size={18} />
+                          <span>{locale === "zh" ? `添加 (${images.length}/5)` : `Add (${images.length}/5)`}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
                 </div>
-                {images.length > 0 && (
-                  <div className="cf-thumbs">
-                    {images.map((i) => (
-                      <div key={i.id} className="cf-thumb">
-                        <ProductThumbnail image={i} alt={t("imgAlt")} />
-                        <button onClick={(e) => {
-                          e.stopPropagation();
-                          setImages((prev) => {
-                            const next = prev.filter((image) => image.id !== i.id);
-                            persistImageList(next);
-                            return next;
-                          });
-                        }} aria-label={t("removeAria")}>×</button>
-                      </div>
+                {previewImage && (
+                  <div className="cf-lightbox" role="dialog" aria-modal="true" onClick={() => setPreviewImageId(null)}>
+                    <div className="cf-lightbox-inner" onClick={(e) => e.stopPropagation()}>
+                      <ProductThumbnail image={previewImage} alt={t("imgAlt")} className="cf-lightbox-img" />
+                      <button type="button" className="cf-lightbox-close" onClick={() => setPreviewImageId(null)} aria-label={common("close")}>
+                        <X size={18} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {libraryProducts.length > 0 && (
+                  <div className="cf-examples cf-library-row">
+                    <span>{locale === "zh" ? "商品库" : "Library"}</span>
+                    {libraryProducts.slice(0, 5).map((p) => (
+                      <button key={p.id} type="button" className="cf-chip" title={p.description || p.name} onClick={() => void fillFromLibraryProduct(p)}>
+                        {p.images[0] && (
+                          // eslint-disable-next-line @next/next/no-img-element -- local product library image
+                          <img src={p.images[0]} width={28} height={28} alt="" />
+                        )}
+                        {p.name}
+                      </button>
                     ))}
                   </div>
                 )}

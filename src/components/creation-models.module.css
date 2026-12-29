@@ -9,7 +9,9 @@
 .preferences { padding-top: 18px; border-top: 1px solid var(--border); margin-top: 16px; }
 .preferences h3, .fields span { display: flex; align-items: center; gap: 7px; }
 .preferences h3 { font-size: 15px; font-weight: 650; margin-bottom: 13px; }
-.fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+.fields[data-count="1"] { grid-template-columns: minmax(0,1fr); }
+.fields[data-count="2"] { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .fields span { font-size: 12px; margin-bottom: 6px; font-weight: 550; }
 .fields svg { color: var(--studio-ink); }
 .fields select {
@@ -31,6 +33,6 @@
 @media (width < 48rem) {
   .panel input { font-size: 16px; }
   .panel { max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 32px); }
-  .fields { gap: 10px; }
+  .fields { grid-template-columns: minmax(0,1fr); gap: 10px; }
   .fields select { height: 44px; padding-inline: 6px; }
 }
