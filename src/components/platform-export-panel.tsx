@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useLocale, useT } from "@/lib/i18n";
 import { PlatformPreview } from "@/components/platform-preview";
+import { DownloadProgressButton } from "@/components/download-progress-button";
 import { PLATFORM_SPECS } from "@/lib/platform-specs";
 import { DEFAULT_VIDEO_FRAMING, type VideoFraming } from "@/lib/video-framing";
 
@@ -70,11 +71,24 @@ export function PlatformExportPanel({ projectId, compositions, compositionId, vi
       setMessage(active.signal.aborted ? { kind: "cancelled" } : { kind: "error", text: error instanceof Error ? error.message : t("exportFailed") });
     } finally { controller.current = null; setBusy(null); }
   };
+  const [exportElapsed, setExportElapsed] = useState(0);
+  const [exportProgress, setExportProgress] = useState<{ done: number; total: number } | null>(null);
+  useEffect(() => {
+    if (busy !== "export") return;
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setExportElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+
   const exportPlatforms = async (platforms: string[]) => {
     if (controller.current || !source?.url || !platforms.length) return;
     const active = new AbortController();
     controller.current = active;
+    setExportElapsed(0);
     setBusy("export"); setMessage(null);
+    setExportProgress({ done: 0, total: platforms.length });
     let completed = 0;
     try {
       for (const platform of platforms) {
@@ -88,7 +102,10 @@ export function PlatformExportPanel({ projectId, compositions, compositionId, vi
           const detail = active.signal.aborted ? t("framingCancelled") : error instanceof Error ? error.message : t("exportFailed");
           setResults((previous) => ({ ...previous, [platform]: { status: "error", error: detail } }));
         }
-        if (!active.signal.aborted) setMessage({ kind: "progress", done: completed, total: platforms.length });
+        if (!active.signal.aborted) {
+          setExportProgress({ done: completed, total: platforms.length });
+          setMessage({ kind: "progress", done: completed, total: platforms.length });
+        }
       }
       if (active.signal.aborted) setMessage({ kind: "cancelled" });
     } finally { controller.current = null; setBusy(null); }
@@ -165,18 +182,48 @@ export function PlatformExportPanel({ projectId, compositions, compositionId, vi
               {zh ? "相同比例的平台构图一致，预览不改变下方批量选择。" : "Same ratios share framing. Preview does not change the batch selection."}
             </p>
             <Button disabled={!source?.url} onClick={() => void exportPlatforms([previewPlatform])} className="h-10 w-full">
-              <LuDownload />{t("exportPlatform", { platform: platformName })}
+              {results[previewPlatform]?.status === "running" ? <LuLoaderCircle className="animate-spin" /> : <LuDownload />}
+              {results[previewPlatform]?.status === "running"
+                ? (zh ? `正在导出${platformName}版… (${exportElapsed}s)` : `Exporting ${platformName}… (${exportElapsed}s)`)
+                : t("exportPlatform", { platform: platformName })}
             </Button>
-            {results[previewPlatform]?.url && <a className="block text-center text-sm underline" download href={`${results[previewPlatform].url}?download=1`}>
-              {t("downloadPlatform", { platform: platformName })}
-            </a>}
+            {results[previewPlatform]?.url && (
+              <DownloadProgressButton
+                url={results[previewPlatform].url!}
+                label={t("downloadPlatform", { platform: platformName })}
+                locale={locale}
+                variant="outline"
+                className="w-full h-10"
+              />
+            )}
             {results[previewPlatform]?.error && <p role="alert" className="text-xs text-destructive">{results[previewPlatform].error}</p>}
           </div>
         </div>
       </fieldset>
-      {(busy || messageText) && <div className="flex flex-wrap items-center gap-2">
-        {busy && <Button variant="outline" className="min-h-11" onClick={() => controller.current?.abort()}>{t("framingCancel")}</Button>}
-        <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{busy && <LuLoaderCircle aria-hidden="true" className="inline size-4 mr-1 animate-spin" />}{messageText || (busy === "export" ? t("batchExporting") : busy === "preview" ? t("framingPreviewLoading") : "")}</p>
+      {(busy || messageText) && <div className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
+            {busy && <LuLoaderCircle aria-hidden="true" className="inline size-4 mr-1.5 animate-spin" />}
+            {messageText || (busy === "export"
+              ? (zh ? `正在本地转码导出…（已用 ${exportElapsed}s）` : `${t("batchExporting")} (${exportElapsed}s)`)
+              : busy === "preview" ? t("framingPreviewLoading") : "")}
+          </p>
+          {busy && <Button variant="outline" size="sm" onClick={() => controller.current?.abort()}>{t("framingCancel")}</Button>}
+        </div>
+        {busy === "export" && (
+          <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-primary transition-[width] duration-300"
+              style={{
+                width: `${
+                  exportProgress && exportProgress.total > 1
+                    ? Math.max(8, Math.round((exportProgress.done / exportProgress.total) * 100))
+                    : Math.min(92, 15 + exportElapsed * 8)
+                }%`,
+              }}
+            />
+          </div>
+        )}
       </div>}
       <details className="group border-t pt-3">
         <summary className="cursor-pointer text-sm font-medium">{zh ? "批量导出" : "Batch export"} · {selected.length} / {platformKeys.length}</summary>
@@ -190,7 +237,15 @@ export function PlatformExportPanel({ projectId, compositions, compositionId, vi
           return <div key={key} className="rounded-lg border border-border/50 bg-muted/10 p-3 space-y-2">
             <label className="flex min-h-11 items-center gap-2 text-sm font-medium"><input type="checkbox" checked={selected.includes(key)} disabled={busy !== null} onChange={(event) => setSelected((items) => event.target.checked ? platformKeys.filter((item) => items.includes(item) || item === key) : items.filter((item) => item !== key))} />{t(nameKeys[key])}</label>
             <p className="text-xs text-muted-foreground">{spec.ratio} · {spec.w} × {spec.h}</p>
-            {result?.url && <a className="flex min-h-11 items-center justify-center gap-1 rounded-md border border-border text-sm text-primary" href={`${result.url}?download=1`} download><LuDownload aria-hidden="true" className="size-3" />{t("downloadPlatform", { platform: t(nameKeys[key]) })}</a>}
+            {result?.url && (
+              <DownloadProgressButton
+                url={result.url}
+                label={t("downloadPlatform", { platform: t(nameKeys[key]) })}
+                locale={locale}
+                variant="outline"
+                className="w-full min-h-11 text-primary"
+              />
+            )}
             {result?.report && <p className="text-xs text-muted-foreground">{result.report.message[locale === "en" ? "en" : "zh"]}</p>}
             {result?.error && <p role="alert" className="text-xs text-destructive">{result.error}</p>}
             {result?.status !== "done" && <Button variant="outline" className="w-full min-h-11 text-xs" disabled={busy !== null || !source?.url} onClick={() => void exportPlatforms([key])}>{result?.status === "running" ? t("exporting") : result?.status === "error" ? t("retryExport") : t("exportPlatform", { platform: t(nameKeys[key]) })}</Button>}

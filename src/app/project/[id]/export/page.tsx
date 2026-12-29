@@ -13,6 +13,7 @@ import { narrationSettings, useSettingsStore } from "@/lib/stores/settings-store
 import { buildPublishPack, buildAiDeclaration, type CommentKit } from "@/lib/publish-pack";
 import { readSseJsonStream } from "@/lib/sse-client";
 import { ThinkingProgress } from "@/components/thinking-progress";
+import { DownloadProgressButton } from "@/components/download-progress-button";
 import { buildShopLink } from "@/lib/shop-link";
 import { useT, useLocale } from "@/lib/i18n";
 import { ProjectHeader } from "@/components/project-header";
@@ -520,10 +521,13 @@ function ExportVersion({ requested }: { requested: string | null }) {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={handleCopyLink}><LuLink2/>{t("copyShareLink")}</Button>
-            <a className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground"
-              href={composition.url + "?download=1"} download={composition.fileName}>
-              <LuDownload/>{locale === "zh" ? "下载原成片" : "Download original"}
-            </a>
+            <DownloadProgressButton
+              url={composition.url}
+              fileName={composition.fileName}
+              label={locale === "zh" ? "下载原成片" : "Download original"}
+              locale={locale}
+              variant="primary"
+            />
           </div>
         </div>
         <PlatformExportPanel projectId={id} compositions={history} compositionId={composition.id} video={player} />

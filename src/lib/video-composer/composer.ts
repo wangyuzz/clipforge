@@ -27,10 +27,33 @@ import {
  * Prefers the project's bundled font (deployment-stable), then falls back to common macOS/Linux fonts.
  */
 export function resolveChineseFontFile(): string | undefined {
-  const candidates = [
-    // bundled project font (recommended: place a CJK ttf in public/fonts for consistent deployment)
+  const isWin = process.platform === "win32";
+  const isAsciiPath = (p: string) => /^[\x20-\x7E]+$/.test(p);
+  const bundled = [
+    // bundled project font (recommended: place a CJK ttf/otf in public/fonts for consistent deployment)
     join(process.cwd(), "public", "fonts", "subtitle.ttf"),
     join(process.cwd(), "public", "fonts", "subtitle.otf"),
+  ];
+  const winFontsDir = join(process.env.WINDIR || "C:\\Windows", "Fonts");
+  const windowsFonts = isWin
+    ? [
+        // Windows FFmpeg/FreeType uses ANSI fopen for fontfile paths, so any bundled font under a
+        // non-ASCII app directory (e.g. Desktop\片小二\) fails to open and renders tofu boxes (□□□).
+        // System fonts under C:\Windows\Fonts are always ASCII paths and provide crisp CJK glyphs.
+        join(winFontsDir, "msyhbd.ttc"),
+        join(winFontsDir, "msyh.ttc"),
+        join(winFontsDir, "simhei.ttf"),
+        join(winFontsDir, "Dengb.ttf"),
+        join(winFontsDir, "Deng.ttf"),
+        join(winFontsDir, "NotoSansSC-VF.ttf"),
+        join(winFontsDir, "simsun.ttc"),
+      ]
+    : [];
+  const candidates = [
+    // On Windows, only accept the bundled font directly when its path is pure ASCII; otherwise
+    // fall through to C:\Windows\Fonts\... so FFmpeg never silently falls back to tofu boxes.
+    ...(isWin ? bundled.filter(isAsciiPath) : bundled),
+    ...windowsFonts,
     // common macOS Chinese fonts
     "/System/Library/Fonts/PingFang.ttc",
     "/System/Library/Fonts/STHeiti Medium.ttc",
@@ -118,6 +141,10 @@ export function resolveChineseFontFamily(): string {
   // karaoke uses libass font matching by Fontname, so we must return this internal family name
   // to use the bundled font (otherwise libass looks for system PingFang and Korean glyphs become boxes)
   if (p.includes("fonts/subtitle") || p.includes("fonts\\subtitle")) return "Noto Sans CJK SC";
+  if (p.includes("msyh")) return "Microsoft YaHei";
+  if (p.includes("simhei")) return "SimHei";
+  if (p.includes("deng")) return "DengXian";
+  if (p.includes("simsun")) return "SimSun";
   if (p.includes("pingfang")) return "PingFang SC";
   if (p.includes("stheiti")) return "STHeiti";
   if (p.includes("hiragino")) return "Hiragino Sans GB";

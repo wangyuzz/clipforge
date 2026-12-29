@@ -11,7 +11,6 @@ import {
   ChevronDown,
   ChevronUp,
   Sparkles,
-  Download,
   ExternalLink,
   Film,
   ImagePlus,
@@ -28,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { TemplatePoster } from "@/components/templates/template-poster";
+import { DownloadProgressButton } from "@/components/download-progress-button";
 import {
   compileTemplatePrompt,
   isR2VCapableModel,
@@ -960,14 +960,13 @@ export function TemplateRemixStudio({
                   {t("generateSuccessTitle")}
                 </span>
                 <div className="flex items-center gap-2">
-                  <a
-                    href={result.url}
-                    download={`${template.id}.mp4`}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted"
-                  >
-                    <Download size={13} />
-                    {t("downloadVideo")}
-                  </a>
+                  <DownloadProgressButton
+                    url={result.url}
+                    fileName={`${template.id}.mp4`}
+                    label={t("downloadVideo")}
+                    locale={locale}
+                    size="sm"
+                  />
                   <Link
                     href={`/project/${result.projectId}/export`}
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground"

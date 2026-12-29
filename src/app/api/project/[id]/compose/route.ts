@@ -183,6 +183,7 @@ export async function POST(
         return { ...shot, transition: mode };
       });
     }
+    const subtitleDisabled = body.subtitlePosition === "none";
     const subtitlePosition = body.subtitlePosition === "center" || body.subtitlePosition === "top" ? body.subtitlePosition : "bottom";
     // Variant-matrix voiceover overrides for hook A/B: applied in memory
     // for this render only — the stored script stays untouched, so each variant compose can
@@ -459,8 +460,8 @@ export async function POST(
     // currency unit, for its full slot. Narrated clips keep their word timing.
     const silentExample = LOCAL_SHOWCASE_IDS.includes(project.templateId ?? "") && !ttsConfig &&
       rendered.every((r) => !r.clip.hasAudio);
-    const subtitleTexts = silentExample ? timeline.karaokeLines : timeline.cues;
-    const karaokeLines = timeline.karaokeLines;
+    const subtitleTexts = subtitleDisabled ? [] : silentExample ? timeline.karaokeLines : timeline.cues;
+    const karaokeLines = subtitleDisabled ? [] : timeline.karaokeLines;
     const overlays: { text: string; style: "title" | "highlight" | "price" | "badge"; startTime: number; endTime: number }[] = [
       ...timeline.overlays,
     ];

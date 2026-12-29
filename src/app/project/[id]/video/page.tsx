@@ -1,6 +1,7 @@
 "use client";
 
 import { useRecentProjects } from "@/components/recent-projects";
+import { DownloadProgressButton } from "@/components/download-progress-button";
 import { formatVersion } from "@/lib/script-version-label";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useParams, useSearchParams } from "next/navigation";
@@ -615,7 +616,7 @@ function VideoEditor() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {composeDone && outputUrl && <>
-                  <a className={buttonVariants({variant:"outline"})} href={outputUrl + "?download=1"} download>{t("downloadVideo")}</a>
+                  <DownloadProgressButton url={outputUrl} label={t("downloadVideo")} locale={locale} />
                   <Link className={buttonVariants({variant:"outline"})} href={exportHref}>{zh ? "导出成片" : "Export"}<LuArrowRight /></Link>
                 </>}
                 <Button onClick={startCompose} disabled={isComposing || matrixRunning || !ready}>
@@ -867,8 +868,8 @@ function VideoEditor() {
             <Card className="glass-card">
               <CardContent className="p-4 space-y-3">
                 <Label className="text-sm font-medium">{t("subtitleLabel")}</Label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["bottom", "center", "top"] as const).map((pos) => (
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(["none", "bottom", "center", "top"] as const).map((pos) => (
                     <button
                       key={pos} aria-pressed={config.subtitlePosition === pos}
                       onClick={() => setConfig((c) => ({ ...c, subtitlePosition: pos }))}
@@ -878,11 +879,11 @@ function VideoEditor() {
                           : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
                       }`}
                     >
-                      {pos === "bottom" ? t("subtitleBottom") : pos === "center" ? t("subtitleCenter") : t("subtitleTop")}
+                      {pos === "none" ? (zh ? "无字幕" : "Off") : pos === "bottom" ? t("subtitleBottom") : pos === "center" ? t("subtitleCenter") : t("subtitleTop")}
                     </button>
                   ))}
                 </div>
-                {/* caption style preset: standard boxed / bold punch / minimal / karaoke word-by-word */}
+                {config.subtitlePosition !== "none" && (
                 <div className="space-y-1.5 pt-1">
                   <span className="text-xs text-muted-foreground">{t("captionStyleLabel")}</span>
                   <div className="grid grid-cols-2 gap-2">
@@ -903,6 +904,7 @@ function VideoEditor() {
                   </div>
                   <p className="text-[11px] text-muted-foreground">{t(`captionPresetDesc_${config.captionPreset}`)}</p>
                 </div>
+                )}
               </CardContent>
             </Card>
 

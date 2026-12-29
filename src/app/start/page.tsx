@@ -7,9 +7,8 @@ import { TemplatesPlaza } from "@/components/templates/templates-plaza";
 import { TemplateRemixStudio } from "@/components/templates/template-remix-studio";
 import { BUILTIN_INSPIRATION_TEMPLATES, type InspirationTemplate } from "@/lib/inspiration-templates";
 import { useDraftStore } from "@/lib/stores/draft-store";
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { formatQuotaYuan, getVideoModelSpec } from "@/lib/randian";
-import { Settings2, ChevronLeft, Sparkles, ImagePlus, ChevronDown, ArrowRight, FileVideo, FolderOpen, BookOpen, Link2, Type, ImageIcon, Plus, X } from "lucide-react";
+import { Settings2, ChevronLeft, Sparkles, ImagePlus, ChevronDown, ArrowRight, FileVideo, FolderOpen, Type, ImageIcon, Plus, X } from "lucide-react";
 import { useRecentProjects, stepFor, stageKeyFor } from "@/components/recent-projects";
 import { randomUUID } from "@/lib/uuid";
 import { useState, useRef, useEffect } from "react";
@@ -136,7 +135,7 @@ export default function StartPage() {
       if (cancelled) return;
       const { startDraft, activeRemixTemplateId } = useDraftStore.getState();
       if (!new URLSearchParams(window.location.search).has("productId")) {
-        setModeState(startDraft.mode);
+        setModeState(startDraft.mode === "link" ? "topic" : startDraft.mode);
         setFormState(startDraft.form);
         setPresenterIdState(startDraft.presenterId);
         setProductNameState(startDraft.productName);
@@ -747,18 +746,6 @@ export default function StartPage() {
         <header className="cf-pagehead">
           {mobile && !busy && <button className="cf-mobile-back" onClick={mobile.back} aria-label={common("back")}><ChevronLeft /></button>}
           {inProgress > 0 && <Link href="/projects" className="rc-progress"><i />{inProgress} {locale === "zh" ? "个项目进行中" : "projects in progress"}</Link>}
-          <Dialog>
-            <DialogTrigger className="cf-help"><BookOpen size={15} />{t("viewGuide")}</DialogTrigger>
-            <DialogContent className="p-6 sm:max-w-md">
-              <DialogTitle>{t("guideTitle")}</DialogTitle>
-              <ol className="list-decimal space-y-2 pl-4 text-sm leading-relaxed">
-                <li>{t("guideStep1")}</li>
-                <li>{t("guideStep2")}</li>
-                <li>{t("guideStep3")}</li>
-              </ol>
-              <p className="text-xs text-muted-foreground">{t("guideFoot")}</p>
-            </DialogContent>
-          </Dialog>
           <button className="rc-account" onClick={() => setAccessOpen(true)}>
             {/* eslint-disable-next-line @next/next/no-img-element -- local application mark */}
             <img src="/randian-logo.png" width="19" height="19" alt="" />
@@ -858,7 +845,6 @@ export default function StartPage() {
             <div className="cf-tabs" role="group" aria-label={t("newProject")}>
               <button aria-pressed={mode === "topic"} onClick={() => switchMode("topic")}><Type />{t("tabTopic")}</button>
               <button aria-pressed={mode === "upload"} onClick={() => switchMode("upload")}><ImageIcon />{t("tabUpload")}</button>
-              <button aria-pressed={mode === "link"} onClick={() => switchMode("link")}><Link2 />{t("tabLink")}</button>
             </div>
 
             {mode === "upload" ? (

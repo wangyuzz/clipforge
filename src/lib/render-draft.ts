@@ -4,7 +4,7 @@ import { parseStylePack, STYLE_PACK_FORMAT } from "./style-packs";
 export interface ComposeConfig {
   ttsEnabled?: boolean;
   bgm: string;
-  subtitlePosition: "bottom" | "center" | "top";
+  subtitlePosition: "none" | "bottom" | "center" | "top";
   aspectRatio: "9:16" | "16:9" | "1:1";
   resolution: "720p" | "1080p";
   /** 渲染质量预设：快速/标准/高清 */
@@ -56,7 +56,7 @@ export function readRenderDraft(projectId: string, scriptId: string): Draft | nu
   const settings: Draft["settings"] = { ...style };
   if (quality) settings.renderPreset = quality;
   if (c.resolution === "720p" || c.resolution === "1080p") settings.resolution = c.resolution;
-  if (c.subtitlePosition === "top" || c.subtitlePosition === "center" || c.subtitlePosition === "bottom") settings.subtitlePosition = c.subtitlePosition;
+  if (c.subtitlePosition === "none" || c.subtitlePosition === "top" || c.subtitlePosition === "center" || c.subtitlePosition === "bottom") settings.subtitlePosition = c.subtitlePosition;
   if (typeof c.voiceGround === "boolean") settings.voiceGround = c.voiceGround;
   if (typeof c.ctaEnabled === "boolean") settings.ctaEnabled = c.ctaEnabled;
   const music = draft.music;
