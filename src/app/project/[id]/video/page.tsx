@@ -5,7 +5,7 @@ import { DownloadProgressButton } from "@/components/download-progress-button";
 import { formatVersion } from "@/lib/script-version-label";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useParams, useSearchParams } from "next/navigation";
-import { LuArrowLeft, LuPlay, LuArrowRight, LuLoaderCircle } from "react-icons/lu";
+import { LuArrowLeft, LuPlay, LuArrowRight, LuLoaderCircle, LuPlus, LuX } from "react-icons/lu";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import { PODCAST_TEMPLATE_ID, SAAS_TEMPLATE_ID } from "@/lib/examples";
 import Link from "next/link";
@@ -129,7 +129,10 @@ function VideoEditor() {
   // 背景音乐
   const [bgm, setBgm] = useState<{ path: string; name: string } | null>(null);
   const [draftError, setDraftError] = useState(false);
-  const [hasProduct, setHasProduct] = useState(false);
+  const [projectProductImages, setProjectProductImages] = useState<string[]>([]);
+  const [cardUploading, setCardUploading] = useState(false);
+  const [cardUploadError, setCardUploadError] = useState("");
+  const cardImgInputRef = useRef<HTMLInputElement>(null);
   const [uploadError, setUploadError] = useState("");
   const [panel, setPanel] = useState("sound");
   const [selectedShot, setSelectedShot] = useState<number | null>(null);
@@ -149,6 +152,45 @@ function VideoEditor() {
       setUploadError(error instanceof Error ? error.message : t("errorUploadFailed"));
     } finally {
       setBgmUploading(false);
+    }
+  };
+
+  const productCardImages = useMemo(
+    () => (Array.isArray(config.productCardImages) ? config.productCardImages.slice(0, 3) : []),
+    [config.productCardImages]
+  );
+
+  const uploadProductCardImages = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const remaining = 3 - productCardImages.length;
+    if (remaining <= 0) return;
+    const picked = Array.from(fileList)
+      .filter((f) => f.type.startsWith("image/"))
+      .slice(0, remaining);
+    if (picked.length === 0) return;
+    setCardUploadError("");
+    setCardUploading(true);
+    try {
+      const fd = new FormData();
+      for (const f of picked) fd.append("files", f);
+      fd.append("projectId", id);
+      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.paths) || data.paths.length === 0) {
+        throw new Error(data.error || t("errorUploadFailed"));
+      }
+      setConfig((c) => {
+        const cur = Array.isArray(c.productCardImages) ? c.productCardImages : [];
+        return {
+          ...c,
+          productCard: true,
+          productCardImages: [...cur, ...data.paths].slice(0, 3),
+        };
+      });
+    } catch (error) {
+      setCardUploadError(error instanceof Error ? error.message : t("errorUploadFailed"));
+    } finally {
+      setCardUploading(false);
     }
   };
 
@@ -199,7 +241,14 @@ function VideoEditor() {
               captionPreset: wide ? "minimal" : "bold",
             }));
           }
-          setHasProduct(Boolean(project.productImages?.[0]));
+          const projImgs = Array.isArray(project.productImages)
+            ? project.productImages.filter((u: unknown): u is string => typeof u === "string" && u.trim().length > 0).slice(0, 3)
+            : [];
+          setProjectProductImages(projImgs);
+          setConfig((current) => ({
+            ...current,
+            ...(current.productCardImages === undefined && projImgs.length > 0 ? { productCardImages: projImgs } : {}),
+          }));
           setProjectName(project.name ?? project.productName ?? "");
           setProjectCategory(typeof project.productCategory === "string" ? project.productCategory : "");
           if (Array.isArray(project.productionWorkflow)) {
@@ -460,7 +509,7 @@ function VideoEditor() {
             label: combo.label,
             ...(hookShot && { voiceoverOverrides: [{ shotId: hookShot.shotId, voiceover: hookShot.voiceover ?? "" }] }),
             ...(config.ctaEnabled && config.ctaText.trim() && { ctaText: config.ctaText.trim() }),
-            ...(hasProduct && config.productCard && { productCard: true }),
+            ...(config.productCard && productCardImages.length > 0 && { productCard: true, productCardImages }),
             captionPreset: combo.caption,
             bgmVolume: config.bgmVolume,
             ...timelineOptions,
@@ -565,7 +614,7 @@ function VideoEditor() {
           renderPreset: config.renderPreset,
           aspectRatio: config.aspectRatio,
           ...(config.ctaEnabled && config.ctaText.trim() && { ctaText: config.ctaText.trim() }),
-          ...(hasProduct && config.productCard && { productCard: true }),
+          ...(config.productCard && productCardImages.length > 0 && { productCard: true, productCardImages }),
           ...(config.captionPreset !== "standard" && { captionPreset: config.captionPreset }),
           bgmVolume: config.bgmVolume,
           ...timelineOptions,
@@ -954,14 +1003,106 @@ function VideoEditor() {
                     className="bg-muted/30 border-border/50 text-xs"
                   />
                 )}
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">{t("productCardLabel")}</span>
-                  <button disabled={!hasProduct} aria-checked={hasProduct && config.productCard} role="switch" aria-label={t("productCardLabel")}
-                    onClick={() => setConfig((c) => ({ ...c, productCard: !c.productCard }))}
-                    className={`relative w-10 h-5 rounded-full transition-colors ${hasProduct && config.productCard ? "bg-primary" : "bg-muted"}`}
-                  >
-                    <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${hasProduct && config.productCard ? "translate-x-5" : "translate-x-0.5"}`} />
-                  </button>
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-muted-foreground">
+                      {zh ? "商品卡贴片（最多 3 张图）" : "Product card overlay (up to 3 images)"}
+                    </span>
+                    <button
+                      type="button"
+                      aria-checked={config.productCard}
+                      role="switch"
+                      aria-label={t("productCardLabel")}
+                      onClick={() =>
+                        setConfig((c) => {
+                          const nextOn = !c.productCard;
+                          const existing = Array.isArray(c.productCardImages) ? c.productCardImages : [];
+                          return {
+                            ...c,
+                            productCard: nextOn,
+                            ...(nextOn && existing.length === 0 && projectProductImages.length > 0
+                              ? { productCardImages: projectProductImages.slice(0, 3) }
+                              : {}),
+                          };
+                        })
+                      }
+                      className={`relative w-10 h-5 rounded-full transition-colors ${config.productCard ? "bg-primary" : "bg-muted"}`}
+                    >
+                      <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.productCard ? "translate-x-5" : "translate-x-0.5"}`} />
+                    </button>
+                  </div>
+                  {config.productCard && (
+                    <div className="space-y-2 rounded-lg border border-border/50 bg-muted/20 p-2.5">
+                      <input
+                        ref={cardImgInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        hidden
+                        onChange={(e) => {
+                          void uploadProductCardImages(e.target.files);
+                          e.target.value = "";
+                        }}
+                      />
+                      <div className="grid grid-cols-3 gap-2">
+                        {productCardImages.map((src, idx) => (
+                          <div key={`${src}-${idx}`} className="group relative aspect-square overflow-hidden rounded-lg border border-border/60 bg-background">
+                            {/* eslint-disable-next-line @next/next/no-img-element -- local uploaded product card image */}
+                            <img src={src} alt="" className="h-full w-full object-cover" />
+                            <button
+                              type="button"
+                              aria-label={zh ? "移除此图" : "Remove image"}
+                              onClick={() =>
+                                setConfig((c) => ({
+                                  ...c,
+                                  productCardImages: (c.productCardImages ?? []).filter((_, i) => i !== idx),
+                                }))
+                              }
+                              className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/65 text-white transition hover:bg-destructive"
+                            >
+                              <LuX className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                        {productCardImages.length < 3 && (
+                          <button
+                            type="button"
+                            disabled={cardUploading}
+                            onClick={() => cardImgInputRef.current?.click()}
+                            className="flex aspect-square flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border/80 bg-background/60 text-muted-foreground transition hover:border-primary/60 hover:text-primary disabled:opacity-50"
+                          >
+                            {cardUploading ? (
+                              <LuLoaderCircle className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <LuPlus className="h-4 w-4" />
+                            )}
+                            <span className="text-[11px]">
+                              {cardUploading
+                                ? (zh ? "上传中…" : "Uploading…")
+                                : (zh ? `放图 (${productCardImages.length}/3)` : `Add (${productCardImages.length}/3)`)}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span>
+                          {productCardImages.length === 0
+                            ? (zh ? "请放入 1–3 张商品/贴片图，合成时展示在左下角" : "Add 1–3 images to show on the bottom-left card")
+                            : (zh ? `已选 ${productCardImages.length}/3 张，合成时将并排展示在左下角` : `${productCardImages.length}/3 images will show on the card`)}
+                        </span>
+                        {projectProductImages.length > 0 && productCardImages.length === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setConfig((c) => ({ ...c, productCardImages: projectProductImages.slice(0, 3) }))}
+                            className="shrink-0 text-primary underline underline-offset-2"
+                          >
+                            {zh ? "用项目商品图" : "Use project photos"}
+                          </button>
+                        )}
+                      </div>
+                      {cardUploadError && <p className="text-[11px] text-destructive">{cardUploadError}</p>}
+                    </div>
+                  )}
                 </div>
               </CardContent>
             </Card>

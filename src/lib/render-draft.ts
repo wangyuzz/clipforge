@@ -12,8 +12,10 @@ export interface ComposeConfig {
   /** 带货：片尾购买 CTA 贴片 */
   ctaEnabled: boolean;
   ctaText: string;
-  /** 带货：左下角商品卡贴片（商品图缩略+名+购买引导，需商品图） */
+  /** 带货：左下角商品卡贴片（支持最多 3 张商品图） */
   productCard: boolean;
+  /** 商品卡自定义图片列表（最多 3 张本地 /api/files/... 或 /examples/... 路径） */
+  productCardImages?: string[];
   /** caption style preset: standard boxed / bold punch / minimal / word-by-word karaoke */
   captionPreset: "standard" | "bold" | "minimal" | "karaoke";
   /** 旁白闪避：旁白一响自动压低 BGM、停顿回升，旁白更清晰 */
@@ -59,6 +61,12 @@ export function readRenderDraft(projectId: string, scriptId: string): Draft | nu
   if (c.subtitlePosition === "none" || c.subtitlePosition === "top" || c.subtitlePosition === "center" || c.subtitlePosition === "bottom") settings.subtitlePosition = c.subtitlePosition;
   if (typeof c.voiceGround === "boolean") settings.voiceGround = c.voiceGround;
   if (typeof c.ctaEnabled === "boolean") settings.ctaEnabled = c.ctaEnabled;
+  if (Array.isArray(c.productCardImages)) {
+    const valid = c.productCardImages
+      .filter((item): item is string => typeof item === "string" && (item.startsWith("/api/files/") || item.startsWith("/examples/")))
+      .slice(0, 3);
+    settings.productCardImages = valid;
+  }
   const music = draft.music;
   const transitions: Draft["transitions"] = {};
   for (const [id, mode] of Object.entries(draft.transitions ?? {})) {

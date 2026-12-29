@@ -414,9 +414,10 @@ export interface ComposeConfig {
     startTime: number;
     endTime: number;
   }[];
-  /** e-commerce product card overlay (opt-in): bottom-left thumbnail + product name + price, shown for the first few seconds to simulate a "shopping cart link" */
+  /** e-commerce product card overlay (opt-in): bottom-left thumbnail(s) (up to 3) + product name + price */
   productCard?: {
-    imagePath: string; // local path to product image
+    imagePath: string; // primary local path to product image
+    imagePaths?: string[]; // up to 3 local product image paths
     name?: string;
     price?: string; // price text, e.g. "¥39.9"
   };
@@ -742,7 +743,9 @@ function assembleComposeGraph(config: ComposeConfig): ComposeGraph {
     // center/top positions include text_h. bottom baseline is raised above the platform's bottom UI safe zone (avoids
     // the shopping-cart button / progress bar). with product card: pinned to 0.17 by the "card above, subtitle below" stack
     // (any higher and two-line subtitles would collide with the card); without card: raised to 0.22 to clear the 2026 UI zone.
-    const hasProductCard = !!config.productCard?.imagePath;
+    const hasProductCard = Boolean(
+      config.productCard?.imagePaths?.some(Boolean) || config.productCard?.imagePath
+    );
     const bottomRatio = hasProductCard ? CAPTION_SAFE_BOTTOM_RATIO : config.subtitle.bottomInset ?? CAPTION_SAFE_BOTTOM_RATIO_NOCARD;
     const bottomY = (1 - bottomRatio).toFixed(2); // with card: 0.83 / without card: 0.78
     const yPos = config.subtitle.position === "top" ? "h*0.08" : config.subtitle.position === "center" ? "(h-text_h)/2" : `h*${bottomY}-text_h`;
@@ -822,47 +825,89 @@ function assembleComposeGraph(config: ComposeConfig): ComposeGraph {
     currentVideoStream = ovStream;
   }
 
-  // product card overlay (opt-in): bottom-left card = product thumbnail + name + purchase CTA, shown for ~5s at the start to simulate a "shopping cart link"
-  if (config.productCard?.imagePath) {
-    const cardIdx = inputs.length;
-    // same gif demuxer guard as the clip images (`-loop` is image2-only)
-    inputs.push(
-      /\.gif$/i.test(config.productCard.imagePath)
-        ? { path: config.productCard.imagePath }
-        : { loop: true, path: config.productCard.imagePath }
-    );
+  // product card overlay (opt-in): bottom-left card = 1–3 product thumbnails + name + purchase CTA
+  const cardImages = (
+    config.productCard?.imagePaths?.length
+      ? config.productCard.imagePaths
+      : config.productCard?.imagePath
+        ? [config.productCard.imagePath]
+        : []
+  )
+    .filter((p): p is string => Boolean(p && p.trim()))
+    .slice(0, 3);
+
+  if (cardImages.length > 0) {
     const thumb = Math.round(width * 0.16);
+    const gap = Math.round(width * 0.018);
     const mx = Math.round(width * 0.045); // left margin
     const pad = Math.round(width * 0.022); // card inner padding
-    const nm = (config.productCard.name || "").trim().slice(0, 10);
-    const nameAreaW = nm ? Math.round(width * 0.4) : 0;
-    const cardW = thumb + (nameAreaW ? pad + nameAreaW : 0);
-    // use numeric positioning (avoids the variable-support inconsistency where drawbox doesn't support H but drawtext/overlay do):
-    // cardY = frame height - thumbnail - bottom margin. subtitle baseline is already at the safe zone (bottom clearance 0.17);
-    // the product card sits above the subtitles (bottom clearance 0.25), maintaining a non-overlapping "card above, subtitle below" stack.
-    const cardY = height - thumb - Math.round(height * 0.25);
+    const nm = (config.productCard?.name || "").trim().slice(0, 12);
+    const price = (config.productCard?.price || "").trim().slice(0, 12);
     const start = 0.4;
-    const end = Math.min(5, accumulated);
+    const end = Math.min(cardImages.length > 1 ? 6.5 : 5, accumulated);
     const en = `enable='between(t,${start},${end})'`;
     const cardFont = config.subtitle?.fontFile ?? resolveChineseFontFile();
-    // 1) unified card background: semi-transparent dark fill wrapping thumbnail and text into a single card
-    filterParts.push(`[${currentVideoStream}]drawbox=x=${mx - pad}:y=${cardY - pad}:w=${cardW + 2 * pad}:h=${thumb + 2 * pad}:color=black@0.5:t=fill:${en}[pcard_bg]`);
-    currentVideoStream = "pcard_bg";
-    // 2) product image thumbnail (proportionally scaled and cropped to a square)
-    filterParts.push(`[${cardIdx}:v]scale=${thumb}:${thumb}:force_original_aspect_ratio=increase,crop=${thumb}:${thumb},setsar=1[pcard]`);
-    filterParts.push(`[${currentVideoStream}][pcard]overlay=${mx}:${cardY}:${en}[pcard_v]`);
-    currentVideoStream = "pcard_v";
-    // 3) product name (white) + price (red, prominent) + yellow purchase CTA — three lines to the right of the thumbnail
-    if (nm) {
-      const tx = mx + thumb + pad;
-      const price = (config.productCard.price || "").trim().slice(0, 12);
-      const draws: string[] = [];
-      const cf = cardFont || undefined;
-      draws.push(buildDrawtext({ fontFile: cf, text: nm, fontSize: Math.round(width * 0.036), fontColor: "white", x: `${tx}`, y: `${cardY + Math.round(thumb * 0.12)}`, enable: en }));
-      if (price) draws.push(buildDrawtext({ fontFile: cf, text: price, fontSize: Math.round(width * 0.05), fontColor: "0xff3b30", x: `${tx}`, y: `${cardY + Math.round(thumb * 0.4)}`, enable: en }));
-      draws.push(buildDrawtext({ fontFile: cf, text: "点击下方购买 →", fontSize: Math.round(width * 0.028), fontColor: "0xffd60a", x: `${tx}`, y: `${cardY + Math.round(thumb * 0.72)}`, enable: en }));
-      filterParts.push(`[${currentVideoStream}]${draws.join(",")}[pcard_out]`);
-      currentVideoStream = "pcard_out";
+    const cf = cardFont || undefined;
+
+    const cardInputIndices = cardImages.map((imgPath) => {
+      const idx = inputs.length;
+      // same gif demuxer guard as the clip images (`-loop` is image2-only)
+      inputs.push(/\.gif$/i.test(imgPath) ? { path: imgPath } : { loop: true, path: imgPath });
+      return idx;
+    });
+
+    if (cardImages.length === 1) {
+      const nameAreaW = nm ? Math.round(width * 0.4) : 0;
+      const cardW = thumb + (nameAreaW ? pad + nameAreaW : 0);
+      // card sits above subtitles (bottom clearance 0.25) to keep a non-overlapping stack
+      const cardY = height - thumb - Math.round(height * 0.25);
+      // 1) unified card background
+      filterParts.push(`[${currentVideoStream}]drawbox=x=${mx - pad}:y=${cardY - pad}:w=${cardW + 2 * pad}:h=${thumb + 2 * pad}:color=black@0.5:t=fill:${en}[pcard_bg]`);
+      currentVideoStream = "pcard_bg";
+      // 2) single product thumbnail
+      filterParts.push(`[${cardInputIndices[0]}:v]scale=${thumb}:${thumb}:force_original_aspect_ratio=increase,crop=${thumb}:${thumb},setsar=1[pcard]`);
+      filterParts.push(`[${currentVideoStream}][pcard]overlay=${mx}:${cardY}:${en}[pcard_v]`);
+      currentVideoStream = "pcard_v";
+      // 3) product name + price + CTA on the right
+      if (nm) {
+        const tx = mx + thumb + pad;
+        const draws: string[] = [];
+        draws.push(buildDrawtext({ fontFile: cf, text: nm, fontSize: Math.round(width * 0.036), fontColor: "white", x: `${tx}`, y: `${cardY + Math.round(thumb * 0.12)}`, enable: en }));
+        if (price) draws.push(buildDrawtext({ fontFile: cf, text: price, fontSize: Math.round(width * 0.05), fontColor: "0xff3b30", x: `${tx}`, y: `${cardY + Math.round(thumb * 0.4)}`, enable: en }));
+        draws.push(buildDrawtext({ fontFile: cf, text: "点击下方购买 →", fontSize: Math.round(width * 0.028), fontColor: "0xffd60a", x: `${tx}`, y: `${cardY + Math.round(thumb * 0.72)}`, enable: en }));
+        filterParts.push(`[${currentVideoStream}]${draws.join(",")}[pcard_out]`);
+        currentVideoStream = "pcard_out";
+      }
+    } else {
+      // Multi-image product card (2–3 images): compact header above + horizontal row of square thumbnails below
+      const rowW = cardImages.length * thumb + (cardImages.length - 1) * gap;
+      const headerH = nm ? Math.round(width * 0.095) : 0;
+      const cardW = Math.max(rowW, nm ? Math.round(width * 0.46) : rowW);
+      const cardH = thumb + headerH;
+      const cardY = height - cardH - Math.round(height * 0.25);
+      const thumbsY = cardY + headerH;
+      // 1) unified card background
+      filterParts.push(`[${currentVideoStream}]drawbox=x=${mx - pad}:y=${cardY - pad}:w=${cardW + 2 * pad}:h=${cardH + 2 * pad}:color=black@0.55:t=fill:${en}[pcard_bg]`);
+      currentVideoStream = "pcard_bg";
+      // 2) horizontal row of 2–3 thumbnails
+      for (let i = 0; i < cardInputIndices.length; i++) {
+        const idx = cardInputIndices[i];
+        const xPos = mx + i * (thumb + gap);
+        const scaledTag = `pcard_${i}`;
+        const outTag = `pcard_v_${i}`;
+        filterParts.push(`[${idx}:v]scale=${thumb}:${thumb}:force_original_aspect_ratio=increase,crop=${thumb}:${thumb},setsar=1[${scaledTag}]`);
+        filterParts.push(`[${currentVideoStream}][${scaledTag}]overlay=${xPos}:${thumbsY}:${en}[${outTag}]`);
+        currentVideoStream = outTag;
+      }
+      // 3) header text above thumbnails
+      if (nm) {
+        const titleLine = price ? `${nm}  ${price}` : nm;
+        const draws: string[] = [];
+        draws.push(buildDrawtext({ fontFile: cf, text: titleLine, fontSize: Math.round(width * 0.032), fontColor: "white", x: `${mx}`, y: `${cardY + Math.round(width * 0.006)}`, enable: en }));
+        draws.push(buildDrawtext({ fontFile: cf, text: "点击下方购买 →", fontSize: Math.round(width * 0.025), fontColor: "0xffd60a", x: `${mx}`, y: `${cardY + Math.round(width * 0.05)}`, enable: en }));
+        filterParts.push(`[${currentVideoStream}]${draws.join(",")}[pcard_out]`);
+        currentVideoStream = "pcard_out";
+      }
     }
   }
 

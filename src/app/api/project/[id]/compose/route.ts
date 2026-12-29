@@ -61,6 +61,7 @@ type ComposeRequestBody = {
   voiceGround?: boolean;
   karaoke?: boolean;
   productCard?: boolean;
+  productCardImages?: string[];
   overlayPreset?: string;
   ecommerceOverlay?: unknown;
   ecommerceOverlays?: unknown;
@@ -535,12 +536,18 @@ export async function POST(
       if (useAss) config.overlays = undefined; // The fallback already contains these, including the badge.
     }
 
-    // 商品卡贴片（opt-in）：用商品图首图 + 商品名做左下角挂车卡
+    // 商品卡贴片（opt-in）：支持自定义最多 3 张图，未传时默认取项目商品图（最多 3 张）
     if (body.productCard === true) {
-      const cardImg = toLocalPath(productImages[0]);
-      if (cardImg) {
+      const rawCardSources = Array.isArray(body.productCardImages)
+        ? body.productCardImages.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, 3)
+        : productImages.slice(0, 3);
+      const cardImgs = rawCardSources
+        .map((src) => toLocalPath(src))
+        .filter((p): p is string => Boolean(p));
+      if (cardImgs.length > 0) {
         config.productCard = {
-          imagePath: cardImg,
+          imagePath: cardImgs[0],
+          imagePaths: cardImgs,
           name: (project.productName as string) || project.name || undefined,
           price: (project.productPrice as string) || undefined,
         };
