@@ -143,7 +143,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
   };
 
   // ---- "More outputs": surface the monetization/localization tools that were previously CLI/MCP-only
-  // (cover / Xiaohongshu carousel / shop QR / scan-to-buy end-card / multi-language dub). Each calls an
+  // (cover / Xiaohongshu carousel / shop QR / scan-to-buy end-card / script translation). Each calls an
   // existing route and shows its artifact; no new backend. ----
   type ToolState = { loading?: boolean; error?: string; images?: string[]; video?: string; note?: string; shopLink?: string; warning?: string };
   const [more, setMore] = useState<Record<string, ToolState>>({});
@@ -182,9 +182,10 @@ function ExportVersion({ requested }: { requested: string | null }) {
     } catch (e) { setTool("qr", { loading: false, error: e instanceof Error ? e.message : t("moreFailed") }); }
   };
   const genEndCard = async () => {
+    if (!composition) return;
     setTool("endcard", { loading: true, error: undefined, video: undefined });
     try {
-      const r = await fetch(`/api/project/${id}/end-card`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+      const r = await fetch(`/api/project/${id}/end-card`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ compositionId: composition.id }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || t("moreFailed"));
       setTool("endcard", { loading: false, video: d.video, shopLink: d.shopLink, warning: d.warning ? (locale === "en" ? d.warning.en : d.warning.zh) : undefined });
@@ -194,9 +195,10 @@ function ExportVersion({ requested }: { requested: string | null }) {
   type QcUiCheck = { id: string; level: "ok" | "warn" | "fail"; message: { zh: string; en: string } };
   const [qc, setQc] = useState<{ loading?: boolean; error?: string; status?: "ok" | "warn" | "fail"; checks?: QcUiCheck[] }>({});
   const runQualityCheck = async () => {
+    if (!composition) return;
     setQc({ loading: true });
     try {
-      const r = await fetch(`/api/project/${id}/qc`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+      const r = await fetch(`/api/project/${id}/qc`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ compositionId: composition.id }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || t("moreFailed"));
       setQc({ loading: false, status: d.status, checks: Array.isArray(d.checks) ? d.checks : [] });
@@ -208,9 +210,10 @@ function ExportVersion({ requested }: { requested: string | null }) {
   type GateUi = { loading?: boolean; error?: string; status?: "pass" | "warn" | "fail"; verdict?: { zh: string; en: string }; items?: GateUiItem[] };
   const [gate, setGate] = useState<GateUi>({});
   const runGate = async () => {
+    if (!composition) return;
     setGate({ loading: true });
     try {
-      const r = await fetch(`/api/project/${id}/gate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+      const r = await fetch(`/api/project/${id}/gate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ compositionId: composition.id }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || t("moreFailed"));
       setGate({ loading: false, status: d.report?.status, verdict: d.report?.verdict, items: Array.isArray(d.report?.items) ? d.report.items : [] });
@@ -222,9 +225,10 @@ function ExportVersion({ requested }: { requested: string | null }) {
   const [sheet, setSheet] = useState<{ loading?: boolean; error?: string; url?: string; cuts?: number; proxy?: string }>({});
   const [wantProxy, setWantProxy] = useState(false);
   const runContactSheet = async () => {
+    if (!composition) return;
     setSheet({ loading: true });
     try {
-      const r = await fetch(`/api/project/${id}/contact-sheet`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(wantProxy ? { proxy: true } : {}) });
+      const r = await fetch(`/api/project/${id}/contact-sheet`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ compositionId: composition.id, proxy: wantProxy }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || t("moreFailed"));
       setSheet({ loading: false, url: d.sheet, cuts: Array.isArray(d.cuts) ? d.cuts.length : 0, proxy: d.proxy });
@@ -268,9 +272,10 @@ function ExportVersion({ requested }: { requested: string | null }) {
   const [feelHalation, setFeelHalation] = useState(false);
   const [feelPhoneCompress, setFeelPhoneCompress] = useState(false);
   const genNativeFeel = async () => {
+    if (!composition) return;
     setTool("feel", { loading: true, error: undefined, video: undefined });
     try {
-      const r = await fetch(`/api/project/${id}/native-feel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ strength: feelStrength, halation: feelHalation, phoneCompress: feelPhoneCompress }) });
+      const r = await fetch(`/api/project/${id}/native-feel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ compositionId: composition.id, strength: feelStrength, halation: feelHalation, phoneCompress: feelPhoneCompress }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || t("moreFailed"));
       setTool("feel", { loading: false, video: d.video, note: t("feelDone") });
@@ -287,7 +292,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || t("moreFailed"));
-      setTool("dub", { loading: false, note: t("moreDubDone", { voice: d.recommendedVoice || "" }) });
+      setTool("dub", { loading: false, note: t("moreDubDone") });
     } catch (e) { setTool("dub", { loading: false, error: e instanceof Error ? e.message : t("moreFailed") }); }
   };
 
@@ -852,7 +857,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
                 </a>
               )}
             </div>
-            {/* multi-language dub */}
+            {/* script translation */}
             <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2"><LuLanguages className="w-3.5 h-3.5 text-primary" /><span className="text-xs font-medium">{t("moreDub")}</span></div>
@@ -874,7 +879,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
           </div>
         </details>
 
-        {/* more outputs: monetization + localization tools (cover / carousel / shop QR / end-card / dub) */}
+        {/* more outputs: monetization + localization tools (cover / carousel / shop QR / end-card / translation) */}
         <Card className="glass-card mb-6">
           <CardContent className="p-5">
             <div className="flex items-center gap-2 mb-1">

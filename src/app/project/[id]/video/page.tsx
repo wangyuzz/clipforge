@@ -374,7 +374,7 @@ function VideoEditor() {
   const active = clips.find(c => c.shotId === selectedShot) ?? clips[0];
   const showResult = selectedShot === null && !!outputUrl;
   const media = showResult ? outputUrl : active && thumbs[active.shotId];
-  const ready = clips.length > 0 && missing.length === 0 && !bgmUploading;
+  const ready = clips.length > 0 && missing.length === 0 && !bgmUploading && !cardUploading;
   const exportHref = `/project/${id}/export?compositionId=${encodeURIComponent(outputId)}`;
   const totalDuration = clips.reduce((sum, c) => sum + c.duration, 0);
 
@@ -589,7 +589,7 @@ function VideoEditor() {
       setComposeError(t("errorComposeTimeout"));
       setRenderId("");
       refreshProjects();
-    }, 300000);
+    }, 600000);
     return () => {
       controller.abort();
       clearTimeout(timer);

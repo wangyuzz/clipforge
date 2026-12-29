@@ -11,7 +11,7 @@ import { apiError, errText } from "@/lib/api-error";
 const SAFE_ID = /^[a-zA-Z0-9\-]+$/;
 
 /**
- * POST /api/project/[id]/native-feel — re-render the latest composed video with a hand-shot look
+ * POST /api/project/[id]/native-feel — re-render the selected composed video with a hand-shot look
  * (handheld micro-jitter + light grain + slight de-polish color), as a post-process on the finished
  * mp4 (the compose pipeline is untouched). Counters the 2026 platform downranking of overly polished
  * AI-looking content.
@@ -33,14 +33,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const [proj] = await db.select().from(projects).where(eq(projects.id, id)).limit(1);
   if (!proj) return apiError(req, "项目不存在", "Project not found", 404);
 
-  const compositionId = typeof body.compositionId === "string" && SAFE_ID.test(body.compositionId) ? body.compositionId : undefined;
+  const compositionId = body?.compositionId === undefined
+    ? req.nextUrl.searchParams.get("compositionId") ?? undefined
+    : body.compositionId;
+  if (compositionId !== undefined && (typeof compositionId !== "string" || !SAFE_ID.test(compositionId))) {
+    return apiError(req, "成片不存在", "Composition not found", 404);
+  }
   const [comp] = await db
     .select()
     .from(compositions)
-    // default to the latest *successful* composition — a failed retry on top must not hide a good take
-    .where(compositionId ? and(eq(compositions.projectId, id), eq(compositions.id, compositionId)) : and(eq(compositions.projectId, id), eq(compositions.status, "done")))
+    .where(and(
+      eq(compositions.projectId, id),
+      compositionId ? eq(compositions.id, compositionId) : eq(compositions.status, "done"),
+    ))
     .orderBy(desc(compositions.createdAt))
     .limit(1);
+  if (compositionId && !comp) return apiError(req, "成片不存在", "Composition not found", 404);
   if (!comp?.outputPath || comp.status !== "done") {
     return apiError(req, "请先合成视频再做原生感处理", "Please compose the video before applying the native feel");
   }

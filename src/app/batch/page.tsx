@@ -240,7 +240,7 @@ export default function BatchPage() {
         .catch(() => ({}));
       const st = c?.composition?.status;
       if (st === "done") return true;
-      if (st === "failed") throw new Error(c?.composition?.error || t("errorComposeFailed"));
+      if (st === "failed") throw new Error(c?.composition?.failureReason || c?.composition?.error || t("errorComposeFailed"));
     }
     return abortRef.current;
   };
@@ -319,6 +319,7 @@ export default function BatchPage() {
           reportItem(ctx, product.id, { status: "composing" });
           await composeSubChain(ctx, product, resume.projectId, slot);
         }
+        if (abortRef.current) return;
         incrementVideoCount(product.id);
         reportItem(ctx, product.id, { status: "done" });
         patchTask(product.id, {
@@ -442,7 +443,7 @@ export default function BatchPage() {
 
       if (abortRef.current) return;
 
-      incrementVideoCount(product.id);
+      if (ctx.autoCompose) incrementVideoCount(product.id);
       reportItem(ctx, product.id, { status: "done" });
       patchTask(product.id, {
         status: "done",

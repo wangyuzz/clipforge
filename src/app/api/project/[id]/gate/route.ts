@@ -51,18 +51,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     // Fetch the composition first (or the explicitly requested one): the readiness check below
     // reads its aigcBadge flag to verify the visible AI-content label was actually burned in
-    const compositionId =
-      typeof body.compositionId === "string" && SAFE_ID.test(body.compositionId) ? body.compositionId : undefined;
+    const compositionId = body?.compositionId === undefined
+      ? req.nextUrl.searchParams.get("compositionId") ?? undefined
+      : body.compositionId;
+    if (compositionId !== undefined && (typeof compositionId !== "string" || !SAFE_ID.test(compositionId))) {
+      return apiError(req, "成片不存在", "Composition not found", 404);
+    }
     const [comp] = await db
       .select()
       .from(compositions)
-      .where(
-        compositionId
-          ? and(eq(compositions.projectId, id), eq(compositions.id, compositionId))
-          : and(eq(compositions.projectId, id), eq(compositions.status, "done"))
-      )
+      .where(and(
+        eq(compositions.projectId, id),
+        compositionId ? eq(compositions.id, compositionId) : eq(compositions.status, "done"),
+      ))
       .orderBy(desc(compositions.createdAt))
       .limit(1);
+    if (compositionId && !comp) return apiError(req, "成片不存在", "Composition not found", 404);
 
     // 1) script readiness — prefer the selected script (what actually got composed), else the latest version
     const latest = scriptForProject(id, comp?.scriptId);

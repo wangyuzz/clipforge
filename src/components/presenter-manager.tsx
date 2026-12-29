@@ -37,6 +37,7 @@ export function PresenterManager() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({ name: "", description: "", appearance: "", voiceStyle: "", photoUrl: "" });
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const formUpload = useRef<AbortController | null>(null);
   const formPhotoInput = useRef<HTMLInputElement>(null);
   const cardPhotoInput = useRef<HTMLInputElement>(null);
   const [cardUploadTarget, setCardUploadTarget] = useState<string | null>(null);
@@ -46,23 +47,24 @@ export function PresenterManager() {
   // full-size sheet preview dialog (null = closed)
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
 
-  const uploadPresenterPhoto = async (file: File): Promise<string | null> => {
+  const uploadPresenterPhoto = async (file: File, signal?: AbortSignal): Promise<string | null> => {
     setUploadingPhoto(true);
     setSheetNotice(null);
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const res = await fetch("/api/templates/upload", { method: "POST", body: fd });
+      const res = await fetch("/api/templates/upload", { method: "POST", body: fd, signal });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || typeof data.path !== "string") {
         throw new Error(data.error || (locale === "en" ? "Photo upload failed" : "上传参考图失败"));
       }
       return data.path;
     } catch (e) {
+      if (signal?.aborted) return null;
       setSheetNotice(e instanceof Error ? e.message : locale === "en" ? "Photo upload failed" : "上传参考图失败");
       return null;
     } finally {
-      setUploadingPhoto(false);
+      if (!signal?.aborted) setUploadingPhoto(false);
     }
   };
 
@@ -108,14 +110,22 @@ export function PresenterManager() {
     }
   };
 
+  const cancelFormUpload = () => {
+    if (!formUpload.current) return;
+    formUpload.current.abort();
+    formUpload.current = null;
+    setUploadingPhoto(false);
+  };
+
   const resetForm = () => {
+    cancelFormUpload();
     setForm({ name: "", description: "", appearance: "", voiceStyle: "", photoUrl: "" });
     setIsCreating(false);
     setEditingId(null);
   };
 
   const handleSave = () => {
-    if (!form.name.trim()) return;
+    if (uploadingPhoto || !form.name.trim()) return;
     if (editingId) {
       const existing = characters.find((c) => c.id === editingId);
       const rest = (existing?.referenceImages ?? []).filter((u) => u !== form.photoUrl);
@@ -141,6 +151,7 @@ export function PresenterManager() {
   };
 
   const startEdit = (char: Character) => {
+    cancelFormUpload();
     setEditingId(char.id);
     setIsCreating(true);
     setForm({
@@ -296,7 +307,12 @@ export function PresenterManager() {
                     const file = e.target.files?.[0];
                     e.target.value = "";
                     if (!file) return;
-                    const path = await uploadPresenterPhoto(file);
+                    formUpload.current?.abort();
+                    const controller = new AbortController();
+                    formUpload.current = controller;
+                    const path = await uploadPresenterPhoto(file, controller.signal);
+                    if (controller.signal.aborted) return;
+                    formUpload.current = null;
                     if (path) setForm((f) => ({ ...f, photoUrl: path }));
                   }}
                 />
@@ -324,7 +340,7 @@ export function PresenterManager() {
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
               <Button variant="outline" size="sm" onClick={resetForm}>{t("characterCancel")}</Button>
-              <Button size="sm" className="brand-gradient text-white" onClick={handleSave} disabled={!form.name.trim()}>
+              <Button size="sm" className="brand-gradient text-white" onClick={handleSave} disabled={uploadingPhoto || !form.name.trim()}>
                 {editingId ? t("characterSaveEdit") : t("characterAddSubmit")}
               </Button>
             </div>

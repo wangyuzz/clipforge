@@ -99,6 +99,13 @@ function isProductFeaturedShot(asset: AssetItem | undefined): boolean {
   return PRODUCT_MENTION_RE.test(`${asset.description ?? ""} ${asset.prompt ?? ""}`);
 }
 
+function productPhotoForShot(assets: AssetItem[], shotId: number, productImages: string[]) {
+  if (!productImages.length) return undefined;
+  const productOrder = assets.filter((a) => a.visualSource === "product_image").findIndex((a) => a.shotId === shotId);
+  const shotIdx = productOrder >= 0 ? productOrder : assets.findIndex((a) => a.shotId === shotId);
+  return productImages[shotIdx % productImages.length];
+}
+
 export default function AssetsPage() {
   const t = useT("assets");
   const tc = useT("common");
@@ -745,7 +752,7 @@ export default function AssetsPage() {
         ? presenterLib.find((character) => character.id === asset.characterId)?.referenceImages?.[0] ?? presenterSheet
         : undefined;
       const productReference = productSafe && isProductFeaturedShot(asset)
-        ? (asset?.referenceCut?.productImage ?? productImages[0])
+        ? (asset?.referenceCut?.productImage ?? productPhotoForShot(assets, shotId, productImages))
         : undefined;
       const controlPlan = buildVideoControlPlan({
         provider: videoModelTarget.provider,
@@ -859,12 +866,8 @@ export default function AssetsPage() {
           ? { ...asset, status: asset.status === "done" ? "done" : "failed", error }
           : row));
       };
-      const productShotOrder = assets.filter((a) => a.visualSource === "product_image").findIndex((a) => a.shotId === shotId);
-      const assignedProductPhoto =
-        productImages.length > 0
-          ? productImages[(productShotOrder >= 0 ? productShotOrder : 0) % productImages.length]
-          : undefined;
-      const productRef = asset.referenceCut?.productImage ?? assignedProductPhoto ?? productImages[0];
+      const assignedProductPhoto = productPhotoForShot(assets, shotId, productImages);
+      const productRef = asset.referenceCut?.productImage ?? assignedProductPhoto;
 
       // product image shot: use the product photo directly unless user explicitly triggers AI scene redraw (forceAi)
       if (asset.visualSource === "product_image" && !opts?.forceAi) {
@@ -1831,7 +1834,7 @@ export default function AssetsPage() {
                 });
                 return (
                   <Card key={asset.shotId} className="p-0 shadow-none">
-                    <CardContent className="p-0"><fieldset disabled={Boolean(asset.referenceCut?.locked)} className="min-w-0 disabled:opacity-65">
+                    <CardContent className="p-0">
                       <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-start gap-x-4 gap-y-2 p-3 sm:grid-cols-[8rem_minmax(0,1fr)] sm:grid-rows-[auto_1fr_auto] sm:gap-x-5 sm:p-4">
                           {/* thumbnail area (click to open full-size image / video lightbox) */}
                           <div className="relative row-span-2 sm:row-span-3 aspect-[3/4] w-full bg-muted rounded-lg flex items-center justify-center border border-border/30 overflow-hidden">
@@ -1868,6 +1871,7 @@ export default function AssetsPage() {
                             )}
                           </div>
 
+                        <fieldset disabled={Boolean(asset.referenceCut?.locked)} className="contents">
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <strong className="text-sm tabular-nums text-foreground">{String(asset.shotId).padStart(2, "0")}</strong>
                           {typeInfo && <Badge className={`${typeInfo.color} border-0 text-[11px]`}>{t(typeInfo.key)}</Badge>}
@@ -2118,8 +2122,9 @@ export default function AssetsPage() {
                           )}
                           {/* error text lives in the middle column next to the shot content; not repeated here */}
                         </div>
+                        </fieldset>
                       </div>
-                    </fieldset></CardContent>
+                    </CardContent>
                   </Card>
                 );
               })}

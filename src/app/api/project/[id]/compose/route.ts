@@ -520,23 +520,7 @@ export async function POST(
       overlays: overlays.length > 0 ? overlays : undefined,
     };
 
-    // karaoke per-character subtitles (opt-in via the karaoke flag or captionPreset=karaoke):
-    // whole-sentence ASS \k burn-in via libass, replacing the rapid short caption cards
-    const wantKaraoke = body.karaoke === true || (captionPreset && CAPTION_PRESETS[captionPreset].karaoke === true);
-    const useAss = (subtitleTexts.length > 0 || overlays.length > 0) && (await needsAssFallback());
-    if (useAss || (wantKaraoke && karaokeLines.length > 0)) {
-      const ass = useAss
-        ? buildFallbackAss(config, wantKaraoke ? karaokeLines : undefined)
-        : buildKaraokeAss(karaokeLines, { fontName: resolveChineseFontFamily(), position: subtitlePosition });
-      const assDir = join(getDataDir(), "output", id);
-      await mkdir(assDir, { recursive: true });
-      const assPath = join(assDir, `karaoke_${comp.id}.ass`);
-      await writeFile(assPath, ass, "utf8");
-      config.subtitle = { texts: [], karaokeAssPath: assPath };
-      if (useAss) config.overlays = undefined; // The fallback already contains these, including the badge.
-    }
-
-    // 商品卡贴片（opt-in）：支持自定义最多 3 张图，未传时默认取项目商品图（最多 3 张）
+    // 商品卡贴片（opt-in）：先写入 config.productCard，确保下方 ASS/字幕安全区计算能感知商品卡高度避免重叠
     if (body.productCard === true) {
       const rawCardSources = Array.isArray(body.productCardImages)
         ? body.productCardImages.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, 3)
@@ -552,6 +536,22 @@ export async function POST(
           price: (project.productPrice as string) || undefined,
         };
       }
+    }
+
+    // karaoke per-character subtitles (opt-in via the karaoke flag or captionPreset=karaoke):
+    // whole-sentence ASS \k burn-in via libass, replacing the rapid short caption cards
+    const wantKaraoke = body.karaoke === true || (captionPreset && CAPTION_PRESETS[captionPreset].karaoke === true);
+    const useAss = (subtitleTexts.length > 0 || overlays.length > 0) && (await needsAssFallback());
+    if (useAss || (wantKaraoke && karaokeLines.length > 0)) {
+      const ass = useAss
+        ? buildFallbackAss(config, wantKaraoke ? karaokeLines : undefined)
+        : buildKaraokeAss(karaokeLines, { fontName: resolveChineseFontFamily(), position: subtitlePosition });
+      const assDir = join(getDataDir(), "output", id);
+      await mkdir(assDir, { recursive: true });
+      const assPath = join(assDir, `karaoke_${comp.id}.ass`);
+      await writeFile(assPath, ass, "utf8");
+      config.subtitle = { texts: [], karaokeAssPath: assPath };
+      if (useAss) config.overlays = undefined; // The fallback already contains these, including the badge.
     }
 
     // Code-rendered e-commerce overlay cards (opt-in via overlayPreset / ecommerceOverlay / ecommerceOverlays)

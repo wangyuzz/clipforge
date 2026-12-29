@@ -14,9 +14,9 @@ import { apiError, errText } from "@/lib/api-error";
 const SAFE_ID = /^[a-zA-Z0-9\-]+$/;
 
 /**
- * POST /api/project/[id]/end-card — burn a "scan to buy" QR onto the last few seconds of the latest
+ * POST /api/project/[id]/end-card — burn a "scan to buy" QR onto the last few seconds of the selected
  * composed video (post-process on the finished mp4; does not touch the compose pipeline).
- * The QR encodes the project's UTM-tagged shop link. body: { url?, platform?, seconds?, ctaText?, force? }
+ * The QR encodes the project's UTM-tagged shop link. body: { compositionId?, url?, platform?, seconds?, ctaText?, force? }
  * ctaText is opt-in (off by default) because it can collide with the video's own end overlays.
  * Platform QR gate: douyin refuses by default (off-site-diversion enforcement; force:true overrides),
  * other domestic platforms return the video plus a `warning`; overseas platforms pass clean.
@@ -36,18 +36,27 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const [proj] = await db.select().from(projects).where(eq(projects.id, id)).limit(1);
   if (!proj) return apiError(req, "项目不存在", "Project not found", 404);
 
+  const compositionId = body?.compositionId === undefined
+    ? req.nextUrl.searchParams.get("compositionId") ?? undefined
+    : body.compositionId;
+  if (compositionId !== undefined && (typeof compositionId !== "string" || !SAFE_ID.test(compositionId))) {
+    return apiError(req, "成片不存在", "Composition not found", 404);
+  }
+  const [comp] = await db
+    .select()
+    .from(compositions)
+    .where(and(
+      eq(compositions.projectId, id),
+      compositionId ? eq(compositions.id, compositionId) : eq(compositions.status, "done"),
+    ))
+    .orderBy(desc(compositions.createdAt))
+    .limit(1);
+  if (compositionId && !comp) return apiError(req, "成片不存在", "Composition not found", 404);
+
   const shopUrl = (typeof body.url === "string" && body.url.trim()) || proj.shopUrl || "";
   if (!shopUrl) {
     return apiError(req, "该项目没有商品链接，请先设置或用 url 传入", "This project has no shop link; set one or pass a url", 400);
   }
-
-  const [comp] = await db
-    .select()
-    .from(compositions)
-    // latest *successful* composition — a failed retry on top must not hide a good take
-    .where(and(eq(compositions.projectId, id), eq(compositions.status, "done")))
-    .orderBy(desc(compositions.createdAt))
-    .limit(1);
   if (!comp?.outputPath || comp.status !== "done") {
     return apiError(req, "请先合成视频再生成片尾二维码", "Please compose the video before adding the end-card QR");
   }

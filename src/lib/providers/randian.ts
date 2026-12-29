@@ -107,7 +107,14 @@ export class RandianProvider extends OpenAIProvider {
         `${ORIGIN}/api/v3/contents/generations/tasks`,
         {
           method: "POST",
-          body: { model: o.modelId, content, duration, ratio, resolution },
+          body: {
+            model: o.modelId,
+            content,
+            duration,
+            ratio,
+            resolution,
+            ...(typeof o.audioEnabled === "boolean" && { generate_audio: o.audioEnabled }),
+          },
           timeout: 120000,
         },
       );
@@ -124,8 +131,12 @@ export class RandianProvider extends OpenAIProvider {
         prompt: o.prompt,
         seconds: String(duration),
         size: width + "x" + height,
+        ratio,
+        aspect_ratio: ratio,
+        resolution,
         resolution_name: resolution,
         preset: "normal",
+        ...(typeof o.audioEnabled === "boolean" && { generate_audio: String(o.audioEnabled) }),
       }))
         form.set(key, value);
       for (const ref of [o.firstFrameUrl, ...(o.referenceImageUrls || [])]) {

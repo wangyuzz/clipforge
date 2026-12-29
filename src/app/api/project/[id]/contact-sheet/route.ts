@@ -12,7 +12,7 @@ import { apiError, errText } from "@/lib/api-error";
 const SAFE_ID = /^[a-zA-Z0-9\-]+$/;
 
 /**
- * POST /api/project/[id]/contact-sheet — render a one-image overview of the latest composed video.
+ * POST /api/project/[id]/contact-sheet — render a one-image overview of the selected composed video.
  * Default "smart" mode samples real scene cuts (red-outlined thumbs + red ticks on the waveform
  * timeline) so splice problems are visible at a glance; "even" keeps uniform sampling.
  * body: { compositionId?: string, frames?: number, thumbWidth?: number,
@@ -32,19 +32,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const db = getDb();
   // explicit compositionId wins; otherwise latest *successful* composition (a failed retry must not hide a good take)
-  const compositionId = typeof body.compositionId === "string" && SAFE_ID.test(body.compositionId) ? body.compositionId : undefined;
-  const [comp] = compositionId
-    ? await db
-        .select()
-        .from(compositions)
-        .where(and(eq(compositions.projectId, id), eq(compositions.id, compositionId)))
-        .limit(1)
-    : await db
-        .select()
-        .from(compositions)
-        .where(and(eq(compositions.projectId, id), eq(compositions.status, "done")))
-        .orderBy(desc(compositions.createdAt))
-        .limit(1);
+  const compositionId = body?.compositionId === undefined
+    ? req.nextUrl.searchParams.get("compositionId") ?? undefined
+    : body.compositionId;
+  if (compositionId !== undefined && (typeof compositionId !== "string" || !SAFE_ID.test(compositionId))) {
+    return apiError(req, "成片不存在", "Composition not found", 404);
+  }
+  const [comp] = await db
+    .select()
+    .from(compositions)
+    .where(and(
+      eq(compositions.projectId, id),
+      compositionId ? eq(compositions.id, compositionId) : eq(compositions.status, "done"),
+    ))
+    .orderBy(desc(compositions.createdAt))
+    .limit(1);
+  if (compositionId && !comp) return apiError(req, "成片不存在", "Composition not found", 404);
   if (!comp?.outputPath || comp.status !== "done") {
     return apiError(req, "请先合成视频再生成成片速览", "Please compose the video before generating a contact sheet");
   }

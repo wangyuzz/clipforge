@@ -388,6 +388,9 @@ it("pins media to Randian and resumes each video protocol on its own path", asyn
   expect(sentForm).toBeInstanceOf(FormData);
   expect(sentForm.get("model")).toBe("doubao-seedance-2-0-s");
   expect(sentForm.get("size")).toBe("480x854");
+  expect(sentForm.get("ratio")).toBe("9:16");
+  expect(sentForm.get("aspect_ratio")).toBe("9:16");
+  expect(sentForm.get("resolution")).toBe("480p");
   expect(sentForm.getAll("input_reference[]")).toHaveLength(2);
 });
 

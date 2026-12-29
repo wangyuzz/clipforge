@@ -247,8 +247,9 @@ function ActionStudio({ result, generating, setGenerating, configured }: {
         <h3 className="mb-4 font-semibold">{en ? "Next step: Create with this style" : "下一步：直接用它创作"}</h3>
         <div className="grid gap-2 xl:grid-cols-2">
           <Button className={action} disabled={generating || !editablePrompt.trim()} onClick={() => {
+            useDraftStore.getState().setActiveRemixTemplateId(null);
             useDraftStore.getState().patchStartDraft({ mode: "topic", topic: editablePrompt });
-            router.push("/start");
+            router.push("/start?from=media-lab");
           }}>
             {en ? "Use prompt on Home" : "带入首页继续创作"}<LuArrowUpRight />
           </Button>

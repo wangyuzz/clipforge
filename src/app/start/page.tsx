@@ -140,8 +140,11 @@ export default function StartPage() {
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
+      const params = new URLSearchParams(window.location.search);
+      const incomingProduct = params.has("productId");
+      const incomingMediaLab = params.get("from") === "media-lab";
       const { startDraft, activeRemixTemplateId } = useDraftStore.getState();
-      if (!new URLSearchParams(window.location.search).has("productId")) {
+      if (!incomingProduct) {
         setModeState(startDraft.mode === "link" ? "topic" : startDraft.mode);
         setFormState(startDraft.form);
         setTargetDurationState(startDraft.targetDuration ?? "auto");
@@ -154,7 +157,10 @@ export default function StartPage() {
           setImages(startDraft.imageUrls.map((url) => ({ id: randomUUID(), persistedUrl: url })));
         }
       }
-      if (activeRemixTemplateId && window.matchMedia("(width >= 48rem)").matches) {
+      if (incomingProduct || incomingMediaLab) {
+        setRemix(null);
+        useDraftStore.getState().setActiveRemixTemplateId(null);
+      } else if (activeRemixTemplateId && window.matchMedia("(width >= 48rem)").matches) {
         const builtin = BUILTIN_INSPIRATION_TEMPLATES.find((tpl) => tpl.id === activeRemixTemplateId);
         if (builtin) {
           setRemix(builtin);
