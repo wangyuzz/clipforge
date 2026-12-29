@@ -1245,41 +1245,6 @@ export function TemplateRemixStudio({
             </div>
           ) : null}
 
-          {/* Result Preview Card */}
-          {result && (
-            <div className="mt-4 rounded-2xl border border-emerald-500/40 bg-card p-4">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                  {t("generateSuccessTitle")}
-                </span>
-                <div className="flex items-center gap-2">
-                  <DownloadProgressButton
-                    url={result.url}
-                    fileName={`${template.id}.mp4`}
-                    label={t("downloadVideo")}
-                    locale={locale}
-                    size="sm"
-                  />
-                  <Link
-                    href={`/project/${result.projectId}/export`}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground"
-                  >
-                    <ExternalLink size={13} />
-                    {t("openExportPage")}
-                  </Link>
-                </div>
-              </div>
-              <div className="flex justify-center rounded-xl bg-zinc-950/90 p-2">
-                <video
-                  src={result.url}
-                  controls
-                  playsInline
-                  className="max-h-[460px] w-auto max-w-full rounded-lg bg-black"
-                />
-              </div>
-            </div>
-          )}
-
           {mobile && (
             <Button variant="outline" className="mt-3 w-full" disabled={isGenerating} onClick={handleOpenStoryboard}>
               <Wand2 size={15} />{t("handoffStoryboard")}
@@ -1363,6 +1328,41 @@ export function TemplateRemixStudio({
               {t("handoffStoryboard")}
             </Button>}
           </div>
+
+          {/* Result Preview Card */}
+          {result && (
+            <div className="mt-4 rounded-2xl border border-emerald-500/40 bg-card p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                  {t("generateSuccessTitle")}
+                </span>
+                <div className="flex items-center gap-2">
+                  <DownloadProgressButton
+                    url={result.url}
+                    fileName={`${template.id}.mp4`}
+                    label={t("downloadVideo")}
+                    locale={locale}
+                    size="sm"
+                  />
+                  <Link
+                    href={`/project/${result.projectId}/export`}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground"
+                  >
+                    <ExternalLink size={13} />
+                    {t("openExportPage")}
+                  </Link>
+                </div>
+              </div>
+              <div className="flex justify-center rounded-xl bg-zinc-950/90 p-2">
+                <video
+                  src={result.url}
+                  controls
+                  playsInline
+                  className="max-h-[460px] w-auto max-w-full rounded-lg bg-black"
+                />
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

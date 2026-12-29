@@ -27,12 +27,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const title = typeof body.title === "string" ? body.title.trim() : "";
   if (!title) return apiError(req, "请提供封面标题", "Please provide a cover title");
 
+  const compositionId =
+    typeof body.compositionId === "string" && SAFE_ID.test(body.compositionId)
+      ? body.compositionId
+      : undefined;
+
   const db = getDb();
   const [comp] = await db
     .select()
     .from(compositions)
-    // latest *successful* composition — a failed retry on top must not hide a good take
-    .where(and(eq(compositions.projectId, id), eq(compositions.status, "done")))
+    // explicit composition or latest *successful* composition
+    .where(
+      and(
+        eq(compositions.projectId, id),
+        compositionId ? eq(compositions.id, compositionId) : eq(compositions.status, "done"),
+      ),
+    )
     .orderBy(desc(compositions.createdAt))
     .limit(1);
   if (!comp?.outputPath || comp.status !== "done") {

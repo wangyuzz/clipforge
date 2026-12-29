@@ -82,6 +82,7 @@ export default function StartPage() {
   const token = account?.tokens.find(item => item.id === account.selected);
   const patchStartDraft = useDraftStore((s) => s.patchStartDraft);
   const resetStartDraft = useDraftStore((s) => s.resetStartDraft);
+  const activeRemixTemplateId = useDraftStore((s) => s.activeRemixTemplateId);
   const setActiveRemixTemplateId = useDraftStore((s) => s.setActiveRemixTemplateId);
   // example products follow the UI language
   const examples = getExampleProducts(locale);
@@ -828,12 +829,12 @@ export default function StartPage() {
   return (
     <main className="cf-root" data-composing={busy || mobile?.section === "create"}>
       <ModelAccessDialog open={accessOpen} onClose={() => setAccessOpen(false)} />
-      {remix && (
+      {activeRemixTemplateId && remix && (
         <div className="cf-studio">
           <TemplateRemixStudio key={remix.id} template={remix} onBack={closeRemix} onSwitchTemplate={closeRemix} />
         </div>
       )}
-      <div hidden={!!remix}>
+      <div hidden={Boolean(activeRemixTemplateId && remix)}>
         <div className="cf-hero">
         <LaunchpadWave />
         <header className="cf-pagehead">

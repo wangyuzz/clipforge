@@ -51,6 +51,7 @@ interface Composition {
   label?: string | null;
   url: string | null;
   fileName: string;
+  duration?: number | null;
   resolution: string | null;
   aspectRatio: string | null;
   status: string;
@@ -170,7 +171,11 @@ function ExportVersion({ requested }: { requested: string | null }) {
     if (!title) { setTool("cover", { error: t("moreCoverNeedTitle") }); return; }
     setTool("cover", { loading: true, error: undefined, images: undefined });
     try {
-      const r = await fetch(`/api/project/${id}/cover`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
+      const r = await fetch(`/api/project/${id}/cover`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, ...(composition?.id && { compositionId: composition.id }) }),
+      });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || t("moreFailed"));
       setTool("cover", { loading: false, images: [d.cover] });
@@ -1075,7 +1080,8 @@ function ExportVersion({ requested }: { requested: string | null }) {
                 </a>
               )}
             </div>
-            {/* script translation */}
+            {/* script translation (only for projects with a script) */}
+            {!isDirectRemix && (
             <div className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 sm:p-5 shadow-sm [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <div className="flex items-center gap-2"><LuLanguages className="w-3.5 h-3.5 text-primary" /><span className="text-sm font-semibold">{t("moreDub")}</span></div>
@@ -1094,6 +1100,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
               {more.dub?.error && <p className="text-xs leading-5 text-destructive mt-1">{more.dub.error}</p>}
               {more.dub?.note && <p className="text-xs leading-5 text-emerald-500 mt-1">{more.dub.note}</p>}
             </div>
+            )}
           </div>
         </details>
 
@@ -1187,7 +1194,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
           </CardContent>
         </Card>
 
-        {/* video details (real script data) */}
+        {/* video details */}
         <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm">
           <CardContent className="p-5">
             <h3 className="text-sm font-semibold mb-4">{t("detailTitle")}</h3>
@@ -1195,17 +1202,31 @@ function ExportVersion({ requested }: { requested: string | null }) {
               <div className="space-y-3">
                 <div>
                   <p className="text-xs text-muted-foreground mb-0.5">{t("detailStyle")}</p>
-                  <p className="text-sm">{scriptInfo ? (styleLabelKeys[scriptInfo.styleType] ? t(styleLabelKeys[scriptInfo.styleType]) : scriptInfo.styleType) : t("emptyValue")}</p>
+                  <p className="text-sm">
+                    {scriptInfo
+                      ? (styleLabelKeys[scriptInfo.styleType] ? t(styleLabelKeys[scriptInfo.styleType]) : scriptInfo.styleType)
+                      : isDirectRemix
+                        ? (locale === "zh" ? "带货模板直出" : "Template Remix")
+                        : t("emptyValue")}
+                  </p>
                 </div>
-                <div>
-                  <p className="text-xs text-muted-foreground mb-0.5">{t("detailShots")}</p>
-                  <p className="text-sm">{scriptInfo ? t("shotCount", { n: scriptInfo.shotCount }) : t("emptyValue")}</p>
-                </div>
+                {!isDirectRemix && (
+                  <div>
+                    <p className="text-xs text-muted-foreground mb-0.5">{t("detailShots")}</p>
+                    <p className="text-sm">{scriptInfo ? t("shotCount", { n: scriptInfo.shotCount }) : t("emptyValue")}</p>
+                  </div>
+                )}
               </div>
               <div className="space-y-3">
                 <div>
                   <p className="text-xs text-muted-foreground mb-0.5">{t("detailDuration")}</p>
-                  <p className="text-sm">{scriptInfo?.totalDuration ? t("durationSeconds", { n: scriptInfo.totalDuration }) : t("emptyValue")}</p>
+                  <p className="text-sm">
+                    {scriptInfo?.totalDuration
+                      ? t("durationSeconds", { n: scriptInfo.totalDuration })
+                      : composition.duration
+                        ? t("durationSeconds", { n: Math.round(composition.duration / 1000) })
+                        : t("emptyValue")}
+                  </p>
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground mb-0.5">{t("detailResolution")}</p>
@@ -1218,7 +1239,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
 
         {/* bottom navigation */}
         <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
-          <Link href="/project/new">
+          <Link href={isDirectRemix ? "/start" : "/project/new"}>
             <Button className="brand-gradient text-white">
               <LuPlus className="w-4 h-4 mr-1.5" />
               {t("makeAnother")}
