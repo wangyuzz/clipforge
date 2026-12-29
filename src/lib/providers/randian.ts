@@ -46,7 +46,9 @@ export class RandianProvider extends OpenAIProvider {
       o.lastFrameUrl,
       ...(o.referenceImageUrls || []),
     ].some((u) => typeof u === "string" && /^data:/i.test(u));
-    const ark = isSeedance && !hasDataUriMedia;
+    // Reference-video replication (Seedance) is only supported on Ark v3 JSON;
+    // route through Ark whenever referenceVideoUrls are present, or when no data: URI media exists.
+    const ark = isSeedance && (Boolean(o.referenceVideoUrls?.length) || !hasDataUriMedia);
     const spec = getVideoModelSpec(o.modelId);
     const rawDuration = Math.round(o.duration || spec.defaultDuration || 6);
     const minSpecDur = spec.durations.length ? Math.min(...spec.durations) : 4;

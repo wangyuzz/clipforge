@@ -38,6 +38,8 @@ interface ProductImage {
 /** real reference-video analysis result (from /api/replicate/analyze) */
 interface RefAnalysis {
   path: string;
+  /** Original public http(s) URL when analyzed from a remote link (required by Seedance reference_video). */
+  remoteUrl?: string;
   duration: number;
   shots: ReplicateShot[];
   referenceStructure: string;
@@ -160,13 +162,16 @@ export default function ClonePage() {
       }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || t("analyzeFailed"));
-      setRefAnalysis(data as RefAnalysis);
+      setRefAnalysis({
+        ...(data as RefAnalysis),
+        ...(!refVideoFile && /^https?:\/\//i.test(trimmedUrl) ? { remoteUrl: trimmedUrl } : {}),
+      });
       setStoryboards(
         (data.shots as ReplicateShot[]).map((s) => ({
           id: s.index,
           title: t("realShotTitle", { n: s.index }),
           description: t("realShotDesc"),
-          duration: `${s.duration}s`,
+          duration: `${Number(s.duration.toFixed(2))}s`,
         }))
       );
     } catch (err) {
@@ -255,6 +260,9 @@ export default function ClonePage() {
       sessionStorage.setItem("clipforge-replicate-operation", JSON.stringify({ inputKey, projectId, paths }));
       const videoOptions = buildVideoOptions(videoParams);
       videoOptions.duration = Math.min(15, Math.max(4, Math.round(refAnalysis.duration)));
+      const effectiveVideoRef =
+        refAnalysis.remoteUrl ||
+        (!refVideoFile && /^https?:\/\//i.test(videoUrl.trim()) ? videoUrl.trim() : refAnalysis.path);
       const res = await fetch("/api/ai/video", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -266,7 +274,7 @@ export default function ClonePage() {
           purpose: "replicate",
           mode: "video-to-video",
           prompt: buildReplicatePrompt({ productName, sellingPoints: productFeatures, imageCount: paths.length }),
-          referenceVideoUrls: [refAnalysis.path],
+          referenceVideoUrls: [effectiveVideoRef],
           referenceImageUrls: paths,
           projectId,
           options: { ...videoOptions, audioEnabled: true },
@@ -284,7 +292,7 @@ export default function ClonePage() {
     } finally {
       setIsReplicating(false);
     }
-  }, [isReplicating, refAnalysis, videoModelTarget, videoParams, productName, productFeatures, productImages, refVideoFile, createCloneProject, t]);
+  }, [isReplicating, refAnalysis, videoModelTarget, videoParams, productName, productFeatures, productImages, refVideoFile, videoUrl, createCloneProject, t]);
 
   /**
    * Rhythm-tier clone: create the project + generate a script whose shot count and
@@ -860,6 +868,13 @@ export default function ClonePage() {
                   <p className="text-xs text-amber-600/90">{t("modelTierNeedSeedance")}</p>
                 )}
                 {!videoModelTarget && <p className="text-xs text-amber-600/90">{t("modelTierNeedModel")}</p>}
+                {!refAnalysis.remoteUrl && !( !refVideoFile && /^https?:\/\//i.test(videoUrl.trim()) ) && (
+                  <p className="text-xs text-amber-600/90">
+                    {locale === "zh"
+                      ? "提示：Seedance 参考生视频需要公网视频直链（当前为本地视频文件）；如需一键成片复刻请粘贴公网视频 URL 解析，或直接使用下方「编辑原始切点 / 开始逐镜复刻」。"
+                      : "Tip: Seedance reference-to-video requires a public video URL. Paste a public video URL above, or use the shot-by-shot editor below."}
+                  </p>
+                )}
                 {replicateError && <p className="text-xs text-destructive">{replicateError}</p>}
                 {replicateResult ? (
                   <div className="space-y-2">

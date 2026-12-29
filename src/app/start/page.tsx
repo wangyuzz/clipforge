@@ -93,6 +93,8 @@ export default function StartPage() {
   const [presenterId, setPresenterIdState] = useState("");
   const [images, setImages] = useState<PickedImage[]>([]);
   const [previewImageId, setPreviewImageId] = useState<string | null>(null);
+  const [analyzingImages, setAnalyzingImages] = useState(false);
+  const [analyzeImgErr, setAnalyzeImgErr] = useState("");
   const [productName, setProductNameState] = useState("");
   const [sellingPoints, setSellingPointsState] = useState("");
   const [topic, setTopicState] = useState("");
@@ -366,6 +368,59 @@ export default function StartPage() {
     });
   };
 
+  const analyzeUploadedImages = async (targetImages: PickedImage[], forceOverwrite: boolean) => {
+    if (!targetImages.length || !account?.selected || !llm.apiKey) return;
+    setAnalyzingImages(true);
+    setAnalyzeImgErr("");
+    try {
+      const toDataUrl = (file: File) =>
+        new Promise<string>((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result || ""));
+          r.onerror = () => reject(new Error("read failed"));
+          r.readAsDataURL(file);
+        });
+      const urls = (
+        await Promise.all(
+          targetImages.slice(0, 2).map((img) =>
+            img.persistedUrl ? Promise.resolve(img.persistedUrl) : img.file ? toDataUrl(img.file) : Promise.resolve(""),
+          ),
+        )
+      ).filter(Boolean);
+      if (!urls.length) return;
+      const res = await fetch("/api/llm/analyze-product", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageUrls: urls,
+          llmConfig: {
+            baseUrl: llm.baseUrl,
+            apiKey: llm.apiKey,
+            model: llm.model,
+            visionModel: llm.visionModel,
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.analysis) {
+        throw new Error(data.error || (locale === "zh" ? "AI 识图失败" : "Vision analysis failed"));
+      }
+      const a = data.analysis as { productName?: string; sellingPoints?: string[] };
+      if (a.productName && (forceOverwrite || !productName.trim())) {
+        setProductName(a.productName);
+      }
+      if (Array.isArray(a.sellingPoints) && a.sellingPoints.length > 0 && (forceOverwrite || !sellingPoints.trim())) {
+        setSellingPoints(a.sellingPoints.join("；"));
+      }
+    } catch (e) {
+      if (forceOverwrite) {
+        setAnalyzeImgErr(e instanceof Error ? e.message : locale === "zh" ? "AI 识图失败" : "Vision analysis failed");
+      }
+    } finally {
+      setAnalyzingImages(false);
+    }
+  };
+
   const addFiles = (files: FileList | null) => {
     const picked = Array.from(files ?? [])
       .filter((file) => file.type.startsWith("image/"))
@@ -374,6 +429,9 @@ export default function StartPage() {
     if (!picked.length) return;
     const revision = ++imageRevision.current;
     setImages((prev) => [...prev, ...picked].slice(0, 5));
+    if (account?.selected && llm.apiKey && !productName.trim()) {
+      void analyzeUploadedImages(picked, false);
+    }
 
     // Persist uploaded product photos in background so leaving /start never loses them
     for (const item of picked) {
@@ -939,12 +997,32 @@ export default function StartPage() {
                   <Link href="/examples/showcase" className="cf-chip">{locale === "zh" ? "离线样片试改" : "Try offline demos"}<ArrowRight size={14} /></Link>
                 </div>
                 <div className="cf-fields">
-                <label className="cf-field"><span>{t("productField")}</span>
+                <label className="cf-field">
+                  <span className="flex items-center justify-between gap-2">
+                    <span>{t("productField")}</span>
+                    {images.length > 0 && account?.selected && llm.apiKey && (
+                      <button
+                        type="button"
+                        disabled={analyzingImages}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void analyzeUploadedImages(images, true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-muted disabled:opacity-50"
+                      >
+                        <Sparkles size={11} />
+                        {analyzingImages
+                          ? (locale === "zh" ? "AI 识图中…" : "Analyzing…")
+                          : (locale === "zh" ? "AI 识图填充" : "AI Auto-fill")}
+                      </button>
+                    )}
+                  </span>
                   <input className="cf-input" required value={productName} onChange={(e) => setProductName(e.target.value)} placeholder={t("productNamePlaceholder")} />
                 </label>
                 <label className="cf-field"><span>{t("pointsField")} <small>{t("optional")}</small></span>
                   <textarea className="cf-area" value={sellingPoints} onChange={(e) => setSellingPoints(e.target.value)} placeholder={t("sellingPointsPlaceholder")} />
                 </label></div>
+                {analyzeImgErr && <p className="cf-err">{analyzeImgErr}</p>}
               </>
             ) : mode === "link" ? (
               <div className="cf-field" style={{ marginTop: 0 }}>

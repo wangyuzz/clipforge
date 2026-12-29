@@ -3,7 +3,7 @@
 import { randomUUID } from "@/lib/uuid";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { LuUpload, LuX, LuCircleAlert, LuZap, LuUser, LuUserX, LuBox, LuLayoutGrid, LuEye, LuVideo, LuBookmark, LuLink2, LuLoader } from "react-icons/lu";
+import { LuUpload, LuX, LuCircleAlert, LuZap, LuUser, LuUserX, LuBox, LuLayoutGrid, LuEye, LuVideo, LuBookmark, LuLoader, LuSparkles } from "react-icons/lu";
 import { useCharacterStore } from "@/lib/stores/project-store";
 import { useTemplateStore } from "@/lib/stores/template-store";
 import { useProductLibraryStore, type ProductItem } from "@/lib/stores/product-library-store";
@@ -351,21 +351,86 @@ export default function NewProjectPage() {
 
   // image upload state (local)
   const [images, setImages] = useState<{ id: string; url: string; file: File }[]>([]);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [analyzingProduct, setAnalyzingProduct] = useState(false);
+  const [analyzeProductErr, setAnalyzeProductErr] = useState("");
+  const exampleFilledRef = useRef(false);
 
   // submission state
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // paste product link for one-click import (standard 2026 commerce entry point)
-  const [ingestUrl, setIngestUrl] = useState("");
-  const [ingesting, setIngesting] = useState(false);
-  const [ingestError, setIngestError] = useState("");
   const [progress, setProgress] = useState<{
     step: string;
     percent: number;
     message: string;
   } | null>(null);
+
+  const fileToDataUrl = (file: File) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("read failed"));
+      reader.readAsDataURL(file);
+    });
+
+  const analyzeProductImages = useCallback(
+    async (targetImages: { file: File }[], forceOverwrite = true) => {
+      if (!targetImages.length || !isLLMConfigured) return;
+      setAnalyzingProduct(true);
+      setAnalyzeProductErr("");
+      try {
+        const dataUrls = await Promise.all(targetImages.slice(0, 2).map((img) => fileToDataUrl(img.file)));
+        const res = await fetch("/api/llm/analyze-product", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            imageUrls: dataUrls,
+            llmConfig: {
+              baseUrl: llm.baseUrl,
+              apiKey: llm.apiKey,
+              model: llm.model,
+              visionModel: llm.visionModel,
+            },
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.analysis) {
+          throw new Error(data.error || (locale === "zh" ? "AI 识图失败" : "Vision analysis failed"));
+        }
+        const a = data.analysis as {
+          productName?: string;
+          category?: string;
+          sellingPoints?: string[];
+          usageScenarios?: string[];
+        };
+        if (a.productName && (forceOverwrite || !productName.trim() || exampleFilledRef.current)) {
+          setProductName(a.productName);
+        }
+        if (Array.isArray(a.sellingPoints) && a.sellingPoints.length > 0 && (forceOverwrite || !sellingPoints.trim() || exampleFilledRef.current)) {
+          setSellingPoints(a.sellingPoints.join("；"));
+        }
+        if (a.category) {
+          const mapped = a.category === "tech" ? "digital" : a.category;
+          if (["beauty", "food", "home", "fashion", "digital", "other"].includes(mapped)) {
+            setCategory(mapped);
+          }
+        }
+        if (Array.isArray(a.usageScenarios) && a.usageScenarios.length > 0 && (forceOverwrite || !usageAdvantage.trim())) {
+          setUsageAdvantage(a.usageScenarios.join("、"));
+        }
+        exampleFilledRef.current = false;
+      } catch (e) {
+        if (forceOverwrite) {
+          setAnalyzeProductErr(friendlyError(e, locale));
+        }
+      } finally {
+        setAnalyzingProduct(false);
+      }
+    },
+    [isLLMConfigured, llm.apiKey, llm.baseUrl, llm.model, llm.visionModel, locale, productName, sellingPoints, usageAdvantage],
+  );
 
   // handle image selection
   const handleFiles = useCallback(
@@ -382,10 +447,14 @@ export default function NewProjectPage() {
           url: URL.createObjectURL(file),
           file,
         }));
+      if (!newImages.length) return;
 
       setImages((prev) => [...prev, ...newImages]);
+      if (isLLMConfigured && (!productName.trim() || exampleFilledRef.current)) {
+        void analyzeProductImages(newImages, false);
+      }
     },
-    [images.length]
+    [images.length, isLLMConfigured, productName, analyzeProductImages]
   );
 
   // drag event handlers
@@ -419,6 +488,7 @@ export default function NewProjectPage() {
 
   // one-click fill with example product (including a real sample image) to let beginners try without any setup
   const fillExample = useCallback(async (ex: ExampleProduct) => {
+    exampleFilledRef.current = true;
     setProductName(ex.name);
     setCategory(ex.category);
     setSellingPoints(ex.sellingPoints);
@@ -489,30 +559,6 @@ export default function NewProjectPage() {
     .join(" · ");
 
   // submission handler
-  // paste product link → backend scrapes and parses (title / price / images) + creates a commerce project → navigate directly to the script page
-  const handleIngest = async () => {
-    const url = ingestUrl.trim();
-    if (!/^https?:\/\/.+/i.test(url)) {
-      setIngestError(t("ingestErrorUrl"));
-      return;
-    }
-    setIngestError("");
-    setIngesting(true);
-    try {
-      const res = await fetch("/api/ingest/product", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, createProject: true }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.projectId) throw new Error(data.error || t("ingestErrorFail"));
-      router.push(`/project/${data.projectId}/script`);
-    } catch (e) {
-      setIngestError(friendlyError(e, locale));
-      setIngesting(false);
-    }
-  };
-
   const handleSubmit = async () => {
     if (!isValid || isSubmitting) return;
 
@@ -684,30 +730,32 @@ export default function NewProjectPage() {
                 </span>
               </div>
 
-              {/* drag-and-drop upload zone */}
-              {images.length < 5 && (
-                <div
-                  className={`relative border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-all ${
-                    isDragging
-                      ? "border-primary bg-primary/5"
-                      : "border-border/60 hover:border-primary/50 hover:bg-muted/20"
-                  }`}
-                  onDragOver={handleDragOver}
-                  onDragLeave={handleDragLeave}
-                  onDrop={handleDrop}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => {
-                      handleFiles(e.target.files);
-                      e.target.value = "";
-                    }}
-                  />
+              {/* unified drag-and-drop upload zone with inline image previews */}
+              <div
+                className={`relative border-2 border-dashed rounded-xl transition-all ${
+                  images.length === 0 ? "p-8 text-center cursor-pointer" : "p-3"
+                } ${
+                  isDragging
+                    ? "border-primary bg-primary/5"
+                    : "border-border/60 hover:border-primary/50 hover:bg-muted/20"
+                }`}
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                onClick={images.length === 0 ? () => fileInputRef.current?.click() : undefined}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    handleFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+                {images.length === 0 ? (
                   <div className="flex flex-col items-center gap-3">
                     <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-muted/50">
                       <LuUpload className="w-6 h-6 text-muted-foreground" />
@@ -722,59 +770,78 @@ export default function NewProjectPage() {
                       </p>
                     </div>
                   </div>
-                </div>
-              )}
-
-              {/* uploaded image preview grid */}
-              {images.length > 0 && (
-                <div className={`grid grid-cols-3 sm:grid-cols-5 gap-3 ${images.length < 5 ? "mt-4" : ""}`}>
-                  {images.map((img) => (
-                    <div
-                      key={img.id}
-                      className="group relative aspect-square rounded-lg overflow-hidden border border-border/50 bg-muted/20"
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={img.url}
-                        alt={t("imageAlt")}
-                        className="h-full w-full object-cover"
-                      />
-                      {/* delete button */}
-                      <button
-                        onClick={() => removeImage(img.id)}
-                        className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-500"
+                ) : (
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-3">
+                    {images.map((img, idx) => (
+                      <div
+                        key={img.id}
+                        onClick={() => setPreviewUrl(img.url)}
+                        title={locale === "zh" ? "点击查看大图" : "Click to preview"}
+                        className="group relative aspect-square rounded-lg overflow-hidden border border-border/50 bg-muted/20 cursor-zoom-in"
                       >
-                        <LuX className="w-3 h-3" />
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={img.url}
+                          alt={t("imageAlt")}
+                          className="h-full w-full object-cover"
+                        />
+                        {idx === 0 && (
+                          <span className="pointer-events-none absolute left-1 bottom-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">
+                            {locale === "zh" ? "主参考" : "Main"}
+                          </span>
+                        )}
+                        {/* hover overlay must never intercept clicks */}
+                        <div className="pointer-events-none absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+                        {/* delete button */}
+                        <button
+                          type="button"
+                          aria-label={locale === "zh" ? "删除图片" : "Remove image"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (previewUrl === img.url) setPreviewUrl(null);
+                            removeImage(img.id);
+                          }}
+                          className="absolute top-1 right-1 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white transition-colors hover:bg-red-500"
+                        >
+                          <LuX className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                    {images.length < 5 && (
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="flex aspect-square flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border/70 bg-muted/20 text-xs text-muted-foreground hover:border-primary hover:text-primary transition-colors"
+                      >
+                        <LuUpload className="w-4 h-4" />
+                        <span>{locale === "zh" ? `添加 (${images.length}/5)` : `Add (${images.length}/5)`}</span>
                       </button>
-                      {/* hover overlay */}
-                      <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
-                    </div>
-                  ))}
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {previewUrl && (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  onClick={() => setPreviewUrl(null)}
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6 backdrop-blur-xs"
+                >
+                  <div className="relative max-h-[85vh] max-w-[min(90vw,820px)]" onClick={(e) => e.stopPropagation()}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={previewUrl} alt={t("imageAlt")} className="max-h-[85vh] max-w-full rounded-xl object-contain shadow-2xl" />
+                    <button
+                      type="button"
+                      onClick={() => setPreviewUrl(null)}
+                      aria-label={locale === "zh" ? "关闭预览" : "Close preview"}
+                      className="absolute -top-3 -right-3 flex h-8 w-8 items-center justify-center rounded-full bg-zinc-900 text-white border border-white/20 hover:bg-zinc-800"
+                    >
+                      <LuX className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               )}
-
-              {/* alternative source: paste a product URL (auto-grabs title / price / images and creates the project) */}
-              <div className="mt-4 pt-4 border-t border-border/40">
-                <p className="text-xs text-muted-foreground mb-2 flex items-center gap-1.5">
-                  <LuLink2 className="w-3.5 h-3.5" />
-                  {t("sourceIngestLead")}
-                </p>
-                <div className="flex gap-2">
-                  <Input
-                    value={ingestUrl}
-                    onChange={(e) => setIngestUrl(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleIngest();
-                    }}
-                    placeholder={t("ingestPlaceholder")}
-                    disabled={ingesting}
-                  />
-                  <Button type="button" onClick={handleIngest} disabled={ingesting || !ingestUrl.trim()} className="shrink-0">
-                    {ingesting ? <LuLoader className="w-4 h-4 animate-spin" /> : t("ingestBtn")}
-                  </Button>
-                </div>
-                {ingestError && <p className="text-xs text-destructive mt-2">{ingestError}</p>}
-              </div>
 
               {/* alternative source: one-tap example products (zero-barrier trial) */}
               <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -796,10 +863,32 @@ export default function NewProjectPage() {
           {/* product info form */}
           <Card className="glass-card">
             <CardContent className="p-5 space-y-5">
-              <div className="flex items-center gap-2 mb-4">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground text-xs font-bold">2</span>
-                <span className="text-sm font-semibold">{t("stepInfoTitle")}</span>
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground text-xs font-bold">2</span>
+                  <span className="text-sm font-semibold">{t("stepInfoTitle")}</span>
+                </div>
+                {images.length > 0 && isLLMConfigured && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1.5 text-xs"
+                    disabled={analyzingProduct}
+                    onClick={() => void analyzeProductImages(images, true)}
+                  >
+                    {analyzingProduct ? (
+                      <LuLoader className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <LuSparkles className="w-3.5 h-3.5 text-primary" />
+                    )}
+                    {analyzingProduct
+                      ? (locale === "zh" ? "AI 识图中…" : "Analyzing…")
+                      : (locale === "zh" ? "AI 识图填信息" : "AI Auto-fill")}
+                  </Button>
+                )}
               </div>
+              {analyzeProductErr && <p className="text-xs text-destructive -mt-2">{analyzeProductErr}</p>}
               {/* product name */}
               <div className="space-y-2">
                 <Label htmlFor="productName" className="text-sm font-medium">
