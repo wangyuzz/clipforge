@@ -114,6 +114,7 @@ jobs:
 
   publish:
     needs: [build, skill-bundle]
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

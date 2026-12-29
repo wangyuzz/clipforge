@@ -1,0 +1,73 @@
+# 单独补打 macOS 安装包并上传到已存在的 Release（规避 GitHub macOS arm64 队列拥堵卡住全平台发版）
+name: macOS DMG Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (e.g. v0.15.0)
+        required: true
+        type: string
+      runner:
+        description: macOS runner image
+        required: false
+        default: macos-14
+        type: choice
+        options:
+          - macos-14
+          - macos-15-intel
+          - macos-latest
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: 校验标签
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+
+      - name: 检出目标版本代码
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: 配置 Node 22（启用 pnpm 缓存）
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 打包 macOS DMG
+        run: pnpm dist
+
+      - name: 上传 macOS DMG 到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          arch=$(uname -m)
+          if [ "$arch" = "arm64" ]; then
+            arch_label="arm64"
+          else
+            arch_label="x64"
+          fi
+          dmg=$(ls release/*.dmg | head -n 1)
+          out="release/pianxiaoer-macOS-${TAG}-${arch_label}.dmg"
+          cp "$dmg" "$out"
+          shasum -a 256 "$out"
+          gh release upload "$TAG" "$out" --clobber
