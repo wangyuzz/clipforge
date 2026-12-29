@@ -1226,12 +1226,19 @@ export default function ScriptPage() {
                                     )}
                                   </div>
                                 </div>
-                                {/* visual preview: product image shots show the uploaded product photo immediately so users see a visual right away; AI shots have no image yet at this stage */}
+                                {/* visual preview: product image shots rotate through uploaded product photos; AI shots have no image yet at this stage */}
                                 <div className="w-20 h-14 bg-muted/30 rounded-md shrink-0 overflow-hidden flex items-center justify-center border border-border/30 relative">
-                                  {shot.visualSource === "product_image" && projectMeta?.productImages?.[0] ? (
+                                  {shot.visualSource === "product_image" && projectMeta?.productImages?.length ? (
                                     // eslint-disable-next-line @next/next/no-img-element
                                     <img
-                                      src={projectMeta.productImages[0]}
+                                      src={
+                                        projectMeta.productImages[
+                                          currentScript.shots
+                                            .slice(0, index)
+                                            .filter((s) => s.visualSource === "product_image").length %
+                                            projectMeta.productImages.length
+                                        ]
+                                      }
                                       alt=""
                                       className="absolute inset-0 w-full h-full object-cover"
                                     />

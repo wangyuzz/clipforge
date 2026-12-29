@@ -90,7 +90,14 @@ interface PendingAiTask {
 }
 
 // shot types that "feature the product": when product fidelity is enabled, these AI shots use image-to-image (redraw with product photo to lock in the subject)
-const PRODUCT_SHOT_TYPES = new Set(["product_reveal", "demo", "cta"]);
+const PRODUCT_SHOT_TYPES = new Set(["hook", "product_reveal", "product_intro", "demo", "cta"]);
+const PRODUCT_MENTION_RE = /(包装|商品|产品|瓶身|盒身|礼盒|主机|机身|外包装|正品|抽纸|原装|product|packaging|bottle|box|pack)/i;
+
+function isProductFeaturedShot(asset: AssetItem | undefined): boolean {
+  if (!asset) return false;
+  if (asset.visualSource === "product_image" || PRODUCT_SHOT_TYPES.has(asset.type)) return true;
+  return PRODUCT_MENTION_RE.test(`${asset.description ?? ""} ${asset.prompt ?? ""}`);
+}
 
 export default function AssetsPage() {
   const t = useT("assets");
@@ -701,7 +708,7 @@ export default function AssetsPage() {
         shotType: asset?.type,
         camera: asset?.camera,
         description: asset?.description,
-        productShot: asset?.visualSource === "product_image" || PRODUCT_SHOT_TYPES.has(asset?.type ?? ""),
+        productShot: isProductFeaturedShot(asset),
         chainToNext: !!chainFrame,
         intensity: motionIntensity,
         personShot: !!asset?.characterId,
@@ -737,7 +744,7 @@ export default function AssetsPage() {
       const characterReference = asset?.characterId
         ? presenterLib.find((character) => character.id === asset.characterId)?.referenceImages?.[0] ?? presenterSheet
         : undefined;
-      const productReference = productSafe && (asset?.visualSource === "product_image" || PRODUCT_SHOT_TYPES.has(asset?.type ?? ""))
+      const productReference = productSafe && isProductFeaturedShot(asset)
         ? (asset?.referenceCut?.productImage ?? productImages[0])
         : undefined;
       const controlPlan = buildVideoControlPlan({
@@ -842,7 +849,7 @@ export default function AssetsPage() {
   // actually generate a single asset. Returns the saved static keyframe URL (undefined on failure) so
   // the batch flow can run a second keyframe-chained motion pass without re-reading stale React state.
   const generateOne = useCallback(
-    async (shotId: number, opts?: { skipMotion?: boolean; referenceFrame?: string }): Promise<string | undefined> => {
+    async (shotId: number, opts?: { skipMotion?: boolean; referenceFrame?: string; forceAi?: boolean }): Promise<string | undefined> => {
       const asset = assets.find((a) => a.shotId === shotId);
       if (!asset || asset.referenceCut?.locked || asset.status === "generating") return undefined;
       // A failed retake must leave the saved take usable.
@@ -852,11 +859,16 @@ export default function AssetsPage() {
           ? { ...asset, status: asset.status === "done" ? "done" : "failed", error }
           : row));
       };
-      const productRef = asset.referenceCut?.productImage ?? productImages[0];
+      const productShotOrder = assets.filter((a) => a.visualSource === "product_image").findIndex((a) => a.shotId === shotId);
+      const assignedProductPhoto =
+        productImages.length > 0
+          ? productImages[(productShotOrder >= 0 ? productShotOrder : 0) % productImages.length]
+          : undefined;
+      const productRef = asset.referenceCut?.productImage ?? assignedProductPhoto ?? productImages[0];
 
-      // product image shot: use the product photo directly, no AI call needed (persisted for the composer to read)
-      if (asset.visualSource === "product_image") {
-        const photo = productImages[0];
+      // product image shot: use the product photo directly unless user explicitly triggers AI scene redraw (forceAi)
+      if (asset.visualSource === "product_image" && !opts?.forceAi) {
+        const photo = assignedProductPhoto;
         if (!photo) {
           fail(locale === "zh" ? "缺少商品图，请上传素材。" : "Missing product image. Upload media for this shot.");
           return undefined;
@@ -886,9 +898,9 @@ export default function AssetsPage() {
 
       setAssets((prev) => prev.map((a) => (a.shotId === shotId ? { ...a, status: "generating", error: undefined } : a)));
 
-      // product fidelity: AI shot featuring product + product image available + toggle on → redraw with product image (image-to-image, locks in the product subject)
+      // product fidelity: AI shot featuring product (or forced AI scene redraw from product photo) + product image available → redraw with product image (image-to-image, locks in the product subject)
       const useProductSafe =
-        (productSafe || Boolean(opts?.referenceFrame)) && !!productRef && PRODUCT_SHOT_TYPES.has(asset.type);
+        Boolean(productRef) && (Boolean(opts?.referenceFrame) || Boolean(opts?.forceAi) || (productSafe && isProductFeaturedShot(asset)));
       const genModel = useProductSafe ? toEditVariant(modelTarget.model) : modelTarget.model;
       const genMode = useProductSafe ? "image-to-image" : "text-to-image";
       if (opts?.referenceFrame && !(modelTarget.provider === "randian" || modelTarget.provider === "atlas-cloud" || modelTarget.provider === "volcengine" ||
@@ -912,7 +924,7 @@ export default function AssetsPage() {
       // animating an already-completed pose
       const frameSuffix = `。${keyframeInstantLine(basePrompt)}`;
       const shotPrompt = useProductSafe
-        ? `${basePrompt}。严格保持商品的外观、包装、颜色、logo 和文字完全不变，只重绘符合描述的场景、背景与光线。${castSuffix}${lookSuffix}${frameSuffix}`
+        ? `${basePrompt}。仅提取参考图中的商品本体，严格保持商品的外观、包装、颜色、Logo 和产品原有印字完全不变；彻底去除参考图中的电商促销文字、价格标签、边框、店铺名称与水印，只按描述重绘全新的真实拍摄场景、角度、背景与光线。${castSuffix}${lookSuffix}${frameSuffix}`
         : `${basePrompt}${castSuffix}${lookSuffix}${frameSuffix}`;
       const projectDirection = compileCreativePrompt({
         ...projectCreativeIntent,
@@ -1993,17 +2005,19 @@ export default function AssetsPage() {
                         </div>
 
                         <div className="col-span-2 flex flex-wrap items-center gap-1.5 sm:col-span-1 sm:col-start-2">
-                          {/* action buttons (AI-generated shots can be manually generated or retried) */}
-                          {asset.visualSource === "ai_generate" && (
+                          {/* action buttons: AI shots can generate/regenerate; product_image shots can also trigger AI scene redraw from the product reference */}
+                          {(asset.visualSource === "ai_generate" || asset.visualSource === "product_image") && (
                             <Button
                               variant="outline"
                               size="sm"
                               className="text-xs"
                               disabled={busy}
-                              onClick={() => generateOne(asset.shotId)}
+                              onClick={() => generateOne(asset.shotId, asset.visualSource === "product_image" ? { forceAi: true } : undefined)}
                             >
                               {asset.status === "generating"
                                 ? t("btnGenerating")
+                                : asset.visualSource === "product_image" && asset.assetType !== "ai_generated"
+                                ? t("btnAiRedraw")
                                 : asset.status === "done"
                                 ? t("btnRegenerate")
                                 : asset.status === "failed"
@@ -2011,22 +2025,20 @@ export default function AssetsPage() {
                                 : t("btnGenerate")}
                             </Button>
                           )}
-                          {/* Upload the creator's own image or video for a non-product shot. */}
-                          {(asset.visualSource !== "product_image" || !asset.thumbnailUrl) && (
-                            <Button
-                              variant={asset.visualSource === "user_upload" && asset.status !== "done" ? "outline" : "ghost"}
-                              size="sm"
-                              className="text-xs text-muted-foreground hover:text-primary"
-                              disabled={busy}
-                              onClick={() => openUploadFor(asset.shotId)}
-                            >
-                              {uploadingShot === asset.shotId ? (
-                                <LuLoaderCircle className="animate-spin h-3.5 w-3.5" />
-                              ) : (
-                                <><LuUpload className="w-3 h-3 mr-1" />{asset.status === "done" ? t("btnReplaceUpload") : t("btnUpload")}</>
-                              )}
-                            </Button>
-                          )}
+                          {/* Upload/replace the creator's own image or video for any unlocked shot. */}
+                          <Button
+                            variant={asset.visualSource === "user_upload" && asset.status !== "done" ? "outline" : "ghost"}
+                            size="sm"
+                            className="text-xs text-muted-foreground hover:text-primary"
+                            disabled={busy}
+                            onClick={() => openUploadFor(asset.shotId)}
+                          >
+                            {uploadingShot === asset.shotId ? (
+                              <LuLoaderCircle className="animate-spin h-3.5 w-3.5" />
+                            ) : (
+                              <><LuUpload className="w-3 h-3 mr-1" />{asset.status === "done" ? t("btnReplaceUpload") : t("btnUpload")}</>
+                            )}
+                          </Button>
                           {/* convert to motion shot: existing image asset → image-to-video (real camera moves). Product close-up shots are best kept static to avoid distortion */}
                           {asset.status === "done" && asset.thumbnailUrl && !asset.isVideo && (
                             <Button

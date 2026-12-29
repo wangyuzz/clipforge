@@ -19,7 +19,7 @@ export const assets: NamespaceMessages = {
     // 操作栏
     title: "素材生成",
     assetsReady: "{done}/{total} 个素材已就绪",
-    productSafeTip: "展示商品的 AI 分镜将用你的商品图重绘，锁定商品外观，避免 AI 篡改",
+    productSafeTip: "含商品的 AI 分镜将用你的商品图作参考重绘场景，锁定包装外观并自动去除电商促销文字与水印",
     productSafe: "商品保真",
     autoMotionTip: "出图后自动用图生视频模型把画面转成真动态镜头（更高质量，替掉假运镜），会消耗视频模型额度；关掉则只出静图",
     autoMotion: "AI 动态镜头",
@@ -133,6 +133,7 @@ export const assets: NamespaceMessages = {
     // 操作按钮
     btnGenerating: "生成中...",
     btnRegenerate: "重新生成",
+    btnAiRedraw: "✨ AI 场景重绘",
     btnRetry: "重试",
     btnGenerate: "生成素材",
     motionTip: "用这张图作首帧生成动态视频镜头（图生视频）",
@@ -202,7 +203,7 @@ export const assets: NamespaceMessages = {
     stepExport: "Export",
     title: "Asset generation",
     assetsReady: "{done}/{total} assets ready",
-    productSafeTip: "AI shots that show the product will be repainted from your product photo, locking its appearance so AI can't alter it",
+    productSafeTip: "AI shots featuring the product are redrawn from your product photo, locking packaging appearance while stripping e-commerce promo badges and watermarks",
     productSafe: "Product-safe",
     autoMotionTip: "After an image is generated, auto image-to-video it into a real moving shot (higher quality, replaces fake pans). Uses your video-model credits; turn off for still images only.",
     autoMotion: "AI motion",
@@ -308,6 +309,7 @@ export const assets: NamespaceMessages = {
     assetPreviewAlt: "Asset preview",
     btnGenerating: "Generating...",
     btnRegenerate: "Regenerate",
+    btnAiRedraw: "✨ AI Redraw",
     btnRetry: "Retry",
     btnGenerate: "Generate",
     motionTip: "Use this image as the first frame to generate a motion shot (image-to-video)",

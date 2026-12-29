@@ -88,9 +88,14 @@ export function buildAssetRows(
       if (nextTime >= currentTime) savedByShot.set(a.shotId, a);
     }
   }
-  const firstProduct = productImages[0];
+  let productSlotIndex = 0;
 
   return shots.map((s) => {
+    const isProductShot = s.visualSource === "product_image";
+    const assignedProduct =
+      isProductShot && productImages.length > 0
+        ? productImages[productSlotIndex++ % productImages.length]
+        : undefined;
     const saved = savedByShot.get(s.shotId);
     const reference = s.referenceCut ? { referenceCut: s.referenceCut } : {};
     if (saved?.filePath && saved.status === "done") {
@@ -130,8 +135,8 @@ export function buildAssetRows(
       characterId: s.characterId || undefined,
       voiceover: s.voiceover || undefined,
       visualSource: s.visualSource,
-      status: s.visualSource === "product_image" && firstProduct ? "done" : saved?.status === "failed" || saved?.status === "generating" ? saved.status : "pending",
-      thumbnailUrl: s.referenceCut?.productImage ?? (s.visualSource === "product_image" ? firstProduct : undefined),
+      status: isProductShot && assignedProduct ? "done" : saved?.status === "failed" || saved?.status === "generating" ? saved.status : "pending",
+      thumbnailUrl: s.referenceCut?.productImage ?? assignedProduct,
     };
   });
 }
