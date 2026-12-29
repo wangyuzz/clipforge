@@ -2029,6 +2029,15 @@ export function compileTemplatePrompt(
   }
   parts.push(interpolated);
 
+  const actorSlots = boundSlots.filter((b) => {
+    const meta = template.slots.find((s) => s.key === b.key);
+    return meta?.role === "actor_identity" || meta?.role === "actor_secondary";
+  });
+  if (actorSlots.length > 0) {
+    const actorRefs = actorSlots.map((a) => `图${a.index}（${a.label}）`).join("、");
+    parts.push(`出镜人物的面部五官、发型与神态严格保持与 ${actorRefs} 一致`);
+  }
+
   const productSlots = boundSlots.filter((b) => {
     const meta = template.slots.find((s) => s.key === b.key);
     return meta?.role === "product_hero";
@@ -2037,7 +2046,7 @@ export function compileTemplatePrompt(
     const refs = productSlots.map((p) => `图${p.index}`).join("、");
     const prodLabel = opts?.productName?.trim() ? `「${opts.productName.trim()}」` : "核心商品";
     parts.push(
-      `${prodLabel}的外观、包装、颜色、Logo 与文字必须与 ${refs} 保持完全一致，严禁扭曲变形或篡改文字`,
+      `${prodLabel}的外观、款式、颜色、材质、包装、Logo 与文字必须严格还原 ${refs}，严禁替换成其他款式或颜色，严禁扭曲变形或篡改文字`,
     );
   }
   const points = opts?.sellingPoints?.trim();

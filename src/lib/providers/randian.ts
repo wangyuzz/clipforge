@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { basename, extname } from "node:path";
 import {
   BASE,
   ORIGIN,
@@ -25,7 +27,56 @@ interface Job {
   video_url?: string;
   url?: string;
   result_url?: string;
-  error?: { message?: string };
+  error?: { message?: string } | string;
+}
+
+interface UploadMediaResponse {
+  success?: boolean;
+  url?: string;
+  data?: { url?: string };
+  error?: { message?: string } | string;
+}
+
+function isPublicHttpUrl(value: string): boolean {
+  try {
+    const u = new URL(value);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const host = u.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".local")) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function mimeForExt(filePath: string): string {
+  switch (extname(filePath).toLowerCase()) {
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg";
+    case ".png":
+      return "image/png";
+    case ".webp":
+      return "image/webp";
+    case ".gif":
+      return "image/gif";
+    case ".mp4":
+      return "video/mp4";
+    case ".webm":
+      return "video/webm";
+    case ".mov":
+      return "video/quicktime";
+    case ".mp3":
+      return "audio/mpeg";
+    case ".wav":
+      return "audio/wav";
+    case ".m4a":
+      return "audio/mp4";
+    default:
+      return "application/octet-stream";
+  }
 }
 
 export class RandianProvider extends OpenAIProvider {
@@ -37,26 +88,53 @@ export class RandianProvider extends OpenAIProvider {
   generateImage(options: ImageOptions) {
     return super.generateImage({ ...options, extra: undefined });
   }
+
+  /** Upload a local file on disk to Randian OSS (/v1/media/upload) and return a public HTTPS URL. */
+  async uploadLocalMedia(localPath: string): Promise<string> {
+    const bytes = await readFile(localPath);
+    const filename = basename(localPath) || "media.bin";
+    const mime = mimeForExt(localPath);
+    const form = new FormData();
+    form.append("file", new Blob([bytes], { type: mime }), filename);
+    const res = await this.postMultipart<UploadMediaResponse>("/media/upload", form);
+    const url = res?.url || res?.data?.url;
+    if (!url || !isPublicHttpUrl(url)) {
+      throw new Error("燃点素材上传未返回可用地址，请重试");
+    }
+    return url;
+  }
+
+  /** Ensure a reference image/media value is a public HTTPS URL via Randian's /v1/media/upload. */
+  private async ensurePublicMediaUrl(ref: string): Promise<string> {
+    const trimmed = ref.trim();
+    if (!trimmed) return "";
+    if (isPublicHttpUrl(trimmed)) return trimmed;
+    const { blob, filename } = await this.fetchReferenceImage(trimmed);
+    const form = new FormData();
+    form.append("file", blob, filename);
+    try {
+      const res = await this.postMultipart<UploadMediaResponse>("/media/upload", form);
+      const url = res?.url || res?.data?.url;
+      if (url && isPublicHttpUrl(url)) return url;
+    } catch (err) {
+      // If a data: URI image cannot be pre-uploaded to /v1/media/upload (e.g. OSS not configured
+      // on a custom mirror), fall back to passing the data: URI in JSON so server-side rewriters
+      // can still handle it — never silently drop the reference image.
+      if (/^data:image\//i.test(trimmed)) {
+        return trimmed;
+      }
+      throw err;
+    }
+    if (/^data:image\//i.test(trimmed)) {
+      return trimmed;
+    }
+    throw new Error("参考素材上传失败，未获得公网访问地址");
+  }
+
   async submitVideoTask(o: VideoOptions) {
-    const isSeedance = /^doubao-seedance/i.test(o.modelId);
-    // Ark v3 JSON rejects data: base64 URIs ("base64-encoded media is not supported").
-    // Route local base64 reference images through multipart POST /v1/videos instead.
-    const hasDataUriMedia = [
-      o.firstFrameUrl,
-      o.lastFrameUrl,
-      ...(o.referenceImageUrls || []),
-    ].some((u) => typeof u === "string" && /^data:/i.test(u));
-    // Reference-video replication (Seedance) is only supported on Ark v3 JSON;
-    // route through Ark whenever referenceVideoUrls are present, or when no data: URI media exists.
-    const ark = isSeedance && (Boolean(o.referenceVideoUrls?.length) || !hasDataUriMedia);
     const spec = getVideoModelSpec(o.modelId);
-    const rawDuration = Math.round(o.duration || spec.defaultDuration || 6);
-    const minSpecDur = spec.durations.length ? Math.min(...spec.durations) : 4;
-    const maxSpecDur = spec.durations.length ? Math.max(...spec.durations) : 15;
-    // Seedance accepts any integer in [min, max] (e.g. 4..15s); other models require discrete enum values.
-    const duration = isSeedance
-      ? Math.min(maxSpecDur, Math.max(minSpecDur, rawDuration))
-      : pickSupportedDuration(rawDuration, spec);
+    const rawDuration = Math.round(o.duration || spec.defaultDuration || 5);
+    const duration = pickSupportedDuration(rawDuration, spec);
     let width = Math.max(2, Math.round((o.width || 720) / 2) * 2);
     let height = Math.max(2, Math.round((o.height || 1280) / 2) * 2);
     const ratio = width === height ? "1:1" : width > height ? "16:9" : "9:16";
@@ -90,77 +168,90 @@ export class RandianProvider extends OpenAIProvider {
       width = Math.max(2, Math.round((width * scale) / 2) * 2);
       height = Math.max(2, Math.round((height * scale) / 2) * 2);
     }
-    let response: Job;
-    if (ark) {
-      const content: object[] = [{ type: "text", text: o.prompt }];
-      const add = (type: string, url: string, role: string) =>
-        content.push({ type, [type]: { url }, role });
-      if (o.firstFrameUrl) add("image_url", o.firstFrameUrl, "first_frame");
-      if (o.lastFrameUrl) add("image_url", o.lastFrameUrl, "last_frame");
-      for (const url of o.referenceImageUrls || [])
-        add("image_url", url, "reference_image");
-      for (const url of o.referenceVideoUrls || [])
-        add("video_url", url, "reference_video");
-      for (const url of o.referenceAudioUrls || [])
-        add("audio_url", url, "reference_audio");
-      response = await this.request<Job>(
-        `${ORIGIN}/api/v3/contents/generations/tasks`,
-        {
-          method: "POST",
-          body: {
-            model: o.modelId,
-            content,
-            duration,
-            ratio,
-            resolution,
-            ...(typeof o.audioEnabled === "boolean" && { generate_audio: o.audioEnabled }),
-          },
-          timeout: 120000,
-        },
-      );
-    } else {
-      if (
-        (!isSeedance && o.lastFrameUrl) ||
-        o.referenceAudioUrls?.length ||
-        o.referenceVideoUrls?.length
-      )
-        throw new Error("当前燃点模型不支持尾帧、音频或视频参考");
-      const form = new FormData();
-      for (const [key, value] of Object.entries({
-        model: o.modelId,
-        prompt: o.prompt,
-        seconds: String(duration),
-        size: width + "x" + height,
-        ratio,
-        aspect_ratio: ratio,
-        resolution,
-        resolution_name: resolution,
-        preset: "normal",
-        ...(typeof o.audioEnabled === "boolean" && { generate_audio: String(o.audioEnabled) }),
-      }))
-        form.set(key, value);
-      for (const ref of [o.firstFrameUrl, ...(o.referenceImageUrls || [])]) {
-        if (!ref) continue;
-        const { blob, filename } = await this.fetchReferenceImage(ref);
-        form.append("input_reference[]", blob, filename);
-      }
-      response = await this.postMultipart<Job>("/videos", form);
+
+    // Upload any local/data-URI reference images to Randian OSS (/v1/media/upload) first so
+    // every channel (Seedance/Doubao, BingHuo/Mega/Eva, Wan, MiniMax, Kling, HappyHorse)
+    // receives real public HTTPS reference URLs via unified JSON POST /v1/video/generations.
+    // (Multipart POST /v1/videos drops form.File parts in new-api's parseMultipartFormData.)
+    const firstFrameUrl = o.firstFrameUrl
+      ? await this.ensurePublicMediaUrl(o.firstFrameUrl)
+      : undefined;
+    const lastFrameUrl = o.lastFrameUrl
+      ? await this.ensurePublicMediaUrl(o.lastFrameUrl)
+      : undefined;
+    const referenceImageUrls: string[] = [];
+    for (const ref of o.referenceImageUrls || []) {
+      if (!ref) continue;
+      const uploaded = await this.ensurePublicMediaUrl(ref);
+      if (uploaded) referenceImageUrls.push(uploaded);
     }
+    const referenceVideoUrls: string[] = [];
+    for (const ref of o.referenceVideoUrls || []) {
+      if (!ref) continue;
+      const uploaded = await this.ensurePublicMediaUrl(ref);
+      if (uploaded) referenceVideoUrls.push(uploaded);
+    }
+    const referenceAudioUrls: string[] = [];
+    for (const ref of o.referenceAudioUrls || []) {
+      if (!ref) continue;
+      const uploaded = await this.ensurePublicMediaUrl(ref);
+      if (uploaded) referenceAudioUrls.push(uploaded);
+    }
+
+    const body: Record<string, unknown> = {
+      model: o.modelId,
+      prompt: o.prompt,
+      duration,
+      seconds: String(duration),
+      ratio,
+      aspect_ratio: ratio,
+      resolution,
+      size: `${width}x${height}`,
+      ...(typeof o.audioEnabled === "boolean" && { generate_audio: o.audioEnabled }),
+    };
+
+    if (firstFrameUrl && !lastFrameUrl && referenceImageUrls.length === 0) {
+      // Single-frame i2v: pass via images (normalized to image[0] by every new-api adaptor
+      // without duplicating first_frame + reference_image).
+      body.images = [firstFrameUrl];
+    } else {
+      if (firstFrameUrl) body.start_frame = [firstFrameUrl];
+      if (lastFrameUrl) body.end_frame = [lastFrameUrl];
+      if (referenceImageUrls.length > 0) body.images = referenceImageUrls;
+    }
+    if (referenceVideoUrls.length > 0) body.reference_videos = referenceVideoUrls;
+    if (referenceAudioUrls.length > 0) body.reference_audios = referenceAudioUrls;
+
+    const response = await this.request<Job>("/video/generations", {
+      method: "POST",
+      body,
+      timeout: 120000,
+    });
+
     const job = response.data || response;
     const id = job.id || job.task_id;
     if (!id) throw new Error("燃点未返回任务 ID，请核对平台记录后再试");
-    return { taskId: (ark ? "ark:" : "video:") + id, modelId: o.modelId };
+    return { taskId: "gen:" + id, modelId: o.modelId };
   }
+
   async getTaskStatus(taskId: string): Promise<TaskStatus> {
-    const ark = taskId.startsWith("ark:");
-    const id = taskId.replace(/^(ark|video):/, "");
+    const isArk = taskId.startsWith("ark:");
+    const isGen = taskId.startsWith("gen:");
+    const id = taskId.replace(/^(gen|ark|video):/, "");
     if (!id || id === "." || id === "..") throw new Error("无效任务 ID");
     const path =
-      (ark ? `${ORIGIN}/api/v3/contents/generations/tasks/` : "/videos/") +
-      encodeURIComponent(id);
+      (isArk
+        ? `${ORIGIN}/api/v3/contents/generations/tasks/`
+        : isGen
+          ? "/video/generations/"
+          : "/videos/") + encodeURIComponent(id);
     const response = await this.request<Job>(path);
     const job = response.data || response;
     const state = job.status?.toLowerCase();
+    const errorMsg =
+      typeof job.error === "string"
+        ? job.error
+        : job.error?.message;
     if (
       ["failed", "expired", "cancelled", "canceled", "failure"].includes(
         state || "",
@@ -169,7 +260,7 @@ export class RandianProvider extends OpenAIProvider {
       return {
         taskId,
         status: "failed",
-        error: job.error?.message || "燃点视频生成失败",
+        error: errorMsg || "燃点视频生成失败",
       };
     if (["succeeded", "completed", "success", "done"].includes(state || "")) {
       const url =
@@ -178,7 +269,7 @@ export class RandianProvider extends OpenAIProvider {
         job.url ||
         job.result_url ||
         job.metadata?.url ||
-        (!ark
+        (!isArk
           ? await downloadProviderVideo(
               `${this.config.baseUrl}/videos/${encodeURIComponent(id)}/content`,
               this.getAuthHeaders(),

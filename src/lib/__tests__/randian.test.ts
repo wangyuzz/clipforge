@@ -369,43 +369,59 @@ it("honors Randian's 429 and locally enforces the SMS resend cooldown", async ()
   expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
   expect(mock).toHaveBeenCalledTimes(1);
 });
-it("pins media to Randian and resumes each video protocol on its own path", async () => {
-  const mock = vi.fn(async (_url: string, init: RequestInit) =>
-    Response.json(
-      init.method === "POST"
-        ? { id: "123" }
-        : {
-            status: "succeeded",
-            content: { video_url: "https://example.org/result.mp4" },
-          },
-    ),
-  );
+it("pins media to Randian, uploads local references to OSS, and submits JSON video tasks", async () => {
+  let uploadCount = 0;
+  const mock = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === BASE + "/media/upload" && init.method === "POST") {
+      uploadCount++;
+      return Response.json({
+        success: true,
+        url: `https://oss.example.org/ref-${uploadCount}.png`,
+      });
+    }
+    if (init.method === "POST") {
+      return Response.json({ id: "123" });
+    }
+    return Response.json({
+      status: "succeeded",
+      progress: "100%",
+      metadata: { url: "https://example.org/result.mp4" },
+    });
+  });
   vi.stubGlobal("fetch", mock);
   const provider = new RandianProvider({
     name: "randian",
     baseUrl: "https://example.org",
     apiKey: "test",
   });
-  for (const [modelId, expectedUrl] of [
-    ["doubao-seedance-2-5", ORIGIN + "/api/v3/contents/generations/tasks"],
-    ["doubao-seedance-2-5-flash-s", ORIGIN + "/api/v3/contents/generations/tasks"],
-    ["happywan", BASE + "/videos"],
+  for (const modelId of [
+    "doubao-seedance-2-5",
+    "doubao-seedance-2-5-flash-s",
+    "happywan",
   ]) {
     const { taskId } = await provider.submitVideoTask({
       modelId,
       prompt: "test",
       mode: "text-to-video",
     });
-    expect(mock.mock.lastCall?.[0]).toBe(expectedUrl);
+    expect(taskId).toBe("gen:123");
+    expect(mock.mock.lastCall?.[0]).toBe(BASE + "/video/generations");
     expect((await provider.getTaskStatus(taskId)).status).toBe("completed");
-    expect(mock.mock.lastCall?.[0]).toBe(expectedUrl + "/123");
+    expect(mock.mock.lastCall?.[0]).toBe(BASE + "/video/generations/123");
   }
 
-  // Local base64 data URI images must use multipart /v1/videos even for Seedance models,
-  // because Ark v3 rejects base64-encoded media with HTTP 400.
+  // Legacy ark: and video: task IDs stay resumable on their original endpoints.
+  expect((await provider.getTaskStatus("ark:999")).status).toBe("completed");
+  expect(mock.mock.lastCall?.[0]).toBe(ORIGIN + "/api/v3/contents/generations/tasks/999");
+  expect((await provider.getTaskStatus("video:888")).status).toBe("completed");
+  expect(mock.mock.lastCall?.[0]).toBe(BASE + "/videos/888");
+
+  // Local base64 data URI reference images must be uploaded to /v1/media/upload first
+  // and sent as public OSS URLs inside JSON POST /v1/video/generations `images[]`
+  // (never dropped via multipart input_reference[]).
   const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b8AAAAASUVORK5CYII=";
   const localRefTask = await provider.submitVideoTask({
-    modelId: "doubao-seedance-2-0-s",
+    modelId: "doubao-seedance-2-0-mini",
     prompt: "test local ref",
     mode: "image-to-video",
     width: 480,
@@ -413,16 +429,19 @@ it("pins media to Randian and resumes each video protocol on its own path", asyn
     duration: 15,
     referenceImageUrls: [tinyPng, tinyPng],
   });
-  expect(localRefTask.taskId).toBe("video:123");
-  expect(mock.mock.lastCall?.[0]).toBe(BASE + "/videos");
-  const sentForm = mock.mock.lastCall?.[1]?.body as FormData;
-  expect(sentForm).toBeInstanceOf(FormData);
-  expect(sentForm.get("model")).toBe("doubao-seedance-2-0-s");
-  expect(sentForm.get("size")).toBe("480x854");
-  expect(sentForm.get("ratio")).toBe("9:16");
-  expect(sentForm.get("aspect_ratio")).toBe("9:16");
-  expect(sentForm.get("resolution")).toBe("480p");
-  expect(sentForm.getAll("input_reference[]")).toHaveLength(2);
+  expect(localRefTask.taskId).toBe("gen:123");
+  expect(mock.mock.lastCall?.[0]).toBe(BASE + "/video/generations");
+  const sentBody = JSON.parse(String(mock.mock.lastCall?.[1]?.body || "{}"));
+  expect(sentBody.model).toBe("doubao-seedance-2-0-mini");
+  expect(sentBody.size).toBe("480x854");
+  expect(sentBody.ratio).toBe("9:16");
+  expect(sentBody.aspect_ratio).toBe("9:16");
+  expect(sentBody.resolution).toBe("480p");
+  expect(sentBody.duration).toBe(15);
+  expect(sentBody.images).toEqual([
+    "https://oss.example.org/ref-1.png",
+    "https://oss.example.org/ref-2.png",
+  ]);
 });
 
 it("prefers Randian model capabilities over name guesses", () => {
