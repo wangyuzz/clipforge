@@ -11,11 +11,12 @@ on:
       runner:
         description: macOS runner image
         required: false
-        default: macos-14
+        default: macos-15
         type: choice
         options:
-          - macos-14
-          - macos-15-intel
+          - macos-15
+          - macos-26
+          - macos-26-intel
           - macos-latest
 
 permissions:
