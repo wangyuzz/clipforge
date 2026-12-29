@@ -1,130 +1,165 @@
 "use client";
 
 import { randomUUID } from "@/lib/uuid";
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   LuCheck,
-  LuLoader,
+  LuChevronDown,
+  LuChevronRight,
+  LuClock,
+  LuFileText,
+  LuFilm,
+  LuImage,
+  LuLoaderCircle,
   LuPackage,
+  LuSparkles,
+  LuSquare,
   LuZap,
-  LuBox,
-  LuLayoutGrid,
-  LuEye,
-  LuVideo,
 } from "react-icons/lu";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Label } from "@/components/ui/label";
 import { useProductLibraryStore } from "@/lib/stores/product-library-store";
-import { narrationSettings, useSettingsStore } from "@/lib/stores/settings-store";
+import { useSettingsStore } from "@/lib/stores/settings-store";
 import { getExampleProducts } from "@/lib/examples";
-import { buildVariationPlan, describeSlot } from "@/lib/variation-plan";
+import { buildVariationPlan } from "@/lib/variation-plan";
+import { readSseJsonStream } from "@/lib/sse-client";
 import { useT, useLocale } from "@/lib/i18n";
 
-// Video mode options (labelKey refers to a batch-namespace i18n key; resolved at render time)
-const videoModeOptions = [
-  { value: "product_closeup", labelKey: "modeProductCloseup", icon: LuBox },
-  { value: "graphic_montage", labelKey: "modeGraphicMontage", icon: LuLayoutGrid },
-  { value: "scene_demo", labelKey: "modeSceneDemo", icon: LuEye },
-  { value: "live_presenter", labelKey: "modeLivePresenter", icon: LuVideo },
-];
-
-// Script style options (labelKey refers to a batch-namespace i18n key; resolved at render time)
-const scriptStyleOptions = [
-  { value: "pain-point", labelKey: "stylePainPoint" },
-  { value: "scenario", labelKey: "styleScenario" },
-  { value: "comparison", labelKey: "styleComparison" },
-  { value: "story", labelKey: "styleStory" },
-  { value: "drama", labelKey: "styleDrama" },
-  { value: "reversal", labelKey: "styleReversal" },
-  { value: "interview", labelKey: "styleInterview" },
-  { value: "unboxing", labelKey: "styleUnboxing" },
-  { value: "product_pov", labelKey: "styleProductPov" },
-  { value: "talking_head", labelKey: "styleTalkingHead" },
-  { value: "auto", labelKey: "styleAuto" },
-];
-
-// Target duration options
-const durationOptions = [
-  { value: "15", label: "15s" },
-  { value: "30", label: "30s" },
-  { value: "60", label: "60s" },
-];
-
-// Category → batch-namespace i18n key (resolved at render time)
-const categoryLabelKeys: Record<string, string> = {
-  home: "categoryHome",
-  tech: "categoryTech",
-  beauty: "categoryBeauty",
-  food: "categoryFood",
-  fashion: "categoryFashion",
-  other: "categoryOther",
-};
-
-// Script style value → normalized backend styleType
-const styleTypeMap: Record<string, string> = {
-  "pain-point": "pain_point",
-  scenario: "scene",
-  comparison: "comparison",
-  story: "story",
-  drama: "drama",
-  reversal: "reversal",
-  interview: "interview",
-  unboxing: "unboxing",
-  product_pov: "product_pov",
-  talking_head: "talking_head",
-  auto: "auto",
-};
-
-// Backend styleType → short display name (for variation-slot summaries; kept local to avoid pulling the prompt engine into the client bundle)
-const styleDisplayNames: Record<string, string> = {
-  pain_point: "痛点式",
-  scene: "场景种草",
-  comparison: "对比实测",
-  story: "剧情带货",
-};
-
-// Batch task status (generating=writing script; composing=matching visuals+compositing; done=all finished)
 type TaskStatus = "pending" | "generating" | "composing" | "done" | "failed";
+type TaskStep = "queued" | "project" | "script" | "compose" | "done" | "failed";
 
 interface BatchTask {
   id: string;
   productName: string;
+  thumbnail?: string;
   status: TaskStatus;
-  projectId?: string; // project ID after successful generation, used for navigation
+  step: TaskStep;
+  percent: number;
+  stageText: string;
+  writtenChars: number;
+  thinkingText: string;
+  startedAt?: number;
+  finishedAt?: number;
+  projectId?: string;
   error?: string;
-  /** anti-homogenization slot summary (hook/style/voice/BGM/captions) shown under the task */
   variation?: string;
 }
 
-// Task status → batch-namespace i18n key (resolved at render time)
-const statusLabelKeys: Record<TaskStatus, string> = {
-  pending: "taskPending",
-  generating: "taskGenerating",
-  composing: "taskComposing",
-  done: "taskDone",
-  failed: "taskFailed",
+interface BatchJobItemRow {
+  id: string;
+  productId: string;
+  productName: string;
+  variation: string | null;
+  projectId: string | null;
+  compositionId: string | null;
+  status: TaskStatus;
+  error: string | null;
+}
+
+interface ResumableJob {
+  job: { id: string; total: number; config: Record<string, unknown> | null };
+  items: BatchJobItemRow[];
+}
+
+const STYLE_OPTIONS = [
+  { value: "auto", zh: "智能推荐", en: "Auto" },
+  { value: "pain_point", zh: "痛点种草", en: "Pain point" },
+  { value: "scene", zh: "场景安利", en: "Scenario" },
+  { value: "comparison", zh: "对比实测", en: "Comparison" },
+  { value: "talking_head", zh: "达人口播", en: "Presenter" },
+  { value: "unboxing", zh: "开箱测评", en: "Unboxing" },
+  { value: "drama", zh: "情景短剧", en: "Mini drama" },
+] as const;
+
+const VIDEO_MODE_OPTIONS = [
+  { value: "product_closeup", zh: "产品特写", en: "Product closeup" },
+  { value: "scene_demo", zh: "场景演示", en: "Scene demo" },
+  { value: "live_presenter", zh: "真人出镜", en: "Presenter" },
+  { value: "graphic_montage", zh: "图文混剪", en: "Montage" },
+] as const;
+
+const DURATION_OPTIONS = ["15", "30"] as const;
+
+const STYLE_LABELS_ZH: Record<string, string> = {
+  pain_point: "痛点种草",
+  scene: "场景安利",
+  comparison: "对比实测",
+  story: "剧情带货",
+  talking_head: "达人口播",
+  unboxing: "开箱测评",
+  drama: "情景短剧",
+  auto: "智能推荐",
 };
 
-// Task status badge colors
-const statusColors: Record<TaskStatus, string> = {
-  pending: "bg-zinc-500/20 text-zinc-400 border-0",
-  generating: "bg-amber-500/20 text-amber-400 border-0",
-  composing: "bg-violet-500/20 text-violet-300 border-0",
-  done: "bg-emerald-500/20 text-emerald-400 border-0",
-  failed: "bg-red-500/20 text-red-400 border-0",
-};
+const emptySubscribe = () => () => {};
+
+function formatVariationClean(
+  slot: ReturnType<typeof buildVariationPlan>[number],
+  zh: boolean,
+): string {
+  const rawStyle = slot.styleType || "auto";
+  const styleName = STYLE_LABELS_ZH[rawStyle] || rawStyle;
+  const parts = [
+    zh ? `风格：${styleName}` : `Style: ${rawStyle}`,
+    slot.bgmMood ? `BGM: ${slot.bgmMood}` : null,
+    slot.karaoke ? (zh ? "卡拉OK字幕" : "Karaoke") : (zh ? "短句字幕" : "Standard captions"),
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
 
 export default function BatchPage() {
   const t = useT("batch");
   const locale = useLocale();
-  // Real product library + LLM config
+  const zh = locale !== "en";
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
+
   const { products, incrementVideoCount, addProduct } = useProductLibraryStore();
   const { llm } = useSettingsStore();
 
-  // One-click import of example products
+  const [selectedProducts, setSelectedProducts] = useState<Set<string>>(new Set());
+  const [videoMode, setVideoMode] = useState<string>("product_closeup");
+  const [scriptStyle, setScriptStyle] = useState<string>("auto");
+  const [duration, setDuration] = useState<string>("15");
+  const [autoCompose, setAutoCompose] = useState(false);
+  const [productCard, setProductCard] = useState(true);
+  const [antiHomogeneity, setAntiHomogeneity] = useState(true);
+  const [configError, setConfigError] = useState("");
+
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [batchTasks, setBatchTasks] = useState<BatchTask[]>([]);
+  const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
+  const [isComplete, setIsComplete] = useState(false);
+  const [nowMs, setNowMs] = useState(0);
+  const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
+  const [resumableJob, setResumableJob] = useState<ResumableJob | null>(null);
+
+  const abortRef = useRef(false);
+
+  // Tick every second while running so elapsed timers stay visibly alive
+  useEffect(() => {
+    if (!isGenerating) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [isGenerating]);
+
+  // Check for interrupted batch job on mount
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const d = await fetch("/api/batch?active=1").then((r) => r.json());
+        if (!cancelled && d?.job && Array.isArray(d.items)) setResumableJob(d as ResumableJob);
+      } catch {
+        /* non-fatal */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const importExamples = useCallback(() => {
     const existing = new Set(products.map((p) => p.name));
     getExampleProducts(locale).forEach((ex) => {
@@ -142,79 +177,22 @@ export default function BatchPage() {
       });
     });
   }, [products, addProduct, locale]);
-  // Avoid SSR/hydration mismatch: render the list only after mount
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  // Product selection state
-  const [selectedProducts, setSelectedProducts] = useState<Set<string>>(new Set());
-  // Configuration state
-  const [videoMode, setVideoMode] = useState("product_closeup");
-  const [scriptStyle, setScriptStyle] = useState("auto");
-  const [duration, setDuration] = useState("30");
-  // Whether to auto-compose visuals + render after script generation (free path, no API key needed) — upgrades batch from "script only" to "one-click full video"
-  const [autoCompose, setAutoCompose] = useState(true);
-  const [productCard, setProductCard] = useState(true); // batch mode defaults to overlaying a product-card sticker (shown only when a product image is available)
-  // anti-homogenization: rotate hook/style/voice/BGM/captions per item so the batch doesn't ship N same-template videos (platforms suppress that account-wide)
-  const [antiHomogeneity, setAntiHomogeneity] = useState(true);
-  // post-batch template self-check (structure fingerprints across recent projects)
-  const [homogeneity, setHomogeneity] = useState<{ verdict: string; message: { zh: string; en: string } } | null>(null);
-  // Batch generation state
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [batchTasks, setBatchTasks] = useState<BatchTask[]>([]);
-  const [isComplete, setIsComplete] = useState(false);
-  // Used to abort the generation pipeline
-  const abortRef = useRef(false);
 
-  // Toggle product selection
   const toggleProduct = useCallback((productId: string) => {
     setSelectedProducts((prev) => {
       const next = new Set(prev);
-      if (next.has(productId)) {
-        next.delete(productId);
-      } else {
-        next.add(productId);
-      }
+      if (next.has(productId)) next.delete(productId);
+      else next.add(productId);
       return next;
     });
   }, []);
 
-  // Missing config error message
-  const [configError, setConfigError] = useState("");
+  const toggleSelectAll = useCallback(() => {
+    setSelectedProducts((prev) =>
+      prev.size === products.length ? new Set() : new Set(products.map((p) => p.id)),
+    );
+  }, [products]);
 
-  // ---- batch persistence (batch_jobs / batch_job_items): every stage transition is written
-  // through /api/batch, so progress and produced project/composition links survive a refresh.
-  // An unfinished job found on reload offers "continue (skip the N finished items)" below. ----
-  interface BatchJobItemRow {
-    id: string;
-    productId: string;
-    productName: string;
-    variation: string | null;
-    projectId: string | null;
-    compositionId: string | null;
-    status: TaskStatus;
-    error: string | null;
-  }
-  interface ResumableJob {
-    job: { id: string; total: number; config: Record<string, unknown> | null };
-    items: BatchJobItemRow[];
-  }
-  const [resumableJob, setResumableJob] = useState<ResumableJob | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const d = await fetch("/api/batch?active=1").then((r) => r.json());
-        // a "running" job on a freshly loaded page means the previous executor died with it
-        if (!cancelled && d?.job && Array.isArray(d.items)) setResumableJob(d as ResumableJob);
-      } catch {
-        /* resume is opportunistic */
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
-
-  /** Per-run execution context: settings + persistence handles, explicit so a resumed
-   *  run replays the ORIGINAL job's config instead of whatever the form currently shows. */
   interface BatchCtx {
     videoMode: string;
     scriptStyle: string;
@@ -225,7 +203,15 @@ export default function BatchPage() {
     itemIdByProduct: Map<string, string>;
   }
 
-  /** best-effort item write-through; never blocks or fails the run */
+  const patchTask = (id: string, patch: Partial<BatchTask> | ((prev: BatchTask) => BatchTask)) => {
+    setBatchTasks((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        return typeof patch === "function" ? patch(item) : { ...item, ...patch };
+      }),
+    );
+  };
+
   const reportItem = (ctx: BatchCtx, productId: string, patch: Record<string, unknown>) => {
     const itemId = ctx.itemIdByProduct.get(productId);
     if (!itemId) return;
@@ -236,88 +222,117 @@ export default function BatchPage() {
     }).catch(() => {});
   };
 
-  /** Poll one composition to a terminal status (~3.75 min budget). */
-  const pollCompose = async (projectId: string, compositionId?: string): Promise<boolean> => {
+  const pollCompose = async (
+    productId: string,
+    projectId: string,
+    compositionId?: string,
+  ): Promise<boolean> => {
     const query = compositionId ? `?compositionId=${encodeURIComponent(compositionId)}` : "";
     for (let i = 0; i < 90 && !abortRef.current; i++) {
-      await new Promise((r) => setTimeout(r, 2500));
-      const c = await fetch(`/api/project/${projectId}/compose${query}`).then((x) => x.json()).catch(() => ({}));
+      await new Promise((r) => setTimeout(r, 2000));
+      const pct = Math.min(96, 72 + Math.round((i / 25) * 24));
+      patchTask(productId, {
+        percent: pct,
+        stageText: zh ? `正在 FFmpeg 合成视频…（${(i + 1) * 2}s）` : `Rendering video… (${(i + 1) * 2}s)`,
+      });
+      const c = await fetch(`/api/project/${projectId}/compose${query}`)
+        .then((x) => x.json())
+        .catch(() => ({}));
       const st = c?.composition?.status;
       if (st === "done") return true;
-      if (st === "failed") throw new Error(t("errorComposeFailed"));
+      if (st === "failed") throw new Error(c?.composition?.error || t("errorComposeFailed"));
     }
-    return abortRef.current; // an abort mid-poll is not a failure
+    return abortRef.current;
   };
 
-  /** Visual-fill + free-TTS render on an existing project (the compose sub-chain). */
   const composeSubChain = async (
     ctx: BatchCtx,
     product: (typeof products)[number],
     projectId: string,
-    slot?: ReturnType<typeof buildVariationPlan>[number]
+    slot?: ReturnType<typeof buildVariationPlan>[number],
   ) => {
+    patchTask(product.id, {
+      status: "composing",
+      step: "compose",
+      percent: 70,
+      stageText: zh ? "正在提交视频合成任务…" : "Submitting video render…",
+    });
     const scriptResponse = await fetch(`/api/project/${projectId}/scripts`);
-    if (!scriptResponse.ok) throw new Error("项目脚本不可用 / Project script unavailable");
-    const scripts: {id: string; selected: boolean}[] = await scriptResponse.json();
-    const scriptId = (scripts.find(row => row.selected) ?? scripts[0])?.id;
-    if (!scriptId) throw new Error("项目脚本不可用 / Project script unavailable");
-    await fetch(`/api/project/${projectId}/stock-fill`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scriptId, source: "all", mediaType: "auto" }),
-    }).catch(() => {}); // visual-fill failure is non-fatal (product images/assets may already exist)
+    if (!scriptResponse.ok) throw new Error(zh ? "项目脚本不可用" : "Project script unavailable");
+    const scripts: { id: string; selected: boolean }[] = await scriptResponse.json();
+    const scriptId = (scripts.find((row) => row.selected) ?? scripts[0])?.id;
+    if (!scriptId) throw new Error(zh ? "项目脚本不可用" : "Project script unavailable");
+
     const composeRes = await fetch(`/api/project/${projectId}/compose`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        scriptId, ...narrationSettings(),
+        scriptId,
         ...(ctx.productCard && { productCard: true }),
-        // variation slot: BGM mood / karaoke captions rotate per item (undefined without the plan)
         ...(slot?.bgm ? { freeBgm: true, ...(slot.bgmMood ? { bgmMood: slot.bgmMood } : {}) } : {}),
         ...(slot?.karaoke ? { karaoke: true } : {}),
       }),
     });
-    if (!composeRes.ok) throw new Error(t("errorComposeFailed"));
+    if (!composeRes.ok) {
+      const err = await composeRes.json().catch(() => ({}));
+      throw new Error(err.error || t("errorComposeFailed"));
+    }
     const composeData = await composeRes.json().catch(() => ({}));
     if (composeData?.compositionId) reportItem(ctx, product.id, { compositionId: composeData.compositionId });
-    const composed = await pollCompose(projectId, composeData?.compositionId);
+    const composed = await pollCompose(product.id, projectId, composeData?.compositionId);
     if (!composed && !abortRef.current) throw new Error(t("errorComposeFailed"));
   };
 
-  // Process a single product (updates by task.id, supports out-of-order concurrency);
-  // slot = this item's anti-homogenization assignment; resume = the persisted item row,
-  // letting a half-finished item continue from its recorded stage instead of scratch
   const processOne = async (
     product: (typeof products)[number],
     slot: ReturnType<typeof buildVariationPlan>[number] | undefined,
     ctx: BatchCtx,
-    resume?: BatchJobItemRow
+    resume?: BatchJobItemRow,
   ) => {
-    setBatchTasks((prev) => prev.map((t) => (t.id === product.id ? { ...t, status: "generating", error: undefined } : t)));
+    const now = Date.now();
+    patchTask(product.id, {
+      status: "generating",
+      step: "project",
+      percent: 10,
+      stageText: zh ? "① 正在创建项目…" : "1. Creating project…",
+      startedAt: now,
+      error: undefined,
+    });
     reportItem(ctx, product.id, { status: "generating" });
+
     try {
-      // resume shortcut: a composition was already submitted — check it before re-rendering
-      if (resume?.projectId && resume.compositionId) {
-        setBatchTasks((prev) => prev.map((tk) => (tk.id === product.id ? { ...tk, status: "composing", projectId: resume.projectId ?? undefined } : tk)));
-        try {
-          const c = await fetch(`/api/project/${resume.projectId}/compose?compositionId=${encodeURIComponent(resume.compositionId)}`)
-            .then((x) => x.json()).catch(() => ({}));
-          if (c?.composition?.status === "done") {
-            incrementVideoCount(product.id);
-            reportItem(ctx, product.id, { status: "done" });
-            setBatchTasks((prev) => prev.map((tk) => (tk.id === product.id ? { ...tk, status: "done", projectId: resume.projectId ?? undefined } : tk)));
-            return;
-          }
-        } catch { /* fall through to a fresh render */ }
-        reportItem(ctx, product.id, { status: "composing" });
-        await composeSubChain(ctx, product, resume.projectId, slot);
+      // Resume shortcut when composition was already submitted
+      if (resume?.projectId && resume.compositionId && ctx.autoCompose) {
+        patchTask(product.id, {
+          status: "composing",
+          step: "compose",
+          percent: 75,
+          projectId: resume.projectId,
+          stageText: zh ? "正在恢复之前的合成任务…" : "Resuming composition…",
+        });
+        const c = await fetch(
+          `/api/project/${resume.projectId}/compose?compositionId=${encodeURIComponent(resume.compositionId)}`,
+        )
+          .then((x) => x.json())
+          .catch(() => ({}));
+        if (c?.composition?.status !== "done") {
+          reportItem(ctx, product.id, { status: "composing" });
+          await composeSubChain(ctx, product, resume.projectId, slot);
+        }
         incrementVideoCount(product.id);
         reportItem(ctx, product.id, { status: "done" });
-        setBatchTasks((prev) => prev.map((tk) => (tk.id === product.id ? { ...tk, status: "done", projectId: resume.projectId ?? undefined } : tk)));
+        patchTask(product.id, {
+          status: "done",
+          step: "done",
+          percent: 100,
+          projectId: resume.projectId,
+          finishedAt: Date.now(),
+          stageText: zh ? "全部完成" : "Completed",
+        });
         return;
       }
 
-      // 1) Create project (a resumed item that already has one reuses it)
+      // Step 1: Create project
       let projectId = resume?.projectId ?? undefined;
       if (!projectId) {
         const projRes = await fetch("/api/project", {
@@ -337,7 +352,15 @@ export default function BatchPage() {
         reportItem(ctx, product.id, { projectId });
       }
 
-      // 2) Generate script
+      if (abortRef.current) return;
+
+      // Step 2: Stream script generation with live stage, chars, and thinking chain
+      patchTask(product.id, {
+        step: "script",
+        percent: 25,
+        projectId,
+        stageText: zh ? "② AI 正在分析商品并构思脚本…" : "2. AI drafting script…",
+      });
       const scriptRes = await fetch("/api/llm/script", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -346,11 +369,12 @@ export default function BatchPage() {
           productName: product.name,
           category: product.category,
           productDescription: product.description ?? "",
-          targetDuration: parseInt(ctx.duration) + (slot?.durationOffset ?? 0),
-          styleType: slot?.styleType ?? styleTypeMap[ctx.scriptStyle] ?? "auto",
+          targetDuration: Math.max(15, parseInt(ctx.duration) + (slot?.durationOffset ?? 0)),
+          styleType: slot?.styleType ?? ctx.scriptStyle ?? "auto",
           ...(slot?.hookId ? { preferredHookId: slot.hookId } : {}),
           videoMode: ctx.videoMode,
           productImages: product.images ?? [],
+          stream: true,
           llmConfig: {
             baseUrl: llm.baseUrl,
             apiKey: llm.apiKey,
@@ -359,69 +383,99 @@ export default function BatchPage() {
           },
         }),
       });
-      if (!scriptRes.ok) {
-        const e = await scriptRes.json().catch(() => ({}));
-        throw new Error(e.error || t("errorScriptFailed"));
-      }
-      const scriptData = await scriptRes.json().catch(() => ({}));
 
-      // 3) Auto-render (free path): fill visuals (per-shot video preferred, fall back to image) → free Edge TTS → poll until video is done
-      if (ctx.autoCompose && !abortRef.current) {
-        setBatchTasks((prev) => prev.map((tk) => (tk.id === product.id ? { ...tk, status: "composing", projectId } : tk)));
-        reportItem(ctx, product.id, { status: "composing" });
-        // 2.5) judge pass on the selected (first) variant — the same quality bar as the
-        // single-project hands-off chains; best-effort, a failed pass never fails the batch item
-        const judgeScriptId = scriptData?.scripts?.[0]?.id;
-        if (judgeScriptId) {
-          try {
-            const judgeRes = await fetch(`/api/project/${projectId}/script-judge`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ scriptId: judgeScriptId, llmConfig: { baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model } }),
+      const scriptCeiling = ctx.autoCompose ? 65 : 95;
+      await readSseJsonStream(
+        scriptRes,
+        (evt) => {
+          if (evt.type === "status") {
+            const st = String(evt.stage || "");
+            if (st === "searching") {
+              patchTask(product.id, {
+                percent: 28,
+                stageText: zh ? "② 正在联网检索最新卖点资料…" : "2. Searching live web info…",
+              });
+            } else if (st === "analyzing") {
+              patchTask(product.id, {
+                percent: 32,
+                stageText: zh ? "② 正在识别商品图片视觉特征…" : "2. Analyzing product photos…",
+              });
+            } else if (st === "thinking") {
+              patchTask(product.id, {
+                percent: 38,
+                stageText: zh ? "② AI 正在深度思考分镜结构…" : "2. AI reasoning through shots…",
+              });
+            } else if (st === "writing") {
+              patchTask(product.id, {
+                percent: 50,
+                stageText: zh ? "② 正在逐镜撰写中文口播与画面…" : "2. Writing shots & copy…",
+              });
+            } else if (st === "saving") {
+              patchTask(product.id, {
+                percent: scriptCeiling,
+                stageText: zh ? "② 脚本已生成，正在保存…" : "2. Saving script…",
+              });
+            }
+          } else if (evt.type === "reasoning" && typeof evt.delta === "string") {
+            patchTask(product.id, (prev) => ({
+              ...prev,
+              thinkingText: prev.thinkingText + evt.delta,
+            }));
+          } else if (evt.type === "progress" && typeof evt.chars === "number") {
+            const chars = evt.chars;
+            const dynamicPct = Math.min(scriptCeiling - 3, 45 + Math.round(chars / 60));
+            patchTask(product.id, {
+              writtenChars: chars,
+              percent: dynamicPct,
+              stageText: zh ? `② 正在撰写分镜脚本 · 已输出 ${chars} 字` : `2. Writing script · ${chars} chars`,
             });
-            const judgeData = await judgeRes.json().catch(() => ({}));
-            // tier gate (judge v2): auto-apply invariant/default only; taste stays display-only.
-            // The visual judge's description rewrites ride the same shotTexts PATCH.
-            const gated = (rows: unknown): { shotId: number; voiceover?: string; description?: string }[] =>
-              Array.isArray(rows) ? (rows as { shotId: number; voiceover?: string; description?: string; tier?: string }[]).filter((r) => r.tier !== "taste") : [];
-            const shotTexts = new Map<number, { shotId: number; voiceover?: string; description?: string }>();
-            for (const r of gated(judgeData?.rewrites)) shotTexts.set(r.shotId, { shotId: r.shotId, voiceover: r.voiceover });
-            for (const r of gated(judgeData?.descriptionRewrites)) {
-              shotTexts.set(r.shotId, { ...(shotTexts.get(r.shotId) ?? { shotId: r.shotId }), description: r.description });
-            }
-            if (judgeRes.ok && shotTexts.size > 0) {
-              await fetch(`/api/project/${projectId}/scripts`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ scriptId: judgeScriptId, shotTexts: Array.from(shotTexts.values()) }),
-              }).catch(() => {});
-            }
-          } catch {
-            /* quality pass is best-effort */
           }
-        }
+        },
+        t("errorScriptFailed"),
+      );
+
+      // Step 3 (optional): Compose video
+      if (ctx.autoCompose && !abortRef.current) {
+        reportItem(ctx, product.id, { status: "composing" });
         await composeSubChain(ctx, product, projectId, slot);
       }
 
+      if (abortRef.current) return;
+
       incrementVideoCount(product.id);
       reportItem(ctx, product.id, { status: "done" });
-      setBatchTasks((prev) => prev.map((tk) => (tk.id === product.id ? { ...tk, status: "done", projectId } : tk)));
+      patchTask(product.id, {
+        status: "done",
+        step: "done",
+        percent: 100,
+        projectId,
+        finishedAt: Date.now(),
+        stageText: ctx.autoCompose
+          ? (zh ? "脚本与成片已全部就绪" : "Script & video ready")
+          : (zh ? "分镜脚本已生成，可进项目继续生图出片" : "Script ready — open project to generate visuals"),
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : t("errorGenerateFailed");
       reportItem(ctx, product.id, { status: "failed", error: msg });
-      setBatchTasks((prev) =>
-        prev.map((task) => (task.id === product.id ? { ...task, status: "failed", error: msg } : task))
-      );
+      patchTask(product.id, {
+        status: "failed",
+        step: "failed",
+        finishedAt: Date.now(),
+        stageText: zh ? "执行失败" : "Failed",
+        error: msg,
+      });
     }
   };
 
-  /** Shared pool executor + job settlement, used by both fresh runs and resumes. */
   const executeBatch = async (
-    workItems: Array<{ product: (typeof products)[number]; slot?: ReturnType<typeof buildVariationPlan>[number]; resume?: BatchJobItemRow }>,
-    ctx: BatchCtx
+    workItems: Array<{
+      product: (typeof products)[number];
+      slot?: ReturnType<typeof buildVariationPlan>[number];
+      resume?: BatchJobItemRow;
+    }>,
+    ctx: BatchCtx,
   ) => {
-    // Concurrency pool: run at most 3 tasks simultaneously to speed up batch rendering
-    const CONCURRENCY = 3;
+    const CONCURRENCY = 2;
     let cursor = 0;
     const worker = async () => {
       while (!abortRef.current) {
@@ -439,23 +493,10 @@ export default function BatchPage() {
         body: JSON.stringify({ jobId: ctx.jobId, status: abortRef.current ? "cancelled" : "done" }),
       }).catch(() => {});
     }
-    if (!abortRef.current) {
-      setIsComplete(true);
-      // template self-check across the freshly generated projects (needs ≥2 to compare)
-      if (workItems.length >= 2) {
-        try {
-          const r = await fetch(`/api/insights/homogeneity?limit=${Math.min(20, workItems.length)}`);
-          const d = await r.json();
-          if (r.ok && d?.message) setHomogeneity({ verdict: d.verdict, message: d.message });
-        } catch {
-          /* self-check is advisory — never block the batch result */
-        }
-      }
-    }
+    if (!abortRef.current) setIsComplete(true);
     setIsGenerating(false);
   };
 
-  // Start batch generation (real: create project + generate script per item, reusing the single-product flow)
   const handleStartBatch = useCallback(async () => {
     if (selectedProducts.size === 0 || isGenerating) return;
     if (!llm.apiKey) {
@@ -463,42 +504,57 @@ export default function BatchPage() {
       return;
     }
     setConfigError("");
-
     abortRef.current = false;
     setIsGenerating(true);
     setIsComplete(false);
     setResumableJob(null);
+    const started = Date.now();
+    setRunStartedAt(started);
+    setNowMs(started);
 
     const selected = products.filter((p) => selectedProducts.has(p.id));
-    // variation plan: one slot per item; hook pool keys off the first product's category (patterns are
-    // largely universal), a fresh seed each run so consecutive batches don't share the same rotation
     const plan = antiHomogeneity
       ? buildVariationPlan({
           count: selected.length,
           category: (selected[0]?.category ?? "other") as Parameters<typeof buildVariationPlan>[0]["category"],
-          styleType: styleTypeMap[scriptStyle] ?? "auto",
+          styleType: scriptStyle,
           seed: Date.now() % 100000,
         })
       : [];
-    setHomogeneity(null);
+
     const tasks: BatchTask[] = selected.map((p, i) => ({
       id: p.id,
       productName: p.name,
-      status: "pending" as TaskStatus,
-      ...(plan[i] ? { variation: describeSlot(plan[i], styleDisplayNames, locale === "en" ? "en" : "zh") } : {}),
+      thumbnail: p.images?.[0],
+      status: "pending",
+      step: "queued",
+      percent: 0,
+      stageText: zh ? "排队等待开始…" : "Waiting in queue…",
+      writtenChars: 0,
+      thinkingText: "",
+      ...(plan[i] ? { variation: formatVariationClean(plan[i], zh) } : {}),
     }));
     setBatchTasks(tasks);
 
-    // persist the job up front — the run config (incl. the variation plan) rides along so a
-    // resume replays identical settings and slots
-    const ctx: BatchCtx = { videoMode, scriptStyle, duration, autoCompose, productCard, itemIdByProduct: new Map() };
+    const ctx: BatchCtx = {
+      videoMode,
+      scriptStyle,
+      duration,
+      autoCompose,
+      productCard,
+      itemIdByProduct: new Map(),
+    };
     try {
       const jobRes = await fetch("/api/batch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           config: { videoMode, scriptStyle, duration, autoCompose, productCard, antiHomogeneity, plan },
-          items: selected.map((p, i) => ({ productId: p.id, productName: p.name, variation: tasks[i].variation ?? null })),
+          items: selected.map((p, i) => ({
+            productId: p.id,
+            productName: p.name,
+            variation: tasks[i].variation ?? null,
+          })),
         }),
       });
       const jobData = await jobRes.json().catch(() => ({}));
@@ -507,15 +563,16 @@ export default function BatchPage() {
         for (const row of jobData.items ?? []) ctx.itemIdByProduct.set(row.productId, row.id);
       }
     } catch {
-      /* persistence is an upgrade, not a dependency — the run proceeds in-memory */
+      /* in-memory execution continues */
     }
 
-    await executeBatch(selected.map((p, i) => ({ product: p, slot: plan[i] })), ctx);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- executeBatch/processOne are stable page-level handlers
-  }, [selectedProducts, isGenerating, products, llm, videoMode, duration, scriptStyle, autoCompose, productCard, antiHomogeneity, locale, incrementVideoCount]);
+    await executeBatch(
+      selected.map((p, i) => ({ product: p, slot: plan[i] })),
+      ctx,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- executeBatch uses latest state via ctx
+  }, [selectedProducts, isGenerating, products, llm, videoMode, duration, scriptStyle, autoCompose, productCard, antiHomogeneity, zh, t]);
 
-  // Resume the interrupted job: finished items are kept as-is, everything else re-runs with the
-  // job's ORIGINAL config/slots; items whose composition already exists just poll/finish it.
   const handleResumeBatch = async () => {
     if (!resumableJob || isGenerating) return;
     if (!llm.apiKey) {
@@ -525,20 +582,26 @@ export default function BatchPage() {
     setConfigError("");
     const { job, items } = resumableJob;
     const cfg = (job.config ?? {}) as {
-      videoMode?: string; scriptStyle?: string; duration?: string; autoCompose?: boolean;
-      productCard?: boolean; plan?: ReturnType<typeof buildVariationPlan>;
+      videoMode?: string;
+      scriptStyle?: string;
+      duration?: string;
+      autoCompose?: boolean;
+      productCard?: boolean;
+      plan?: ReturnType<typeof buildVariationPlan>;
     };
     abortRef.current = false;
     setIsGenerating(true);
     setIsComplete(false);
     setResumableJob(null);
-    setHomogeneity(null);
+    const started = Date.now();
+    setRunStartedAt(started);
+    setNowMs(started);
 
     const ctx: BatchCtx = {
       videoMode: cfg.videoMode ?? videoMode,
       scriptStyle: cfg.scriptStyle ?? scriptStyle,
       duration: cfg.duration ?? duration,
-      autoCompose: cfg.autoCompose ?? true,
+      autoCompose: cfg.autoCompose ?? false,
       productCard: cfg.productCard ?? true,
       jobId: job.id,
       itemIdByProduct: new Map(items.map((i) => [i.productId, i.id])),
@@ -546,23 +609,33 @@ export default function BatchPage() {
     const plan = Array.isArray(cfg.plan) ? cfg.plan : [];
     const byId = new Map(products.map((p) => [p.id, p]));
 
-    const tasks: BatchTask[] = items.map((it) => ({
-      id: it.productId,
-      productName: it.productName,
-      status: it.status === "done" ? "done" : "pending",
-      ...(it.projectId ? { projectId: it.projectId } : {}),
-      ...(it.variation ? { variation: it.variation } : {}),
-    }));
-    setBatchTasks(tasks);
+    setBatchTasks(
+      items.map((it) => ({
+        id: it.productId,
+        productName: it.productName,
+        thumbnail: byId.get(it.productId)?.images?.[0],
+        status: it.status === "done" ? "done" : "pending",
+        step: it.status === "done" ? "done" : "queued",
+        percent: it.status === "done" ? 100 : 0,
+        stageText: it.status === "done" ? (zh ? "已完成" : "Done") : (zh ? "排队等待恢复…" : "Waiting to resume…"),
+        writtenChars: 0,
+        thinkingText: "",
+        ...(it.projectId ? { projectId: it.projectId } : {}),
+        ...(it.variation ? { variation: it.variation } : {}),
+      })),
+    );
 
-    const work: Array<{ product: (typeof products)[number]; slot?: ReturnType<typeof buildVariationPlan>[number]; resume?: BatchJobItemRow }> = [];
+    const work: Array<{
+      product: (typeof products)[number];
+      slot?: ReturnType<typeof buildVariationPlan>[number];
+      resume?: BatchJobItemRow;
+    }> = [];
     for (const [idx, it] of items.entries()) {
       if (it.status === "done") continue;
       const product = byId.get(it.productId);
       if (!product) {
-        // the product left the library since the job started — surface, don't silently skip
         reportItem(ctx, it.productId, { status: "failed", error: t("resumeProductMissing") });
-        setBatchTasks((prev) => prev.map((tk) => (tk.id === it.productId ? { ...tk, status: "failed", error: t("resumeProductMissing") } : tk)));
+        patchTask(it.productId, { status: "failed", step: "failed", error: t("resumeProductMissing") });
         continue;
       }
       work.push({ product, slot: plan[idx], resume: it });
@@ -570,7 +643,6 @@ export default function BatchPage() {
     await executeBatch(work, ctx);
   };
 
-  /** Discard the interrupted job (persisted as cancelled) and start clean. */
   const handleDiscardResumable = () => {
     if (!resumableJob) return;
     void fetch("/api/batch", {
@@ -581,401 +653,540 @@ export default function BatchPage() {
     setResumableJob(null);
   };
 
-  /** Abort a running batch: stop the pool and settle the job as cancelled. */
-  const handleAbortBatch = () => {
-    abortRef.current = true;
-  };
+  const doneCount = batchTasks.filter((tk) => tk.status === "done").length;
+  const failedCount = batchTasks.filter((tk) => tk.status === "failed").length;
+  const overallPercent =
+    batchTasks.length > 0
+      ? Math.round(batchTasks.reduce((sum, tk) => sum + tk.percent, 0) / batchTasks.length)
+      : 0;
+  const totalElapsedSec = runStartedAt ? Math.max(0, Math.floor((nowMs - runStartedAt) / 1000)) : 0;
 
-  // Number of completed tasks
-  const doneCount = batchTasks.filter((t) => t.status === "done").length;
+  const stepLabels = autoCompose
+    ? [
+        { key: "project", label: zh ? "建项目" : "Project" },
+        { key: "script", label: zh ? "写脚本" : "Script" },
+        { key: "compose", label: zh ? "合成成片" : "Render" },
+      ]
+    : [
+        { key: "project", label: zh ? "建项目" : "Project" },
+        { key: "script", label: zh ? "AI 写脚本" : "AI Script" },
+      ];
+
+  const stepRank = (step: TaskStep) =>
+    step === "queued" ? 0 : step === "project" ? 1 : step === "script" ? 2 : step === "compose" ? 3 : 4;
 
   return (
     <div className="min-h-screen grid-bg">
-      <main className="mx-auto max-w-2xl px-6 py-10">
-        {/* Page title */}
-        <div className="mb-8">
-          <h1 className="text-2xl font-bold tracking-tight">
-            <span className="brand-gradient-text">{t("heroTitle")}</span>
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1.5">
-            {t("heroSubtitle")}
-          </p>
-        </div>
+      <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8">
+        <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">
+              <span className="brand-gradient-text">{t("heroTitle")}</span>
+            </h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {zh
+                ? "从商品库多选商品，一键批量创建带货项目与分镜脚本，全程实时可见每条进度与 AI 思考。"
+                : "Select multiple products from your library and track every script and render in real time."}
+            </p>
+          </div>
+          <Link href="/products">
+            <Button variant="outline" size="sm" className="gap-1.5">
+              <LuPackage className="size-3.5" />
+              {zh ? "管理商品库" : "Product library"}
+            </Button>
+          </Link>
+        </header>
 
-        <div className="space-y-6">
-          {/* interrupted-job choice: continue where it left off (default) or discard and start clean */}
-          {resumableJob && !isGenerating && (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
-              <p className="text-sm font-medium text-amber-500">⏸ {t("resumeTitle")}</p>
-              <p className="mt-1 text-xs text-muted-foreground">
+        {resumableJob && !isGenerating && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3">
+            <div>
+              <p className="text-sm font-medium text-amber-700 dark:text-amber-400">
+                {zh ? "检测到上次未完成的批量任务" : t("resumeTitle")}
+              </p>
+              <p className="text-xs text-muted-foreground">
                 {t("resumeDesc", {
                   done: resumableJob.items.filter((i) => i.status === "done").length,
                   total: resumableJob.job.total,
                 })}
               </p>
-              <div className="mt-2.5 flex gap-2">
-                <Button size="sm" className="brand-gradient text-white" onClick={handleResumeBatch}>
-                  {t("resumeContinue")}
-                </Button>
-                <Button size="sm" variant="outline" onClick={handleDiscardResumable}>
-                  {t("resumeDiscard")}
-                </Button>
-              </div>
             </div>
-          )}
-          {/* Step 1: Select products */}
-          <Card className="glass-card">
-            <CardContent className="p-5">
-              <div className="flex items-center justify-between mb-4">
-                <Label className="text-sm font-medium">
-                  {t("step1Label")}
-                  <span className="text-destructive ml-0.5">*</span>
-                </Label>
-                <span className="text-xs text-muted-foreground">
-                  {t("step1Selected", { selected: selectedProducts.size, total: products.length })}
-                </span>
+            <div className="flex gap-2">
+              <Button size="sm" className="brand-gradient text-white" onClick={() => void handleResumeBatch()}>
+                {t("resumeContinue")}
+              </Button>
+              <Button size="sm" variant="outline" onClick={handleDiscardResumable}>
+                {t("resumeDiscard")}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Live Batch Queue Dashboard (pinned right at top once started so user never hunts for progress) */}
+        {batchTasks.length > 0 && (
+          <Card className="glass-card mb-6 overflow-hidden">
+            <CardContent className="p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    {isGenerating ? (
+                      <LuLoaderCircle className="size-5 animate-spin" />
+                    ) : (
+                      <LuCheck className="size-5 text-emerald-600" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-sm font-semibold">
+                        {isGenerating
+                          ? (zh ? "批量生产进行中" : "Batch running")
+                          : isComplete
+                          ? (zh ? "本批任务已全部结束" : "Batch finished")
+                          : (zh ? "批量任务已中止" : "Batch stopped")}
+                      </h2>
+                      <Badge variant="secondary" className="tabular-nums text-xs">
+                        {doneCount}/{batchTasks.length} {zh ? "已完成" : "done"}
+                        {failedCount > 0 ? (zh ? ` · ${failedCount} 失败` : ` · ${failedCount} failed`) : ""}
+                      </Badge>
+                    </div>
+                    <p className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
+                      <span>{overallPercent}%</span>
+                      {totalElapsedSec > 0 && (
+                        <>
+                          <span>·</span>
+                          <span className="inline-flex items-center gap-1">
+                            <LuClock className="size-3" />
+                            {zh ? `已用 ${totalElapsedSec}s` : `${totalElapsedSec}s elapsed`}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  </div>
+                </div>
+                {isGenerating && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5 border-destructive/40 text-destructive hover:bg-destructive/10"
+                    onClick={() => {
+                      abortRef.current = true;
+                    }}
+                  >
+                    <LuSquare className="size-3 fill-current" />
+                    {zh ? "中止剩余任务" : "Stop remaining"}
+                  </Button>
+                )}
               </div>
 
-              {!mounted ? null : products.length === 0 ? (
-                /* Empty product library hint */
-                <div className="flex flex-col items-center justify-center py-10 text-center">
-                  <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-muted/50">
-                    <LuPackage className="w-6 h-6 text-muted-foreground" />
-                  </div>
-                  <p className="text-sm text-muted-foreground mb-3">
-                    {t("emptyHint")}
+              {/* Overall progress bar */}
+              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#ff7832] to-[#ea4816] transition-[width] duration-300"
+                  style={{ width: `${Math.max(isGenerating ? 4 : 0, overallPercent)}%` }}
+                />
+              </div>
+
+              {/* Per-product live progress cards */}
+              <div className="grid gap-3">
+                {batchTasks.map((task) => {
+                  const rank = stepRank(task.step);
+                  const taskSec = task.startedAt
+                    ? Math.max(0, Math.floor(((task.finishedAt ?? nowMs) - task.startedAt) / 1000))
+                    : 0;
+                  const showThinking = Boolean(expandedThinking[task.id]);
+
+                  return (
+                    <div
+                      key={task.id}
+                      className="rounded-xl border border-border/70 bg-background/60 p-3.5 transition-colors"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          {task.thumbnail ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={task.thumbnail}
+                              alt=""
+                              className="size-11 shrink-0 rounded-lg border border-border/60 object-cover"
+                            />
+                          ) : (
+                            <div className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                              <LuPackage className="size-5" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="truncate text-sm font-semibold">{task.productName}</span>
+                              {task.status === "done" && (
+                                <Badge className="border-0 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[11px]">
+                                  ✓ {zh ? "已完成" : "Done"}
+                                </Badge>
+                              )}
+                              {task.status === "failed" && (
+                                <Badge className="border-0 bg-destructive/15 text-destructive text-[11px]">
+                                  {zh ? "失败" : "Failed"}
+                                </Badge>
+                              )}
+                              {(task.status === "generating" || task.status === "composing") && (
+                                <Badge className="border-0 bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[11px] tabular-nums">
+                                  <LuLoaderCircle className="mr-1 size-3 animate-spin" />
+                                  {task.percent}%{taskSec > 0 ? ` · ${taskSec}s` : ""}
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-xs text-muted-foreground">{task.stageText}</p>
+                            {task.variation && (
+                              <p className="mt-0.5 text-[11px] text-muted-foreground/80">{task.variation}</p>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Quick navigation actions once project exists */}
+                        {task.projectId && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Link href={`/project/${task.projectId}/script`}>
+                              <Button size="sm" variant="outline" className="h-8 gap-1 text-xs">
+                                <LuFileText className="size-3.5" />
+                                {zh ? "脚本" : "Script"}
+                              </Button>
+                            </Link>
+                            <Link href={`/project/${task.projectId}/assets`}>
+                              <Button size="sm" variant="outline" className="h-8 gap-1 text-xs">
+                                <LuImage className="size-3.5" />
+                                {zh ? "素材" : "Assets"}
+                              </Button>
+                            </Link>
+                            {autoCompose && task.status === "done" && (
+                              <Link href={`/project/${task.projectId}/export`}>
+                                <Button size="sm" className="h-8 gap-1 text-xs brand-gradient text-white">
+                                  <LuFilm className="size-3.5" />
+                                  {zh ? "看成片" : "Export"}
+                                </Button>
+                              </Link>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Step pills + individual progress bar */}
+                      <div className="mt-3 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          {stepLabels.map((s, idx) => {
+                            const num = idx + 1;
+                            const completed = task.status === "done" || rank > num;
+                            const active = task.status !== "done" && task.status !== "failed" && rank === num;
+                            return (
+                              <span
+                                key={s.key}
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 ${
+                                  completed
+                                    ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
+                                    : active
+                                    ? "bg-primary/12 text-primary font-medium"
+                                    : "bg-muted text-muted-foreground"
+                                }`}
+                              >
+                                {completed ? "✓" : `${num}.`} {s.label}
+                              </span>
+                            );
+                          })}
+                          {task.thinkingText && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedThinking((prev) => ({ ...prev, [task.id]: !prev[task.id] }))
+                              }
+                              className="ml-auto inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+                            >
+                              {showThinking ? <LuChevronDown className="size-3" /> : <LuChevronRight className="size-3" />}
+                              {showThinking ? (zh ? "收起思考过程" : "Hide thinking") : (zh ? "查看 AI 思考" : "View thinking")}
+                            </button>
+                          )}
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                          <div
+                            className={`h-full rounded-full transition-[width] duration-300 ${
+                              task.status === "failed"
+                                ? "bg-destructive"
+                                : task.status === "done"
+                                ? "bg-emerald-500"
+                                : "bg-primary"
+                            }`}
+                            style={{ width: `${task.percent}%` }}
+                          />
+                        </div>
+                        {showThinking && task.thinkingText && (
+                          <div className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border/60 bg-muted/40 p-2.5 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                            {task.thinkingText}
+                          </div>
+                        )}
+                        {task.error && <p className="text-xs text-destructive">⚠ {task.error}</p>}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Two-column workspace: Left = Product picker, Right = Clean concise configuration */}
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)] items-start">
+          {/* Left: Product Selection */}
+          <Card className="glass-card">
+            <CardContent className="p-5">
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold">
+                    {zh ? "1. 选择商品" : "1. Select products"}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {zh
+                      ? `已选 ${selectedProducts.size} / ${mounted ? products.length : 0} 个商品`
+                      : `${selectedProducts.size} of ${mounted ? products.length : 0} selected`}
                   </p>
-                  <div className="flex items-center gap-2">
-                    <Button size="sm" className="brand-gradient text-white" onClick={importExamples}>
-                      {t("importExamples")}
+                </div>
+                {mounted && products.length > 0 && (
+                  <Button type="button" size="sm" variant="ghost" className="text-xs" onClick={toggleSelectAll} disabled={isGenerating}>
+                    {selectedProducts.size === products.length
+                      ? (zh ? "取消全选" : "Deselect all")
+                      : (zh ? "全选" : "Select all")}
+                  </Button>
+                )}
+              </div>
+
+              {!mounted ? (
+                <div className="py-12 text-center text-sm text-muted-foreground">{zh ? "加载商品库…" : "Loading library…"}</div>
+              ) : products.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/70 py-12 px-6 text-center">
+                  <LuPackage className="mb-3 size-8 text-muted-foreground/50" />
+                  <p className="text-sm font-medium">{zh ? "商品库还没有商品" : "No products in your library yet"}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {zh ? "先添加商品或导入 3 个示例商品体验批量生成" : "Add products or import 3 sample items to try batch generation"}
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <Button type="button" size="sm" className="brand-gradient text-white" onClick={importExamples}>
+                      <LuSparkles className="mr-1.5 size-3.5" />
+                      {zh ? "导入示例商品" : "Import examples"}
                     </Button>
                     <Link href="/products">
-                      <Button variant="outline" size="sm">
-                        {t("goToProducts")}
-                      </Button>
+                      <Button size="sm" variant="outline">{zh ? "前往商品库" : "Open library"}</Button>
                     </Link>
                   </div>
                 </div>
               ) : (
-                /* Product list (multi-select) */
-                <div className="space-y-2">
+                <div className="grid gap-2.5 sm:grid-cols-2">
                   {products.map((product) => {
-                    const isSelected = selectedProducts.has(product.id);
+                    const checked = selectedProducts.has(product.id);
                     return (
                       <button
                         key={product.id}
-                        onClick={() => !isGenerating && toggleProduct(product.id)}
+                        type="button"
                         disabled={isGenerating}
-                        className={`w-full flex items-center gap-3 p-3 rounded-lg border text-left transition-all ${
-                          isSelected
-                            ? "border-primary bg-primary/10"
-                            : "border-border/50 bg-muted/20 hover:border-primary/40"
-                        } ${isGenerating ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
+                        onClick={() => toggleProduct(product.id)}
+                        className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-all ${
+                          checked
+                            ? "border-primary bg-primary/5 shadow-xs"
+                            : "border-border/60 bg-background/50 hover:border-border hover:bg-muted/30"
+                        } disabled:opacity-60`}
                       >
-                        {/* Checkbox */}
                         <div
-                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-all ${
-                            isSelected
-                              ? "brand-gradient border-transparent"
-                              : "border-border/80 bg-muted/30"
+                          className={`flex size-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                            checked ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background"
                           }`}
                         >
-                          {isSelected && <LuCheck className="w-3 h-3 text-white" />}
+                          {checked && <LuCheck className="size-3.5" />}
                         </div>
-                        {/* Product image placeholder */}
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted/30 border border-border/30">
-                          <LuPackage className="w-5 h-5 text-muted-foreground" />
-                        </div>
-                        {/* Product info */}
-                        <div className="min-w-0 flex-1">
-                          <span className="text-sm font-medium block truncate">
-                            {product.name}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {categoryLabelKeys[product.category] ? t(categoryLabelKeys[product.category]) : product.category}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Step 2: Unified configuration */}
-          <Card className="glass-card">
-            <CardContent className="p-5 space-y-5">
-              <Label className="text-sm font-medium block">{t("step2Label")}</Label>
-
-              {/* Video mode */}
-              <div>
-                <Label className="text-xs text-muted-foreground mb-2.5 block">{t("videoModeLabel")}</Label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {videoModeOptions.map((opt) => {
-                    const Icon = opt.icon;
-                    return (
-                      <button
-                        key={opt.value}
-                        onClick={() => !isGenerating && setVideoMode(opt.value)}
-                        disabled={isGenerating}
-                        className={`relative flex flex-col items-center gap-1.5 p-3 rounded-lg border text-center transition-all ${
-                          videoMode === opt.value
-                            ? "border-primary bg-primary/10"
-                            : "border-border/50 bg-muted/20 hover:border-primary/40"
-                        } ${isGenerating ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
-                      >
-                        <Icon
-                          className={`w-5 h-5 ${
-                            videoMode === opt.value ? "text-primary" : "text-muted-foreground"
-                          }`}
-                        />
-                        <span
-                          className={`text-xs font-medium ${
-                            videoMode === opt.value ? "text-primary" : "text-foreground"
-                          }`}
-                        >
-                          {t(opt.labelKey)}
-                        </span>
-                        {videoMode === opt.value && (
-                          <div className="absolute top-1.5 right-1.5">
-                            <div className="h-1.5 w-1.5 rounded-full brand-gradient" />
+                        {product.images?.[0] ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={product.images[0]}
+                            alt=""
+                            className="size-11 shrink-0 rounded-lg border border-border/50 object-cover"
+                          />
+                        ) : (
+                          <div className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                            <LuPackage className="size-4" />
                           </div>
                         )}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium">{product.name}</p>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {product.description || (zh ? "暂无卖点描述" : "No description")}
+                          </p>
+                        </div>
                       </button>
                     );
                   })}
                 </div>
-                {/* Honest expectation for "live presenter": this tool does not render digital humans — relies on user-provided footage or AI mid/long-shot figures */}
-                {videoMode === "live_presenter" && (
-                  <p className="mt-2 text-[11px] leading-relaxed text-amber-400/90">{t("livePresenterHint")}</p>
-                )}
-              </div>
-
-              {/* Script style */}
-              <div>
-                <Label className="text-xs text-muted-foreground mb-2.5 block">{t("scriptStyleLabel")}</Label>
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                  {scriptStyleOptions.map((opt) => (
-                    <button
-                      key={opt.value}
-                      onClick={() => !isGenerating && setScriptStyle(opt.value)}
-                      disabled={isGenerating}
-                      className={`relative flex items-center justify-center h-9 rounded-lg border text-xs font-medium transition-all ${
-                        scriptStyle === opt.value
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40 hover:text-foreground"
-                      } ${isGenerating ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
-                    >
-                      {t(opt.labelKey)}
-                      {scriptStyle === opt.value && (
-                        <div className="absolute -top-px -right-px h-3 w-3 flex items-center justify-center">
-                          <div className="h-1.5 w-1.5 rounded-full brand-gradient" />
-                        </div>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Target duration */}
-              <div>
-                <Label className="text-xs text-muted-foreground mb-2.5 block">{t("durationLabel")}</Label>
-                <div className="grid grid-cols-3 gap-2">
-                  {durationOptions.map((opt) => (
-                    <button
-                      key={opt.value}
-                      onClick={() => !isGenerating && setDuration(opt.value)}
-                      disabled={isGenerating}
-                      className={`relative flex items-center justify-center h-9 rounded-lg border text-sm font-medium transition-all ${
-                        duration === opt.value
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40 hover:text-foreground"
-                      } ${isGenerating ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
-                    >
-                      {opt.label}
-                      {duration === opt.value && (
-                        <div className="absolute -top-px -right-px h-3 w-3 flex items-center justify-center">
-                          <div className="h-1.5 w-1.5 rounded-full brand-gradient" />
-                        </div>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              )}
             </CardContent>
           </Card>
 
-          {/* Batch task list (shown during generation) */}
-          {batchTasks.length > 0 && (
-            <Card className="glass-card">
-              <CardContent className="p-5">
-                <div className="flex items-center justify-between mb-4">
-                  <Label className="text-sm font-medium">{t("progressLabel")}</Label>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">
-                      {t("progressDone", { done: doneCount, total: batchTasks.length })}
-                    </span>
-                    {/* abort settles the job as cancelled — progress already persisted item by item */}
-                    {isGenerating && (
-                      <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={handleAbortBatch}>
-                        {t("abortBatch")}
-                      </Button>
-                    )}
-                  </div>
-                </div>
+          {/* Right: Concise Batch Config + Primary CTA */}
+          <Card className="glass-card lg:sticky lg:top-6">
+            <CardContent className="p-5 space-y-5">
+              <div>
+                <h2 className="text-sm font-semibold">{zh ? "2. 出片设置" : "2. Batch settings"}</h2>
+                <p className="text-xs text-muted-foreground">
+                  {zh ? "先批量生成脚本可控性更高，也可以勾选自动合成。" : "Generate scripts first for control, or enable auto-render."}
+                </p>
+              </div>
 
-                {/* Progress bar */}
-                <div className="h-1.5 bg-muted/30 rounded-full overflow-hidden mb-4">
-                  <div
-                    className="h-full brand-gradient transition-all duration-500 rounded-full"
-                    style={{
-                      width: `${batchTasks.length > 0 ? (doneCount / batchTasks.length) * 100 : 0}%`,
-                    }}
-                  />
-                </div>
-
-                {/* Task list */}
-                <div className="space-y-2">
-                  {batchTasks.map((task) => (
-                    <div
-                      key={task.id}
-                      className="flex items-center justify-between p-3 rounded-lg bg-muted/20 border border-border/30"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-8 h-8 rounded bg-muted/30 flex items-center justify-center shrink-0">
-                          <LuPackage className="w-4 h-4 text-muted-foreground" />
-                        </div>
-                        <div className="min-w-0">
-                          <span className="text-sm block truncate">{task.productName}</span>
-                          {task.variation && (
-                            <span className="text-[11px] text-muted-foreground block truncate">{task.variation}</span>
-                          )}
-                          {task.status === "failed" && task.error && (
-                            <span className="text-xs text-red-400">{task.error}</span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {task.status === "done" && task.projectId && (
-                          <Link href={`/project/${task.projectId}/${autoCompose ? "export" : "script"}`}>
-                            <Button variant="outline" size="sm" className="text-xs h-7">{autoCompose ? t("taskViewVideo") : t("taskView")}</Button>
-                          </Link>
-                        )}
-                        <Badge className={statusColors[task.status]}>
-                          {task.status === "generating" && (
-                            <LuLoader className="w-3 h-3 mr-1 animate-spin" />
-                          )}
-                          {task.status === "done" && (
-                            <LuCheck className="w-3 h-3 mr-1" />
-                          )}
-                          {t(statusLabelKeys[task.status])}
-                        </Badge>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Completion notice */}
-                {isComplete && (
-                  <div className="mt-4 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-center">
-                    <p className="text-sm text-emerald-400 font-medium">
-                      {t("completeMsg", { count: doneCount })}
-                    </p>
-                  </div>
-                )}
-                {/* template self-check verdict (structure fingerprints across the fresh batch) */}
-                {isComplete && homogeneity && (
-                  <div
-                    className={`mt-2 p-3 rounded-lg border text-center text-sm ${
-                      homogeneity.verdict === "ok"
-                        ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
-                        : homogeneity.verdict === "warn"
-                          ? "bg-amber-500/10 border-amber-500/20 text-amber-400"
-                          : "bg-red-500/10 border-red-500/20 text-red-400"
+              {/* Execution depth */}
+              <div className="space-y-2">
+                <span className="text-xs font-medium text-muted-foreground">{zh ? "生成方式" : "Output mode"}</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => setAutoCompose(false)}
+                    className={`rounded-xl border p-3 text-left transition-all ${
+                      !autoCompose ? "border-primary bg-primary/5" : "border-border/60 hover:bg-muted/30"
                     }`}
                   >
-                    {locale === "en" ? homogeneity.message.en : homogeneity.message.zh}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
+                    <p className="text-xs font-semibold">{zh ? "批量生成脚本" : "Scripts only"}</p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {zh ? "速度快，逐条进素材页 AI 出图" : "Fast — review & generate visuals per project"}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => setAutoCompose(true)}
+                    className={`rounded-xl border p-3 text-left transition-all ${
+                      autoCompose ? "border-primary bg-primary/5" : "border-border/60 hover:bg-muted/30"
+                    }`}
+                  >
+                    <p className="text-xs font-semibold">{zh ? "脚本 + 合成成片" : "Script + render"}</p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {zh ? "基于商品图直接合成初版成片" : "Auto-render MP4 right after scripts"}
+                    </p>
+                  </button>
+                </div>
+              </div>
 
-          {/* Bottom action bar */}
-          <div className="pt-2 pb-10">
-            {configError && (
-              <p className="text-sm text-destructive text-center mb-3">
-                {configError}
-                <Link href="/settings?tab=llm" className="underline underline-offset-2 ml-1.5 hover:text-foreground">
-                  {t("errorNoLlmCta")}
-                </Link>
-              </p>
-            )}
-            {/* Auto-render toggle: upgrades batch from "script only" to "one-click full video" (free path) */}
-            <label className="flex items-center justify-center gap-2 mb-3 text-sm text-muted-foreground cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={autoCompose}
-                onChange={(e) => setAutoCompose(e.target.checked)}
-                disabled={isGenerating}
-                className="w-4 h-4 accent-violet-500"
-              />
-              {t("autoComposeLabel")}
-            </label>
-            {autoCompose && (
-              <label className="flex items-center justify-center gap-2 mb-3 text-sm text-muted-foreground cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={productCard}
-                  onChange={(e) => setProductCard(e.target.checked)}
-                  disabled={isGenerating}
-                  className="w-4 h-4 accent-violet-500"
-                />
-                {t("productCardLabel")}
-              </label>
-            )}
-            {/* anti-homogenization rotation: each item gets a different hook/style/voice/BGM/caption mix */}
-            <label className="flex items-center justify-center gap-2 mb-3 text-sm text-muted-foreground cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={antiHomogeneity}
-                onChange={(e) => setAntiHomogeneity(e.target.checked)}
-                disabled={isGenerating}
-                className="w-4 h-4 accent-violet-500"
-              />
-              {t("variationLabel")}
-            </label>
-            <Button
-              onClick={handleStartBatch}
-              disabled={selectedProducts.size === 0 || isGenerating}
-              className="w-full h-12 brand-gradient text-white font-semibold text-base shadow-lg hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {isGenerating ? (
-                <>
-                  <LuLoader className="w-5 h-5 mr-2 animate-spin" />
-                  {t("ctaGenerating")}
-                </>
-              ) : isComplete ? (
-                <>
-                  <LuCheck className="w-5 h-5 mr-2" />
-                  {t("ctaAgain")}
-                </>
-              ) : (
-                <>
-                  <LuZap className="w-5 h-5 mr-2" />
-                  {t("ctaStart")}
-                </>
-              )}
-            </Button>
-            {!isGenerating && !isComplete && (
-              <p className="text-xs text-muted-foreground text-center mt-3">
-                {selectedProducts.size > 0
-                  ? t("hintWillGenerate", { count: selectedProducts.size })
-                  : t("hintSelectAtLeastOne")}
-              </p>
-            )}
-          </div>
+              {/* Video mode & Style selects (clean compact rows instead of 15 cluttered pills) */}
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
+                  <span>{zh ? "视频形式" : "Video mode"}</span>
+                  <select
+                    disabled={isGenerating}
+                    value={videoMode}
+                    onChange={(e) => setVideoMode(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm text-foreground"
+                  >
+                    {VIDEO_MODE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {zh ? opt.zh : opt.en}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
+                  <span>{zh ? "脚本风格" : "Script style"}</span>
+                  <select
+                    disabled={isGenerating}
+                    value={scriptStyle}
+                    onChange={(e) => setScriptStyle(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm text-foreground"
+                  >
+                    {STYLE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {zh ? opt.zh : opt.en}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {/* Duration */}
+              <div className="space-y-1.5">
+                <span className="text-xs font-medium text-muted-foreground">{zh ? "目标时长" : "Duration"}</span>
+                <div className="grid grid-cols-2 gap-2">
+                  {DURATION_OPTIONS.map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={() => setDuration(sec)}
+                      className={`h-9 rounded-lg border text-xs font-medium transition-all ${
+                        duration === sec
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border/60 text-muted-foreground hover:bg-muted/40"
+                      }`}
+                    >
+                      {sec}s {sec === "15" ? (zh ? "· 推荐" : "· Recommended") : ""}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Clean toggles (no TTS leftovers) */}
+              <div className="space-y-2.5 border-t border-border/60 pt-3">
+                <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={antiHomogeneity}
+                    disabled={isGenerating}
+                    onChange={(e) => setAntiHomogeneity(e.target.checked)}
+                    className="mt-0.5 size-4 accent-primary"
+                  />
+                  <span>
+                    <span className="font-medium text-foreground">{zh ? "防同质化变体" : "Anti-homogeneity rotation"}</span>
+                    <span className="block text-[11px] text-muted-foreground">
+                      {zh ? "每条自动切换开头钩子、风格与字幕样式，避免批量撞车" : "Vary hooks, styles, and captions across items"}
+                    </span>
+                  </span>
+                </label>
+                {autoCompose && (
+                  <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={productCard}
+                      disabled={isGenerating}
+                      onChange={(e) => setProductCard(e.target.checked)}
+                      className="mt-0.5 size-4 accent-primary"
+                    />
+                    <span>
+                      <span className="font-medium text-foreground">{zh ? "左下角叠加商品卡贴片" : "Overlay product card"}</span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        {zh ? "合成时在左下角展示商品缩略图与名称" : "Show product thumbnail and name in the corner"}
+                      </span>
+                    </span>
+                  </label>
+                )}
+              </div>
+
+              {configError && <p className="text-xs text-destructive">{configError}</p>}
+
+              <Button
+                type="button"
+                disabled={selectedProducts.size === 0 || isGenerating}
+                onClick={() => void handleStartBatch()}
+                className="h-11 w-full gap-2 text-sm font-semibold brand-gradient text-white"
+              >
+                {isGenerating ? (
+                  <>
+                    <LuLoaderCircle className="size-4 animate-spin" />
+                    {zh ? `正在批量生成 (${doneCount}/${batchTasks.length})…` : `Generating (${doneCount}/${batchTasks.length})…`}
+                  </>
+                ) : (
+                  <>
+                    <LuZap className="size-4" />
+                    {selectedProducts.size > 0
+                      ? zh
+                        ? `开始批量生成（${selectedProducts.size} 个商品）`
+                        : `Start batch (${selectedProducts.size})`
+                      : zh
+                      ? "请先在左侧勾选商品"
+                      : "Select products first"}
+                  </>
+                )}
+              </Button>
+            </CardContent>
+          </Card>
         </div>
       </main>
     </div>

@@ -49,7 +49,6 @@ const NAV_SECTIONS: { labelKey: string; items: NavItem[] }[] = [
     items: [
       { key: "navHome", href: "/start", icon: "spark" },
       { key: "navNew", href: "/project/new", icon: "plus", proOnly: true },
-      { key: "navClone", href: "/project/clone", icon: "film" },
       { key: "navMediaLab", href: "/media-lab", icon: "scan", proOnly: true },
       { key: "navBatch", href: "/batch", icon: "layers", proOnly: true },
     ],

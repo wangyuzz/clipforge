@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useDraftStore } from "@/lib/stores/draft-store";
+import { useProductLibraryStore } from "@/lib/stores/product-library-store";
 import Link from "next/link";
 import {
   LuCheck,
@@ -8,7 +11,10 @@ import {
   LuFileVideo,
   LuImage,
   LuLoaderCircle,
-  LuSave,
+  LuArrowUpRight,
+  LuChevronDown,
+  LuRotateCcw,
+  LuX,
   LuScanSearch,
   LuUpload,
 } from "react-icons/lu";
@@ -32,11 +38,283 @@ interface AnalysisResponse extends MediaAnalysisResult {
   };
 }
 
-interface ProjectOption { id: string; name: string }
+const imageTypes = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp"];
+const mediaTypes = [...imageTypes.slice(0, 3), "video/mp4", "video/webm", "video/quicktime"];
+const field = "mt-1.5 block w-full min-w-0 rounded-xl border border-border/70 bg-background px-3 py-2.5 text-sm font-normal outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 motion-safe:transition-colors";
+const action = "h-auto min-h-11 whitespace-normal rounded-xl px-3 py-2 motion-safe:hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:active:translate-y-0";
+
+// React 19 releases the object URL when the preview changes or unmounts.
+function previewRef(source: File | string) {
+  return (node: HTMLImageElement | HTMLVideoElement | null) => {
+    if (!node) return;
+    if (typeof source === "string") {
+      node.src = source;
+      return;
+    }
+    const url = URL.createObjectURL(source);
+    node.src = url;
+    return () => URL.revokeObjectURL(url);
+  };
+}
+
+function styleBrief(result: AnalysisResponse, prompt: string, en: boolean) {
+  const { lighting, palette, composition, camera } = result.visualStyle;
+  const { motion, negativePrompt } = result;
+  const reference = [
+    en ? "Adapt the reference style to the supplied product. Keep its appearance and claims accurate." : "将参考风格用于当前商品，保持商品外观和卖点真实。",
+    [lighting, palette, composition, camera].map(value => value.slice(0, 120)).join(" · "),
+    motion && [motion.pacing, motion.sceneRhythm, motion.cameraMoves.join(" · ")].map(value => value.slice(0, 100)).join(" · "),
+    negativePrompt && (en ? "Avoid: " : "避免：") + negativePrompt.slice(0, 300),
+  ].filter(Boolean).join("\n");
+  return reference + "\n" + prompt.slice(0, 1999 - reference.length);
+}
+
+async function checkedFetch(url: string, init: RequestInit, fallback: string) {
+  const response = await fetch(url, init);
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(typeof data?.error === "string" ? data.error : fallback);
+  }
+  return response;
+}
+
+function ActionStudio({ result, generating, setGenerating, configured }: {
+  result: AnalysisResponse;
+  generating: boolean;
+  setGenerating: (busy: boolean) => void;
+  configured: boolean;
+}) {
+  const router = useRouter();
+  const locale = useLocale();
+  const en = locale === "en";
+  const t = useT("mediaLab");
+  const llm = useSettingsStore(state => state.llm);
+  const products = useProductLibraryStore(state => state.products);
+  const [editablePrompt, setEditablePrompt] = useState(result.reusablePrompt);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [open, setOpen] = useState(false);
+  const [productId, setProductId] = useState("");
+  const [productName, setProductName] = useState("");
+  const [sellingPoints, setSellingPoints] = useState("");
+  const [images, setImages] = useState<(string | File)[]>([]);
+  const thumbnails = useMemo(() => images.map(previewRef), [images]);
+  const [error, setError] = useState("");
+  const [stage, setStage] = useState(0);
+  const [thinkingText, setThinkingText] = useState("");
+  const [writtenChars, setWrittenChars] = useState(0);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const project = useRef<string | null>(null);
+  const targetDuration = Math.max(15, Math.min(30, Math.round(result.metadata.duration || 15)));
+  const steps = [
+    { id: "prepare", label: en ? "Prepare images" : "准备商品图" },
+    { id: "analyze", label: en ? "Analyze product" : "分析商品" },
+    { id: "write", label: en ? "Write script" : "撰写脚本" },
+    { id: "save", label: en ? "Save" : "保存" },
+  ];
+
+  function selectProduct(id: string) {
+    const item = products.find(product => product.id === id);
+    setProductId(id);
+    setProductName(item?.name ?? "");
+    setSellingPoints(item?.description ?? "");
+    setImages(item?.images.slice(0, 5) ?? []);
+    setError("");
+  }
+
+  function addImages(files: File[]) {
+    if (images.length + files.length > 5) {
+      setError(en ? "Choose up to five images in total." : "最多可添加 5 张商品图。");
+    } else if (files.some(file => !imageTypes.includes(file.type) || file.size > 20 * 1024 * 1024)) {
+      setError(en ? "Use JPG, PNG, WebP, GIF or BMP up to 20 MB each." : "请选择 JPG、PNG、WebP、GIF 或 BMP，每张不超过 20 MB。");
+    } else {
+      setImages([...images, ...files]);
+      setError("");
+    }
+  }
+
+  async function generate() {
+    if (generating || !configured || !productName.trim() || !images.length) return;
+    setGenerating(true);
+    setError("");
+    setStage(0);
+    setThinkingText("");
+    setWrittenChars(0);
+    const headers = { "Content-Type": "application/json", "Accept-Language": locale };
+    const uploadError = en ? "Could not load product images. Replace them and retry." : "商品图加载失败，请更换后重试。";
+    const failed = en ? "Could not generate the script. Please retry." : "生成脚本失败，请重试。";
+    const product = {
+      name: productName.trim(),
+      productName: productName.trim(),
+      productCategory: products.find(item => item.id === productId)?.category ?? "other",
+      productDescription: sellingPoints.trim(),
+    };
+    try {
+      const sources = await Promise.all(images.map(async (image, index) => {
+        if (typeof image !== "string" || image.startsWith("/api/files/")) return image;
+        const blob = await (await checkedFetch(image, {}, uploadError)).blob();
+        if (!imageTypes.includes(blob.type)) throw new Error(uploadError);
+        return new File([blob], `product-${index}.${blob.type.split("/")[1]}`, { type: blob.type });
+      }));
+      // Reuse the unfinished project if an upload or script request is retried.
+      if (!project.current) {
+        const response = await checkedFetch("/api/project", {
+          method: "POST", headers, body: JSON.stringify({ ...product, productImages: [] }),
+        }, en ? "Could not create the project." : "创建项目失败。");
+        const { id } = await response.json();
+        if (typeof id !== "string" || !id) throw new Error(failed);
+        project.current = id;
+      }
+      const projectId = project.current;
+      const files = sources.filter((image): image is File => typeof image !== "string");
+      const uploaded: string[] = [];
+      if (files.length) {
+        const body = new FormData();
+        body.append("projectId", projectId);
+        files.forEach(file => body.append("files", file));
+        const response = await checkedFetch("/api/upload", {
+          method: "POST", headers: { "Accept-Language": locale }, body,
+        }, uploadError);
+        const { paths } = await response.json();
+        if (!Array.isArray(paths) || paths.length !== files.length || !paths.every(path => typeof path === "string")) {
+          throw new Error(uploadError);
+        }
+        uploaded.push(...paths);
+      }
+      let index = 0;
+      const productImages = sources.map(source => typeof source === "string" ? source : uploaded[index++]);
+      setImages(productImages);
+      await checkedFetch(`/api/project/${projectId}`, {
+        method: "PATCH", headers, body: JSON.stringify({ ...product, productImages }),
+      }, uploadError);
+      setStage(1);
+      const stream = await fetch("/api/llm/script", {
+        method: "POST", headers,
+        body: JSON.stringify({
+          projectId, stream: true, productName: product.productName, productDescription: product.productDescription,
+          category: product.productCategory, targetDuration, styleType: "auto", videoMode: "product_closeup",
+          productImages, llmConfig: llm, customRequirements: styleBrief(result, editablePrompt, en),
+        }),
+      });
+      await readSseJsonStream(stream, event => {
+        if (event.type === "status") {
+          if (event.stage === "saving") setStage(3);
+          else if (["thinking", "writing", "retrying"].includes(String(event.stage))) setStage(2);
+        } else if (event.type === "reasoning" && typeof event.delta === "string") {
+          const delta = event.delta;
+          setThinkingText(text => text + delta);
+        } else if (event.type === "progress" && typeof event.chars === "number") {
+          setWrittenChars(event.chars);
+        }
+      }, failed);
+      router.push(`/project/${projectId}/script`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : failed);
+      setGenerating(false);
+    }
+  }
+
+  return (
+    <>
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="reuse-prompt" className="text-sm font-semibold">{t("prompt")}</label>
+          <div className="flex gap-1">
+            <Button variant="ghost" size="sm" disabled={generating || editablePrompt === result.reusablePrompt}
+              onClick={() => { setEditablePrompt(result.reusablePrompt); setCopyState("idle"); }}>
+              <LuRotateCcw />{en ? "Reset" : "重置"}
+            </Button>
+            <Button variant="secondary" size="sm" disabled={!editablePrompt.trim()} onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(editablePrompt);
+                setCopyState("copied");
+              } catch {
+                setCopyState("failed");
+              }
+            }}>
+              {copyState === "copied" ? <LuCheck /> : <LuClipboard />}
+              {t(copyState === "copied" ? "copied" : "copy")}
+            </Button>
+          </div>
+        </div>
+        <textarea id="reuse-prompt" rows={6} className={field + " resize-y leading-6"} value={editablePrompt}
+          disabled={generating} onChange={event => { setEditablePrompt(event.target.value); setCopyState("idle"); }} />
+        {copyState === "failed" && <p role="alert" className="text-xs text-destructive">{en ? "Select the prompt and copy it manually." : "请选中提示词手动复制。"}</p>}
+        {result.negativePrompt && <p className="mt-2 text-xs leading-5 text-muted-foreground">
+          <span className="mr-2 font-medium text-foreground">{t("negativePrompt")}</span>{result.negativePrompt}
+        </p>}
+      </div>
+      <section className="rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:p-5">
+        <h3 className="mb-4 font-semibold">{en ? "Next step: Create with this style" : "下一步：直接用它创作"}</h3>
+        <div className="grid gap-2 xl:grid-cols-2">
+          <Button className={action} disabled={generating || !editablePrompt.trim()} onClick={() => {
+            useDraftStore.getState().patchStartDraft({ mode: "topic", topic: editablePrompt });
+            router.push("/start");
+          }}>
+            {en ? "Use prompt on Home" : "带入首页继续创作"}<LuArrowUpRight />
+          </Button>
+          <Button variant="outline" className={action} aria-expanded={open} aria-controls="product-drawer"
+            disabled={generating} onClick={() => setOpen(!open)}>
+            {en ? "Apply style to my product" : "套用此风格拍我的商品"}
+            <LuChevronDown className={`motion-safe:transition-transform ${open ? "rotate-180" : ""}`} />
+          </Button>
+        </div>
+        <div id="product-drawer" hidden={!open}>
+          <fieldset disabled={generating} className="mt-5 min-w-0 space-y-4 border-t border-primary/15 pt-4 text-sm font-medium">
+            {products.length > 0 && (
+              <label className="block">{en ? "Product library" : "商品库"}
+                <select value={productId} onChange={event => selectProduct(event.target.value)} className={field}>
+                  <option value="">{en ? "New product" : "上传新商品"}</option>
+                  {products.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+            )}
+            <div>
+              <p>{en ? "Product images" : "商品图"} <span className="text-xs text-muted-foreground">{images.length} / 5</span></p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {thumbnails.map((thumbnail, index) => (
+                  <div key={index} className="relative size-16 overflow-hidden rounded-xl border bg-background sm:size-20">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img ref={thumbnail} alt={en ? `Product ${index + 1}` : `商品图 ${index + 1}`} className="size-full object-contain" />
+                    <button type="button" aria-label={en ? `Remove image ${index + 1}` : `移除图片 ${index + 1}`}
+                      className="absolute top-0 right-0 grid size-7 place-items-center rounded-bl-xl bg-black/65 text-white hover:bg-black"
+                      onClick={() => { setImages(images.filter((_, i) => i !== index)); setError(""); }}>
+                      <LuX />
+                    </button>
+                  </div>
+                ))}
+                <input ref={fileInput} hidden multiple type="file" accept={imageTypes.join(",")} onChange={event => {
+                  addImages(Array.from(event.target.files ?? []));
+                  event.target.value = "";
+                }} />
+                {images.length < 5 && <Button variant="outline" className="h-16 rounded-xl border-dashed sm:h-20" onClick={() => fileInput.current?.click()}>
+                  <LuUpload />{en ? "Add images" : "添加图片"}
+                </Button>}
+              </div>
+            </div>
+            <label className="block">{en ? "Product name" : "商品名称"}
+              <input className={field} value={productName} onChange={event => setProductName(event.target.value)} />
+            </label>
+            <label className="block">{en ? "Selling points" : "商品卖点"}
+              <textarea rows={3} className={field} value={sellingPoints} onChange={event => setSellingPoints(event.target.value)}
+                placeholder={en ? "What makes this product stand out?" : "介绍商品的特点、使用场景或优势"} />
+            </label>
+            <Button className={action + " w-full"} onClick={generate}
+              disabled={generating || !configured || !productName.trim() || !images.length}>
+              <LuFileVideo />{en ? "Generate matching sales script" : "生成同款带货脚本"} · {targetDuration}s
+            </Button>
+          </fieldset>
+          {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
+          {generating && <ThinkingProgress active locale={locale} className="mt-4" steps={steps}
+            activeStepIndex={stage} stageLabel={steps[stage].label} thinkingText={thinkingText} writtenChars={writtenChars} />}
+        </div>
+      </section>
+    </>
+  );
+}
 
 function InfoCell({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-border/50 bg-background/35 p-3">
+    <div className="rounded-xl border border-border/50 bg-muted/20 p-3.5">
       <div className="mb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{label}</div>
       <p className="text-sm leading-6 text-foreground">{value || "—"}</p>
     </div>
@@ -49,7 +327,7 @@ export default function MediaLabPage() {
   const llm = useSettingsStore((state) => state.llm);
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState("");
+  const preview = useMemo(() => file ? previewRef(file) : undefined, [file]);
   const [result, setResult] = useState<AnalysisResponse | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -58,34 +336,11 @@ export default function MediaLabPage() {
   const [writtenChars, setWrittenChars] = useState(0);
   const [contactSheetUrl, setContactSheetUrl] = useState("");
   const [sheetCaption, setSheetCaption] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [projects, setProjects] = useState<ProjectOption[]>([]);
-  const [projectId, setProjectId] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [saveStatus, setSaveStatus] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const busy = loading || generating;
   const configured = Boolean(llm.baseUrl && llm.apiKey && llm.model);
   const isVideo = file?.type.startsWith("video/") ?? false;
-
-  useEffect(() => {
-    if (!file) {
-      setPreviewUrl("");
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/project").then(async (response) => response.ok ? response.json() : []).then((rows) => {
-      if (cancelled || !Array.isArray(rows)) return;
-      const options = rows.map((row) => ({ id: String(row.id), name: String(row.name || row.id) }));
-      setProjects(options);
-      setProjectId((current) => current || options[0]?.id || "");
-    }).catch(() => undefined);
-    return () => { cancelled = true; };
-  }, []);
 
   const fileMeta = useMemo(() => {
     if (!file) return "";
@@ -94,6 +349,11 @@ export default function MediaLabPage() {
   }, [file]);
 
   const chooseFile = (next: File | null) => {
+    if (busy || !next) return;
+    if (!mediaTypes.includes(next.type)) {
+      setError(t("dropHint"));
+      return;
+    }
     setFile(next);
     setResult(null);
     setError("");
@@ -102,12 +362,10 @@ export default function MediaLabPage() {
     setContactSheetUrl("");
     setSheetCaption("");
     setStageIndex(0);
-    setCopied(false);
-    setSaveStatus("");
   };
 
   const analyze = async () => {
-    if (!file || !configured || loading) return;
+    if (!file || !configured || busy) return;
     setLoading(true);
     setError("");
     setResult(null);
@@ -153,41 +411,15 @@ export default function MediaLabPage() {
         t("failed"),
       );
       const finalResult = (done.result ?? done) as AnalysisResponse;
-      if (finalResult.metadata?.contactSheetUrl && !contactSheetUrl) {
-        setContactSheetUrl(finalResult.metadata.contactSheetUrl);
+      if (finalResult.metadata?.contactSheetUrl) {
+        const url = finalResult.metadata.contactSheetUrl;
+        setContactSheetUrl(current => current || url);
       }
       setResult(finalResult);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("failed"));
     } finally {
       setLoading(false);
-    }
-  };
-
-  const copyPrompt = async () => {
-    if (!result?.reusablePrompt) return;
-    await navigator.clipboard.writeText(result.reusablePrompt);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
-  };
-
-  const saveToProject = async () => {
-    if (!result || !projectId || saving) return;
-    setSaving(true);
-    setSaveStatus("");
-    try {
-      const response = await fetch(`/api/project/${projectId}/production`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", "Accept-Language": locale },
-        body: JSON.stringify({ mediaInsight: { mediaType: result.mediaType, summary: result.summary, tags: result.subjects, reusablePrompt: result.reusablePrompt } }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || t("saveFailed"));
-      setSaveStatus(t("savedToProject"));
-    } catch (caught) {
-      setSaveStatus(caught instanceof Error ? caught.message : t("saveFailed"));
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -203,35 +435,58 @@ export default function MediaLabPage() {
       </header>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(300px,0.8fr)_minmax(0,1.2fr)]">
-        <section aria-label={t("choose")} className="space-y-4">
-          <div className="overflow-hidden rounded-2xl border border-border/60 bg-card/60 shadow-sm">
+        <section aria-label={t("choose")} className="min-w-0 space-y-4">
+          <div
+            onDragOver={event => {
+              event.preventDefault();
+              if (!busy) setDragging(true);
+            }}
+            onDragLeave={event => {
+              if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDragging(false);
+            }}
+            onDrop={event => {
+              event.preventDefault();
+              setDragging(false);
+              if (busy) return;
+              if (event.dataTransfer.files.length !== 1) {
+                setError(locale === "en" ? "Drop one image or video at a time." : "请一次拖入一张图片或一个视频。");
+                return;
+              }
+              chooseFile(event.dataTransfer.files[0]);
+            }}
+            className={`overflow-hidden rounded-2xl border bg-card/60 shadow-sm motion-safe:transition-colors ${dragging ? "border-primary ring-2 ring-primary/40" : "border-border/60 hover:border-primary/50"}`}
+          >
             <input
               ref={inputRef}
               type="file"
-              accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime"
-              onChange={(event) => chooseFile(event.target.files?.[0] ?? null)}
-              className="sr-only"
+              accept={mediaTypes.join(",")}
+              disabled={busy}
+              onChange={event => {
+                chooseFile(event.target.files?.[0] ?? null);
+                event.target.value = "";
+              }}
+              hidden
             />
-            {previewUrl ? (
+            {file ? (
               <div className="relative flex aspect-[4/3] items-center justify-center bg-black/45">
                 {isVideo ? (
-                  <video src={previewUrl} controls preload="metadata" className="h-full w-full object-contain" />
+                  <video ref={preview} controls preload="metadata" className="h-full w-full object-contain" />
                 ) : (
                   // Blob previews cannot be optimized by next/image and are revoked on replacement.
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={previewUrl} alt="" className="h-full w-full object-contain" />
+                  <img ref={preview} alt="" className="h-full w-full object-contain" />
                 )}
               </div>
             ) : (
               <button
                 type="button"
-                onClick={() => inputRef.current?.click()}
-                className="flex aspect-[4/3] w-full cursor-pointer flex-col items-center justify-center px-6 text-center outline-none transition-colors hover:bg-muted/20 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+                disabled={busy} onClick={() => inputRef.current?.click()}
+                className="flex aspect-[4/3] w-full cursor-pointer flex-col items-center justify-center px-6 text-center outline-none motion-safe:transition-colors hover:bg-muted/20 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
               >
                 <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
                   <LuUpload className="h-5 w-5" aria-hidden="true" />
                 </span>
-                <span className="font-semibold">{t("dropTitle")}</span>
+                <span className="font-semibold">{locale === "en" ? "Drop an image or video, or click to browse" : "拖入图片或视频，或点击上传"}</span>
                 <span className="mt-2 max-w-sm text-xs leading-5 text-muted-foreground">{t("dropHint")}</span>
               </button>
             )}
@@ -241,7 +496,7 @@ export default function MediaLabPage() {
                   {isVideo ? <LuFileVideo className="h-4 w-4 shrink-0" /> : <LuImage className="h-4 w-4 shrink-0" />}
                   <span className="truncate">{fileMeta}</span>
                 </div>
-                <button type="button" onClick={() => inputRef.current?.click()} className="min-h-8 shrink-0 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <button type="button" disabled={busy} onClick={() => inputRef.current?.click()} className="min-h-8 shrink-0 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
                   {t("replace")}
                 </button>
               </div>
@@ -249,14 +504,14 @@ export default function MediaLabPage() {
           </div>
 
           {!configured && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-200">
               <p>{t("needVision")}</p>
               <Link href="/settings" className="mt-2 inline-flex min-h-8 items-center font-medium underline underline-offset-4">{t("configure")}</Link>
             </div>
           )}
           {error && <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">{error}</div>}
 
-          <Button onClick={analyze} disabled={!file || !configured || loading} className="h-11 w-full brand-gradient text-white">
+          <Button onClick={analyze} disabled={!file || !configured || loading} className={action + " w-full brand-gradient text-white"}>
             {loading ? <LuLoaderCircle className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <LuScanSearch className="mr-2 h-4 w-4" aria-hidden="true" />}
             {loading ? t("analyzing") : t("analyze")}
           </Button>
@@ -284,7 +539,7 @@ export default function MediaLabPage() {
           />
         </section>
 
-        <section aria-labelledby="analysis-heading" aria-live="polite" className="min-w-0 rounded-2xl border border-border/60 bg-card/45 p-4 sm:p-6">
+        <section aria-labelledby="analysis-heading" className="min-w-0 [overflow-wrap:anywhere] rounded-2xl border border-border/60 bg-card/45 p-4 sm:p-6">
           <div className="mb-5 flex items-center justify-between gap-3">
             <h2 id="analysis-heading" className="text-lg font-semibold">{t("resultTitle")}</h2>
             {result && (
@@ -296,7 +551,7 @@ export default function MediaLabPage() {
           </div>
 
           {!result ? (
-            <div className="flex min-h-[360px] flex-col items-center justify-center rounded-xl border border-dashed border-border/60 px-8 text-center text-sm text-muted-foreground">
+            <div className="flex min-h-44 lg:min-h-[360px] flex-col items-center justify-center rounded-xl border border-dashed border-border/60 px-8 text-center text-sm text-muted-foreground">
               <LuScanSearch className="mb-4 h-8 w-8 opacity-40" aria-hidden="true" />
               {t("empty")}
             </div>
@@ -329,35 +584,11 @@ export default function MediaLabPage() {
                     <InfoCell label={t("pacing")} value={result.motion.pacing} />
                     <InfoCell label={t("sceneRhythm")} value={result.motion.sceneRhythm} />
                   </div>
-                  {result.motion.cameraMoves.length > 0 && <p className="mt-2 text-xs leading-5 text-muted-foreground"><span className="font-medium text-foreground">{t("cameraMoves")}：</span>{result.motion.cameraMoves.join(" · ")}</p>}
+                  {result.motion.cameraMoves.length > 0 && <p className="mt-2 text-xs leading-5 text-muted-foreground"><span className="font-medium text-foreground">{t("cameraMoves")}{locale === "en" ? ": " : "："}</span>{result.motion.cameraMoves.join(" · ")}</p>}
                 </div>
               )}
 
-              <div className="rounded-xl border border-primary/25 bg-primary/8 p-4">
-                <div className="mb-2 flex items-center justify-between gap-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-primary">{t("prompt")}</h3>
-                  <button type="button" onClick={copyPrompt} className="inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                    {copied ? <LuCheck className="h-3.5 w-3.5" /> : <LuClipboard className="h-3.5 w-3.5" />}
-                    {t(copied ? "copied" : "copy")}
-                  </button>
-                </div>
-                <p className="whitespace-pre-wrap text-sm leading-6">{result.reusablePrompt}</p>
-                {result.negativePrompt && <p className="mt-3 border-t border-primary/15 pt-3 text-xs leading-5 text-muted-foreground"><span className="font-medium text-foreground">{t("negativePrompt")}：</span>{result.negativePrompt}</p>}
-              </div>
-
-              <div className="rounded-xl border border-border/60 bg-background/30 p-4">
-                <label htmlFor="media-project" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("saveProject")}</label>
-                <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                  <select id="media-project" value={projectId} onChange={(event) => { setProjectId(event.target.value); setSaveStatus(""); }} className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                    {projects.length ? projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>) : <option value="">{t("noProject")}</option>}
-                  </select>
-                  <Button onClick={saveToProject} disabled={!projectId || saving} className="h-10">
-                    {saving ? <LuLoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <LuSave aria-hidden="true" />}
-                    {saving ? t("saving") : t("saveInsight")}
-                  </Button>
-                </div>
-                <div role="status" aria-live="polite" className="mt-2 min-h-5 text-xs text-primary">{saveStatus}</div>
-              </div>
+              <ActionStudio result={result} generating={generating} setGenerating={setGenerating} configured={configured} />
 
               {result.suggestedUses.length > 0 && (
                 <div>

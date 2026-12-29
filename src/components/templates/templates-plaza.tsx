@@ -81,6 +81,7 @@ export function TemplatesPlaza({ mobile, openAccess, onRemix, recentProjects, tr
   const [activeFilter, setActiveFilter] = useState<"all" | InspirationCategoryId>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [favorites, setFavorites] = useState<string[]>([]);
+  const [expandedGallery, setExpandedGallery] = useState(false);
 
   const filterBar = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -276,7 +277,29 @@ export function TemplatesPlaza({ mobile, openAccess, onRemix, recentProjects, tr
           </div>
           {deleteError && <p role="alert" className="mb-3 text-sm text-destructive">{t("deleteFailed")}</p>}
           {filteredTemplates.length ? (
-            <div className={styles.grid}>{filteredTemplates.map(renderCard)}</div>
+            <>
+              <div className={styles.grid}>
+                {(expandedGallery || searchQuery.trim() || activeFilter !== "all" || currentTab === "favorites"
+                  ? filteredTemplates
+                  : filteredTemplates.slice(0, 10)
+                ).map(renderCard)}
+              </div>
+              {!searchQuery.trim() && activeFilter === "all" && currentTab !== "favorites" && filteredTemplates.length > 10 && (
+                <div className="mt-6 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedGallery((v) => !v)}
+                    className={styles.expandButton}
+                  >
+                    {expandedGallery
+                      ? (locale === "zh" ? "收起部分模板" : "Show fewer templates")
+                      : (locale === "zh"
+                          ? `展开全部模板（还有 ${filteredTemplates.length - 10} 条）`
+                          : `Show all templates (+${filteredTemplates.length - 10})`)}
+                  </button>
+                </div>
+              )}
+            </>
           ) : (
             <div className="flex flex-col items-center py-16 text-center">
               {noFavorites ? <Heart size={26} /> : <Search size={26} />}
