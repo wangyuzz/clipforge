@@ -80,7 +80,7 @@ export async function PATCH(
           if (!p) return shot;
           const nextDuration =
             typeof p.duration === "number" && Number.isFinite(p.duration)
-              ? Math.min(15, Math.max(2, Math.round(p.duration)))
+              ? Math.min(45, Math.max(2, Math.round(p.duration)))
               : undefined;
           if (nextDuration !== undefined) durationChanged = true;
           return {

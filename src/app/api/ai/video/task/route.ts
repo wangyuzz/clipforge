@@ -2,7 +2,7 @@ import { authorize } from "@/lib/randian-session";
 import { getDb } from "@/lib/db";
 import { aiTasks } from "@/lib/db/schema";
 import { and, eq } from "drizzle-orm";
-import { attachReplicaTask, recoverReplica } from "@/lib/replicate-job";
+import { attachReplicaTask, pollReplica, recoverReplica } from "@/lib/replicate-job";
 import { NextRequest, NextResponse } from "next/server";
 import { createProvider } from "@/lib/providers";
 import { ProviderError } from "@/lib/providers/base";
@@ -61,7 +61,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(await recoverReplica(job, provider));
     }
     const replica = getDb().select().from(aiTasks).where(and(eq(aiTasks.purpose, "replicate"), eq(aiTasks.provider, providerName), eq(aiTasks.taskId, taskId))).get();
-    if (replica) return NextResponse.json(await recoverReplica(replica, provider));
+    if (replica) {
+      return NextResponse.json(
+        body.pollOnly === true || wait === false
+          ? await pollReplica(replica, provider)
+          : await recoverReplica(replica, provider)
+      );
+    }
     try {
       const status = wait && provider.waitForTask
         ? await provider.waitForTask(taskId, { interval: 5000 })

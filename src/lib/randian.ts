@@ -181,6 +181,35 @@ function sortResolutions(list: string[]): string[] {
   });
 }
 
+function expandDurationRange(min: number, max: number, step = 1): number[] {
+  const lo = Math.max(1, Math.round(min));
+  const hi = Math.min(60, Math.round(max));
+  const inc = Number.isFinite(step) && step >= 1 ? Math.round(step) : 1;
+  const out: number[] = [];
+  for (let s = lo; s <= hi; s += inc) {
+    out.push(s);
+  }
+  if (out.length === 0 && lo <= 60) out.push(lo);
+  return out;
+}
+
+export function formatDurationSummary(durations: number[]): string {
+  if (!durations.length) return "5s";
+  const sorted = Array.from(new Set(durations)).sort((a, b) => a - b);
+  if (sorted.length === 1) return `${sorted[0]}s`;
+  let contiguous = true;
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] - sorted[i - 1] !== 1) {
+      contiguous = false;
+      break;
+    }
+  }
+  if (contiguous && sorted.length >= 3) {
+    return `${sorted[0]}–${sorted[sorted.length - 1]}s`;
+  }
+  return sorted.map((d) => `${d}s`).join(" / ");
+}
+
 function parseDurationsFromCapability(
   dur?: NonNullable<RemoteModel["video_capabilities"]>["duration"],
   optList?: Array<string | number | RemoteModelOption>,
@@ -201,13 +230,9 @@ function parseDurationsFromCapability(
   }
   const min = Number(dur?.min);
   const max = Number(dur?.max);
+  const step = Number(dur?.step);
   if (picked.length === 0 && Number.isFinite(min) && Number.isFinite(max) && max >= min && max > 0) {
-    const lo = Math.max(1, Math.round(min));
-    const hi = Math.min(30, Math.round(max));
-    const presets = [4, 5, 6, 8, 10, 12, 15, 20, 30].filter((s) => s >= lo && s <= hi);
-    if (!presets.includes(lo)) presets.unshift(lo);
-    if (!presets.includes(hi)) presets.push(hi);
-    picked.push(...presets);
+    picked.push(...expandDurationRange(min, max, Number.isFinite(step) && step >= 1 ? step : 1));
   }
   const def = Number(dur?.default);
   return {
@@ -273,33 +298,91 @@ export function extractVideoSpecs(items: RemoteModel[]): Record<string, VideoMod
 export function inferFallbackVideoSpec(modelId: string): VideoModelSpec {
   const id = modelId.trim().toLowerCase();
   if (/seedance-2[.-]0-(?:mini|fast)(?:-|$|\/)/.test(id)) {
-    return { resolutions: ["480p", "720p"], defaultResolution: "720p", durations: [4, 5, 8, 10, 12, 15], defaultDuration: 5 };
+    return {
+      resolutions: ["480p", "720p"],
+      defaultResolution: "720p",
+      durations: expandDurationRange(4, 15),
+      defaultDuration: 5,
+    };
   }
-  if (/seedance-2[.-][56]/.test(id)) {
-    return { resolutions: ["480p", "720p", "1080p"], defaultResolution: "720p", durations: [4, 5, 8, 10, 12, 15], defaultDuration: 5 };
+  if (/seedance-2[.-]0(?:-|$|\/)/.test(id)) {
+    return {
+      resolutions: ["480p", "720p", "1080p", "4k"],
+      defaultResolution: "720p",
+      durations: expandDurationRange(4, 15),
+      defaultDuration: 5,
+    };
   }
-  if (/seedance/.test(id)) {
-    return { resolutions: ["480p", "720p", "1080p"], defaultResolution: "720p", durations: [4, 5, 8, 10, 12, 15], defaultDuration: 5 };
+  if (/seedance-2[.-][56].*-flash(?:-|$|\/)/.test(id)) {
+    return {
+      resolutions: ["480p", "720p"],
+      defaultResolution: "720p",
+      durations: expandDurationRange(4, 30),
+      defaultDuration: 5,
+    };
   }
-  if (/minimax-h3/.test(id)) {
+  if (/seedance-2[.-][56]/.test(id) || /seedance/.test(id)) {
+    return {
+      resolutions: ["480p", "720p", "1080p", "4k"],
+      defaultResolution: "720p",
+      durations: expandDurationRange(4, 30),
+      defaultDuration: 5,
+    };
+  }
+  if (/minimax-h\d+/.test(id) && !/image/.test(id)) {
     if (/turbo|fast|highspeed/.test(id)) {
-      return { resolutions: ["480p", "768p"], defaultResolution: "768p", durations: [4, 5, 6, 8, 10, 12, 15], defaultDuration: 6 };
+      return {
+        resolutions: ["480p", "768p"],
+        defaultResolution: "768p",
+        durations: expandDurationRange(4, 15),
+        defaultDuration: 6,
+      };
     }
-    return { resolutions: ["768p", "2k"], defaultResolution: "768p", durations: [4, 5, 6, 8, 10, 12, 15], defaultDuration: 6 };
+    return {
+      resolutions: ["768p", "2k"],
+      defaultResolution: "768p",
+      durations: expandDurationRange(4, 15),
+      defaultDuration: 6,
+    };
   }
-  if (/kling-4\.5|kling-4-5/.test(id)) {
-    return { resolutions: ["480p", "720p", "1080p"], defaultResolution: "720p", durations: [5, 10, 15], defaultDuration: 5 };
+  if (/happywan/.test(id)) {
+    return {
+      resolutions: ["480p", "720p", "1080p"],
+      defaultResolution: "720p",
+      durations: expandDurationRange(2, 45),
+      defaultDuration: 5,
+    };
   }
-  if (/kling-4\.0|kling-4-0|kling/.test(id)) {
-    return { resolutions: ["720p", "1080p"], defaultResolution: "720p", durations: [5, 10, 15], defaultDuration: 5 };
+  if (/wan\d/.test(id)) {
+    return {
+      resolutions: ["480p", "720p", "1080p"],
+      defaultResolution: "720p",
+      durations: expandDurationRange(5, 15),
+      defaultDuration: 5,
+    };
   }
-  if (/happyhorse/.test(id)) {
-    return { resolutions: ["480p", "720p", "1080p"], defaultResolution: "720p", durations: [5, 8, 10], defaultDuration: 5 };
+  if (/magi-/.test(id)) {
+    return {
+      resolutions: ["1080p"],
+      defaultResolution: "1080p",
+      durations: expandDurationRange(4, 30),
+      defaultDuration: 5,
+    };
   }
-  if (/wan3|happywan/.test(id)) {
-    return { resolutions: ["480p", "720p", "1080p"], defaultResolution: "720p", durations: [5, 8, 10, 12, 15], defaultDuration: 5 };
+  if (/kling|happyhorse|pixverse|kimi-.*video/.test(id)) {
+    return {
+      resolutions: ["720p", "1080p"],
+      defaultResolution: "720p",
+      durations: expandDurationRange(5, 10),
+      defaultDuration: 5,
+    };
   }
-  return { resolutions: ["480p", "720p", "1080p"], defaultResolution: "720p", durations: [5, 8, 10, 12, 15], defaultDuration: 10 };
+  return {
+    resolutions: ["480p", "720p", "1080p"],
+    defaultResolution: "720p",
+    durations: expandDurationRange(5, 15),
+    defaultDuration: 5,
+  };
 }
 
 export function getVideoModelSpec(

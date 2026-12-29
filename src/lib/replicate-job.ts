@@ -129,6 +129,79 @@ export async function recoverReplica(job: Job, provider: AIProvider) {
   }
 }
 
+export async function pollReplica(job: Job, provider: AIProvider) {
+  if (job.compositionId) return output(job);
+  if (job.status === "failed") throw new ProviderError(job.error || "复刻任务失败", "TASK_FAILED", job.provider);
+  if (!job.taskId) throw new Error(job.error || uncertain);
+  const db = getDb();
+  try {
+    const cached = job.resultUrls?.[0];
+    if (cached) {
+      try { return await deliver(job, cached); }
+      catch (error) {
+        if (!(error instanceof DownloadError) || ![401, 403, 404, 410].includes(error.status)) throw error;
+        db.update(aiTasks).set({ resultUrls: null }).where(unresolved(job.id)).run();
+      }
+    }
+    const state = await provider.getTaskStatus(job.taskId);
+    if (state.status === "failed" || state.status === "cancelled") {
+      throw new ProviderError(state.error || "复刻任务失败", "TASK_FAILED", job.provider);
+    }
+    if (state.status === "completed") {
+      const url = state.result && "videoUrls" in state.result ? state.result.videoUrls[0] : undefined;
+      if (!url) throw new Error("视频结果尚不可用，请恢复查询");
+      db.update(aiTasks).set({ resultUrls: [url], updatedAt: new Date() }).where(unresolved(job.id)).run();
+      return await deliver(job, url);
+    }
+    if (job.status !== "processing") {
+      db.update(aiTasks).set({ status: "processing", error: null, updatedAt: new Date() }).where(unresolved(job.id)).run();
+    }
+    return {
+      taskId: job.taskId,
+      status: state.status,
+      progress: typeof state.progress === "number" ? state.progress : undefined,
+    };
+  } catch (error) {
+    const failed = error instanceof ProviderError && error.code === "TASK_FAILED";
+    db.update(aiTasks).set({ status: failed ? "failed" : "unknown", resultUrls: null,
+      error: error instanceof Error ? error.message : String(error), updatedAt: new Date() }).where(unresolved(job.id)).run();
+    const current = replicaForProject(job.projectId!);
+    if (current?.compositionId) return output(current);
+    throw error;
+  }
+}
+
+export async function submitReplicaAsync(projectId: string, provider: AIProvider, options: VideoOptions) {
+  if (!provider.submitVideoTask) throw new Error("该平台不支持可恢复的复刻生成");
+  const db = getDb();
+  const project = db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get();
+  if (!project) throw new Error("项目不存在");
+  const job = db.insert(aiTasks).values({ projectId, purpose: "replicate", provider: provider.name,
+    model: options.modelId, prompt: options.prompt, mode: "video-to-video", taskId: "", status: "unknown" })
+    .onConflictDoNothing().returning().get();
+  if (!job) {
+    const existing = replicaForProject(projectId)!;
+    if (existing.provider !== provider.name) throw new Error("请使用原复刻任务的平台恢复");
+    if (existing.compositionId) return output(existing);
+    if (existing.status === "failed") throw new ProviderError(existing.error || "复刻任务失败", "TASK_FAILED", existing.provider);
+    if (existing.taskId) {
+      return { async: true, taskId: existing.taskId, modelId: existing.model, status: "processing", projectId };
+    }
+    throw new Error(existing.error || uncertain);
+  }
+  try {
+    const { taskId, modelId } = await provider.submitVideoTask(options);
+    if (!taskId) throw new Error(uncertain);
+    db.update(aiTasks).set({ taskId, model: modelId, status: "submitted", updatedAt: new Date() }).where(eq(aiTasks.id, job.id)).run();
+    return { async: true, taskId, modelId, status: "processing", projectId };
+  } catch (error) {
+    const rejected = error instanceof ProviderError && (error.code === "TASK_FAILED" || [400, 401, 402, 403, 404, 422].includes(error.statusCode ?? 0));
+    db.update(aiTasks).set({ status: rejected ? "failed" : "unknown", error: rejected ? error.message : uncertain, updatedAt: new Date() }).where(unresolved(job.id)).run();
+    if (rejected) throw new ProviderError(error.message, "TASK_FAILED", provider.name);
+    throw error;
+  }
+}
+
 export async function submitReplica(projectId: string, provider: AIProvider, options: VideoOptions) {
   if (!provider.submitVideoTask || !provider.waitForTask) throw new Error("该平台不支持可恢复的复刻生成");
   const db = getDb();

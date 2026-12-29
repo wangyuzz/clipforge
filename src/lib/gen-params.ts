@@ -11,7 +11,7 @@
  */
 
 export type GenAspectRatio = "9:16" | "16:9" | "1:1";
-export type GenResolution = "720p" | "1080p";
+export type GenResolution = "480p" | "720p" | "768p" | "1080p" | "1440p" | "2k" | "4k";
 export type GenMediaType = "image" | "video";
 
 /** User-defined custom model (any model id mounted on an existing platform) */
@@ -83,8 +83,13 @@ export const ASPECT_RATIO_OPTIONS: { value: GenAspectRatio; label: string }[] = 
 ];
 
 export const RESOLUTION_OPTIONS: { value: GenResolution; label: string }[] = [
-  { value: "720p", label: "720p" },
-  { value: "1080p", label: "1080p" },
+  { value: "480p", label: "480P" },
+  { value: "720p", label: "720P" },
+  { value: "768p", label: "768P" },
+  { value: "1080p", label: "1080P" },
+  { value: "1440p", label: "1440P" },
+  { value: "2k", label: "2K" },
+  { value: "4k", label: "4K" },
 ];
 
 /** Aspect ratio → image dimensions (portrait commerce mode defaults to higher resolution) */
@@ -102,8 +107,17 @@ export function imageSize(aspect: GenAspectRatio): { width: number; height: numb
 
 /** Resolution + aspect ratio → video dimensions */
 export function videoSize(resolution: GenResolution, aspect: GenAspectRatio): { width: number; height: number } {
-  const long = resolution === "1080p" ? 1920 : 1280;
-  const short = resolution === "1080p" ? 1080 : 720;
+  const shortMap: Record<GenResolution, number> = {
+    "480p": 480,
+    "720p": 720,
+    "768p": 768,
+    "1080p": 1080,
+    "1440p": 1440,
+    "2k": 1440,
+    "4k": 2160,
+  };
+  const short = shortMap[resolution] ?? 720;
+  const long = Math.round((short * 16) / 9 / 2) * 2;
   switch (aspect) {
     case "16:9":
       return { width: long, height: short };
@@ -158,6 +172,7 @@ export function buildVideoOptions(p: VideoGenParams | undefined): Record<string,
     ...(params.openaiSize?.trim() && { openaiSize: params.openaiSize.trim() }),
     width,
     height,
+    resolution: params.resolution,
     ...(duration != null && { duration }),
     ...(fps != null && { fps }),
     ...(motionStrength != null && { motionStrength }),

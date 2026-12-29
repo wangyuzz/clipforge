@@ -12,6 +12,7 @@ import {
   ORIGIN,
   catalogFor,
   extractVideoSpecs,
+  formatDurationSummary,
   formatQuotaYuan,
   getVideoModelSpec,
   pickSupportedDuration,
@@ -241,18 +242,48 @@ it("resolves per-model supported resolutions and durations from live specs and f
         duration: { selection: "enum", values: [5, 8], default: 5 },
       },
     },
+    {
+      id: "custom-range-video",
+      video_capabilities: {
+        resolutions: ["480p", "720p"],
+        defaultResolution: "720p",
+        duration: { selection: "range", min: 4, max: 10, step: 1, default: 5 },
+      },
+    },
   ]);
   const live = getVideoModelSpec("happyhorse-1.1-r2v", specs);
   expect(live.resolutions).toEqual(["480p", "720p"]);
   expect(pickSupportedResolution("1080p", live)).toBe("720p");
   expect(pickSupportedDuration(15, live)).toBe(8);
+  expect(formatDurationSummary(live.durations)).toBe("5s / 8s");
+
+  const rangeSpec = getVideoModelSpec("custom-range-video", specs);
+  expect(rangeSpec.durations).toEqual([4, 5, 6, 7, 8, 9, 10]);
+  expect(formatDurationSummary(rangeSpec.durations)).toBe("4–10s");
 
   const mini = getVideoModelSpec("doubao-seedance-2-0-mini");
   expect(mini.resolutions).toEqual(["480p", "720p"]);
+  expect(mini.durations).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
   expect(pickSupportedResolution("1080p", mini)).toBe("720p");
+  expect(pickSupportedDuration(7, mini)).toBe(7);
+
+  const sd25 = getVideoModelSpec("doubao-seedance-2-5");
+  expect(sd25.resolutions).toEqual(["480p", "720p", "1080p", "4k"]);
+  expect(sd25.durations[0]).toBe(4);
+  expect(sd25.durations[sd25.durations.length - 1]).toBe(30);
+  expect(sd25.durations).toHaveLength(27);
+
+  const sd25Flash = getVideoModelSpec("doubao-seedance-2-5-flash-s");
+  expect(sd25Flash.resolutions).toEqual(["480p", "720p"]);
+  expect(sd25Flash.durations).toHaveLength(27);
+
+  const kling = getVideoModelSpec("kling-4.0");
+  expect(kling.resolutions).toEqual(["720p", "1080p"]);
+  expect(kling.durations).toEqual([5, 6, 7, 8, 9, 10]);
 
   const h3 = getVideoModelSpec("MiniMax-H3");
   expect(h3.resolutions).toEqual(["768p", "2k"]);
+  expect(h3.durations).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
   expect(pickSupportedResolution("480p", h3)).toBe("768p");
 });
 it("supports two-factor challenges without issuing a session", async () => {

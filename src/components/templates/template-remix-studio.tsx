@@ -37,6 +37,7 @@ import {
 } from "@/lib/inspiration-templates";
 import { ModelAccessDialog } from "@/components/creation-models";
 import {
+  formatDurationSummary,
   formatQuotaYuan,
   formatResolutionLabel,
   getVideoModelSpec,
@@ -69,6 +70,71 @@ function formatClock(sec: number): string {
   const m = Math.floor(s / 60);
   const rem = s % 60;
   return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function getCurrentTimestampMs(): number {
+  return Date.now();
+}
+
+async function pollRemixVideoTask(params: {
+  provider: string;
+  apiKey: string;
+  baseUrl?: string;
+  taskId: string;
+  fallbackError: string;
+  isMounted: () => boolean;
+  onProgress: (pct: number) => void;
+  onSaving: () => void;
+}): Promise<string | undefined> {
+  const pollDeadline = getCurrentTimestampMs() + 15 * 60 * 1000;
+  let transientErrors = 0;
+  while (getCurrentTimestampMs() < pollDeadline) {
+    await new Promise((r) => window.setTimeout(r, 3000));
+    if (!params.isMounted()) return undefined;
+    try {
+      const pollRes = await fetch("/api/ai/video/task", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: params.provider,
+          apiKey: params.apiKey,
+          baseUrl: params.baseUrl,
+          taskId: params.taskId,
+          wait: false,
+          pollOnly: true,
+        }),
+      });
+      const pollData = await pollRes.json().catch(() => ({}));
+      if (!pollRes.ok) {
+        if ((pollRes.status >= 400 && pollRes.status < 500) || pollData.recoverable === false) {
+          throw new Error(pollData.error || params.fallbackError);
+        }
+        transientErrors++;
+        if (transientErrors >= 8) {
+          throw new Error(pollData.error || params.fallbackError);
+        }
+        continue;
+      }
+      transientErrors = 0;
+      if (pollData.status === "failed" || pollData.status === "cancelled") {
+        throw new Error(pollData.error || params.fallbackError);
+      }
+      if (pollData.status === "completed") {
+        params.onSaving();
+        return pollData.url || pollData.videoUrls?.[0];
+      }
+      if (typeof pollData.progress === "number" && Number.isFinite(pollData.progress)) {
+        params.onProgress(Math.min(99, Math.max(0, Math.round(pollData.progress))));
+      }
+    } catch (pollErr) {
+      if (pollErr instanceof Error && pollErr.message && transientErrors === 0) {
+        throw pollErr;
+      }
+      transientErrors++;
+      if (transientErrors >= 8) throw pollErr;
+    }
+  }
+  return undefined;
 }
 
 export function TemplateRemixStudio({
@@ -149,6 +215,25 @@ export function TemplateRemixStudio({
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
+  const [genProgress, setGenProgress] = useState<{
+    stage: "preparing" | "uploading" | "submitting" | "generating" | "saving";
+    apiProgress?: number;
+    startedAt: number;
+    taskId?: string;
+  } | null>(null);
+  const [genNowMs, setGenNowMs] = useState<number>(() => Date.now());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!isGenerating) return;
+    const timer = window.setInterval(() => setGenNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [isGenerating]);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ url: string; projectId: string } | null>(
     () => useDraftStore.getState().remixDrafts[template.id]?.result ?? null,
@@ -398,10 +483,13 @@ export function TemplateRemixStudio({
       return;
     }
 
+    const startedAt = getCurrentTimestampMs();
+    setGenNowMs(startedAt);
     setIsGenerating(true);
     setError("");
     setResult(null);
-    setStatusMessage(t("stageCreateProject"));
+    setStatusMessage("");
+    setGenProgress({ stage: "preparing", startedAt });
 
     let createdProjectId: string | null = null;
     try {
@@ -429,8 +517,9 @@ export function TemplateRemixStudio({
       }
       const project = await projRes.json();
       createdProjectId = project.id;
+      refreshProjects();
 
-      setStatusMessage(t("stageUploadSlots"));
+      setGenProgress({ stage: "uploading", startedAt });
       const uploadedMap = await resolveSlotUploads(project.id);
       const finalCompiled = compileTemplatePrompt(template, uploadedMap, {
         productName: displayProduct,
@@ -448,7 +537,7 @@ export function TemplateRemixStudio({
         });
       }
 
-      setStatusMessage(t("stageGeneratingVideo", { model: activeModel.model }));
+      setGenProgress({ stage: "submitting", startedAt });
       const dims = resolutionDimensions(effectiveResolution, template.aspectRatio);
       const genRes = await fetch("/api/ai/video", {
         method: "POST",
@@ -459,6 +548,7 @@ export function TemplateRemixStudio({
           apiKey: activeModel.apiKey,
           baseUrl: activeModel.baseUrl,
           purpose: "replicate",
+          async: true,
           mode:
             finalCompiled.referenceVideoUrls.length > 0
               ? "video-to-video"
@@ -493,20 +583,50 @@ export function TemplateRemixStudio({
         throw new Error(genData.error || t("generateFailed"));
       }
 
-      const finalUrl = genData.url || genData.videoUrls?.[0];
+      let finalUrl: string | undefined = genData.url || genData.videoUrls?.[0];
+      if (!finalUrl && genData.async && typeof genData.taskId === "string" && genData.taskId) {
+        const taskId = genData.taskId;
+        setGenProgress({ stage: "generating", startedAt, taskId });
+        finalUrl = await pollRemixVideoTask({
+          provider: activeModel.provider,
+          apiKey: activeModel.apiKey,
+          baseUrl: activeModel.baseUrl,
+          taskId,
+          fallbackError: t("generateFailed"),
+          isMounted: () => mountedRef.current,
+          onProgress: (pct) => {
+            setGenProgress((prev) =>
+              prev
+                ? { ...prev, stage: "generating", apiProgress: Math.max(prev.apiProgress ?? 0, pct) }
+                : prev,
+            );
+          },
+          onSaving: () => {
+            setGenProgress((prev) => (prev ? { ...prev, stage: "saving", apiProgress: 96 } : prev));
+          },
+        });
+        if (!mountedRef.current) return;
+      }
+
       if (!finalUrl) {
         throw new Error(t("generateNoVideo"));
       }
+      if (!mountedRef.current) return;
       const nextResult = { url: finalUrl, projectId: project.id };
       setResult(nextResult);
       patchRemixDraft(template.id, { result: nextResult });
       refreshProjects();
       window.dispatchEvent(new Event("randian:refresh-quota"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("generateFailed"));
+      if (mountedRef.current) {
+        setError(err instanceof Error ? err.message : t("generateFailed"));
+      }
     } finally {
-      setIsGenerating(false);
-      setStatusMessage("");
+      if (mountedRef.current) {
+        setIsGenerating(false);
+        setGenProgress(null);
+        setStatusMessage("");
+      }
     }
   };
 
@@ -544,6 +664,38 @@ export function TemplateRemixStudio({
       setStatusMessage("");
     }
   };
+
+  const genElapsedSec = genProgress ? Math.max(0, Math.floor((genNowMs - genProgress.startedAt) / 1000)) : 0;
+  const genPct = genProgress
+    ? genProgress.stage === "preparing"
+      ? 4
+      : genProgress.stage === "uploading"
+        ? 8
+        : genProgress.stage === "submitting"
+          ? 12
+          : genProgress.stage === "saving"
+            ? 96
+            : Math.min(
+                92,
+                Math.max(
+                  genProgress.apiProgress ?? 0,
+                  Math.round(14 + 76 * (1 - Math.exp(-genElapsedSec / 38))),
+                ),
+              )
+    : 0;
+  const genStageLabel = genProgress
+    ? genProgress.stage === "preparing"
+      ? (locale === "zh" ? "准备项目中" : "Preparing project")
+      : genProgress.stage === "uploading"
+        ? (locale === "zh" ? "上传参考素材中" : "Uploading assets")
+        : genProgress.stage === "submitting"
+          ? (locale === "zh" ? "提交生成任务中" : "Submitting task")
+          : genProgress.stage === "saving"
+            ? (locale === "zh" ? "保存成片中" : "Saving video")
+            : locale === "zh"
+              ? `视频生成中 · ${activeModel?.model ?? ""}`
+              : `Generating video · ${activeModel?.model ?? ""}`
+    : "";
 
   return (
     <div className={mobile ? styles.mobileStudio : undefined}>
@@ -608,9 +760,7 @@ export function TemplateRemixStudio({
                   {modelSpec.resolutions.map(formatResolutionLabel).join(" / ")}
                   {" · "}
                   {locale === "zh" ? "时长：" : "Durations: "}
-                  {modelSpec.durations.length > 1
-                    ? `${modelSpec.durations[0]}–${modelSpec.durations[modelSpec.durations.length - 1]}s`
-                    : `${modelSpec.durations[0]}s`}
+                  {formatDurationSummary(modelSpec.durations)}
                   {" · "}
                 </>
               )}
@@ -962,12 +1112,30 @@ export function TemplateRemixStudio({
             </div>
           )}
 
-          {statusMessage && (
+          {genProgress ? (
+            <div className="mt-3 rounded-xl border border-border/80 bg-card px-4 py-3 shadow-sm">
+              <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex min-w-0 items-center gap-2 font-medium text-foreground">
+                  <Loader2 size={14} className="shrink-0 animate-spin text-[var(--studio-accent)]" />
+                  <span className="truncate">{genStageLabel}</span>
+                </span>
+                <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-muted-foreground">
+                  {genPct}% · {genElapsedSec}s
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[var(--studio-accent)] to-amber-500 transition-[width] duration-500 ease-out"
+                  style={{ width: `${genPct}%` }}
+                />
+              </div>
+            </div>
+          ) : statusMessage ? (
             <div className="mt-3 flex items-center gap-2 rounded-xl border border-border bg-muted/60 px-3.5 py-2.5 text-xs text-foreground">
               <Loader2 size={14} className="animate-spin" />
               <span>{statusMessage}</span>
             </div>
-          )}
+          ) : null}
 
           {/* Result Preview Card */}
           {result && (
@@ -1013,6 +1181,7 @@ export function TemplateRemixStudio({
             <select
               aria-label={t("resolutionLabel")}
               value={effectiveResolution}
+              disabled={isGenerating}
               onChange={(e) => {
                 const v = e.target.value as TemplateResolution;
                 setResolution(v);
@@ -1030,6 +1199,7 @@ export function TemplateRemixStudio({
             {!mobile && <select
               aria-label={t("durationLabel")}
               value={effectiveDuration}
+              disabled={isGenerating}
               onChange={(e) => {
                 const v = Number(e.target.value);
                 setDurationSec(v);
@@ -1056,7 +1226,9 @@ export function TemplateRemixStudio({
               {isGenerating ? (
                 <>
                   <Loader2 size={16} className="animate-spin" />
-                  {t("generatingBtn")}
+                  <span className="tabular-nums">
+                    {genProgress ? `${t("generatingBtn")} ${genPct}%` : t("generatingBtn")}
+                  </span>
                 </>
               ) : result && activeModel ? (
                 <>

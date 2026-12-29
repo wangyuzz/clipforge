@@ -11,8 +11,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useSettingsStore, isProviderReady } from "@/lib/stores/settings-store";
-import { getVideoModelSpec } from "@/lib/randian";
-import { mergeCustomModels, buildImageOptions, buildVideoOptions, filmVideoRequest, toEditVariant } from "@/lib/gen-params";
+import { formatResolutionLabel, getVideoModelSpec, pickSupportedDuration, pickSupportedResolution } from "@/lib/randian";
+import { mergeCustomModels, buildImageOptions, buildVideoOptions, filmVideoRequest, toEditVariant, type GenResolution } from "@/lib/gen-params";
 import type { FilmPreview } from "@/lib/storyboard-film";
 import { useCharacterStore } from "@/lib/stores/project-store";
 import type { Shot } from "@/lib/db/schema";
@@ -122,6 +122,7 @@ export default function AssetsPage() {
     customModels,
     imageParams,
     videoParams,
+    setVideoParams,
     llm,
     motionIntensity,
     setMotionIntensity,
@@ -215,15 +216,22 @@ export default function AssetsPage() {
   const [savingCameraShot, setSavingCameraShot] = useState<number | null>(null);
   const [savingDuration, setSavingDuration] = useState(false);
 
-  const shotDurationOptions = useMemo(() => {
-    const spec = getVideoModelSpec(defaultVideoModel || "", account?.videoSpecs);
-    return spec.durations.length > 0 ? spec.durations : [4, 5, 6, 8, 10, 12, 15];
-  }, [defaultVideoModel, account?.videoSpecs]);
+  const videoModelSpec = useMemo(
+    () => getVideoModelSpec(defaultVideoModel || "", account?.videoSpecs),
+    [defaultVideoModel, account?.videoSpecs],
+  );
+  const shotDurationOptions = useMemo(
+    () => (videoModelSpec.durations.length > 0 ? videoModelSpec.durations : [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]),
+    [videoModelSpec.durations],
+  );
+  const effectiveVideoResolution = pickSupportedResolution(videoParams.resolution, videoModelSpec) as GenResolution;
 
   const updateShotDurations = useCallback(
     async (shotIds: number[], durationSec: number) => {
       if (!scriptId || shotIds.length === 0 || savingDuration) return;
-      const clamped = Math.min(15, Math.max(2, Math.round(durationSec)));
+      const maxAllowed = Math.min(45, Math.max(15, ...shotDurationOptions));
+      const minAllowed = Math.max(2, Math.min(4, ...shotDurationOptions));
+      const clamped = Math.min(maxAllowed, Math.max(minAllowed, Math.round(durationSec)));
       const idSet = new Set(shotIds);
       setSavingDuration(true);
       setAssets((prev) => prev.map((a) => (idSet.has(a.shotId) ? { ...a, duration: clamped } : a)));
@@ -240,7 +248,7 @@ export default function AssetsPage() {
         setSavingDuration(false);
       }
     },
-    [id, scriptId, savingDuration],
+    [id, scriptId, savingDuration, shotDurationOptions],
   );
   // storyboard grid: one generation renders all shots in a 3x3 grid → cells become keyframes
   const [isGridGenerating, setIsGridGenerating] = useState(false);
@@ -793,12 +801,12 @@ export default function AssetsPage() {
       // per-shot duration: the composer's slot follows the script duration (voice-fitted), and the
       // composer trims overshoot from the TAIL — which would cut a chained ending. Round to the
       // model's supported range instead of always sending the global 5s default.
-      const videoOptions = buildVideoOptions(videoParams);
+      const videoOptions = buildVideoOptions({ ...videoParams, resolution: effectiveVideoResolution });
       if (projectDirection.negativePrompt) {
         videoOptions.negativePrompt = [videoOptions.negativePrompt, projectDirection.negativePrompt].filter(Boolean).join(", ");
       }
       if (asset?.duration) {
-        videoOptions.duration = Math.min(15, Math.max(4, Math.round(asset.duration)));
+        videoOptions.duration = pickSupportedDuration(Math.round(asset.duration), videoModelSpec);
       }
       if (controlPlan.audioMode === "native") {
         videoOptions.audioEnabled = true;
@@ -958,7 +966,7 @@ export default function AssetsPage() {
         });
       }
     },
-    [assets, videoModelTarget, id, scriptId, videoParams, motionIntensity, motionRealism, chainMode, projectCategory, projectCreativeIntent, projectVisualBible, visualLook, productSafe, productImages, presenterLib, presenterSheet, saveVideoAsset, reloadPendingTasks, t, locale]
+    [assets, videoModelTarget, id, scriptId, videoParams, effectiveVideoResolution, videoModelSpec, motionIntensity, motionRealism, chainMode, projectCategory, projectCreativeIntent, projectVisualBible, visualLook, productSafe, productImages, presenterLib, presenterSheet, saveVideoAsset, reloadPendingTasks, t, locale]
   );
 
   // actually generate a single asset. Returns the saved static keyframe URL (undefined on failure) so
@@ -1582,6 +1590,25 @@ export default function AssetsPage() {
                   </select>
                 </label>
               )}
+              {videoChoices.length > 0 && videoModelSpec.resolutions.length > 0 && (
+                <label className="flex items-center gap-2">
+                  <span className="shrink-0 font-medium text-muted-foreground">
+                    {locale === "zh" ? "清晰度" : "Resolution"}
+                  </span>
+                  <select
+                    value={effectiveVideoResolution}
+                    disabled={busy}
+                    onChange={(e) =>
+                      setVideoParams({ ...videoParams, resolution: e.target.value as GenResolution })
+                    }
+                    className="h-9 rounded-full border border-border/60 bg-card px-3 text-xs text-foreground shadow-sm transition-colors hover:border-foreground/25 focus:border-primary"
+                  >
+                    {videoModelSpec.resolutions.map((res) => (
+                      <option key={res} value={res}>{formatResolutionLabel(res)}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {assets.length > 0 && scriptId && (
                 <label className="flex items-center gap-2">
                   <span className="shrink-0 font-medium text-muted-foreground">
@@ -1810,7 +1837,7 @@ export default function AssetsPage() {
             provider={videoModelTarget.provider}
             supportsAudio={videoModelTarget.supportsAudio}
             duration={videoParams.duration}
-            resolution={videoParams.resolution}
+            resolution={effectiveVideoResolution}
             aspectRatio={videoParams.aspectRatio}
             chainMode={chainMode}
             audioEnabled={videoModelTarget.supportsAudio === true}

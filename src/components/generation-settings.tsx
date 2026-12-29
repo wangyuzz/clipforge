@@ -14,8 +14,15 @@ import {
 import { useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import {
-  ASPECT_RATIO_OPTIONS, RESOLUTION_OPTIONS,
+  ASPECT_RATIO_OPTIONS,
+  type GenResolution,
 } from "@/lib/gen-params";
+import {
+  formatDurationSummary,
+  formatResolutionLabel,
+  getVideoModelSpec,
+  pickSupportedResolution,
+} from "@/lib/randian";
 
 const labelOf = (opts: { value: string; label: string }[], v: string) =>
   opts.find((o) => o.value === v)?.label ?? v;
@@ -53,11 +60,21 @@ function NumberField({
 export function GenerationSettings() {
   const t = useT("generationSettings");
   const {
+    account,
+    defaultVideoModel,
     imageParams,
     videoParams,
     setImageParams,
     setVideoParams,
   } = useSettingsStore();
+
+  const videoModelSpec = getVideoModelSpec(defaultVideoModel || "", account?.videoSpecs);
+  const effectiveVideoRes = pickSupportedResolution(videoParams.resolution, videoModelSpec) as GenResolution;
+  const videoResOptions = videoModelSpec.resolutions.map((res) => ({
+    value: res,
+    label: formatResolutionLabel(res),
+  }));
+  const durationPlaceholder = formatDurationSummary(videoModelSpec.durations);
 
   const ASPECT_KEY: Record<string, string> = { "9:16": "aspect916", "16:9": "aspect169", "1:1": "aspect11" };
   const ASPECT_OPTIONS = ASPECT_RATIO_OPTIONS.map((o) => ({ value: o.value, label: t(ASPECT_KEY[o.value] ?? o.value) }));
@@ -114,16 +131,16 @@ export function GenerationSettings() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs text-muted-foreground">{t("resolution")}</Label>
-                <Select value={videoParams.resolution} onValueChange={(v) => setVideoParams({ ...videoParams, resolution: (v ?? "1080p") as typeof videoParams.resolution })}>
+                <Select value={effectiveVideoRes} onValueChange={(v) => setVideoParams({ ...videoParams, resolution: (v ?? effectiveVideoRes) as GenResolution })}>
                   <SelectTrigger className="w-full">
-                    <SelectValue>{(value: string) => labelOf(RESOLUTION_OPTIONS, value)}</SelectValue>
+                    <SelectValue>{(value: string) => labelOf(videoResOptions, value)}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    {RESOLUTION_OPTIONS.map((o) => (<SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>))}
+                    {videoResOptions.map((o) => (<SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>))}
                   </SelectContent>
                 </Select>
               </div>
-              <NumberField label={t("duration")} value={videoParams.duration} onChange={(v) => setVideoParams({ ...videoParams, duration: v })} placeholder="5" />
+              <NumberField label={t("duration")} value={videoParams.duration} onChange={(v) => setVideoParams({ ...videoParams, duration: v })} placeholder={durationPlaceholder} />
               <NumberField label={t("fps")} value={videoParams.fps} onChange={(v) => setVideoParams({ ...videoParams, fps: v })} placeholder={t("platformDefault")} />
               <NumberField label={t("motionStrength")} value={videoParams.motionStrength} onChange={(v) => setVideoParams({ ...videoParams, motionStrength: v })} step="0.1" placeholder={t("platformDefault")} />
               <NumberField label={t("seed")} value={videoParams.seed} onChange={(v) => setVideoParams({ ...videoParams, seed: v })} placeholder={t("seedPlaceholder")} />

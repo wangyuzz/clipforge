@@ -1,6 +1,6 @@
 import { authorize } from "@/lib/randian-session";
 import { writableShot, ShotConflict } from "@/lib/shot-ownership";
-import { recoverReplica, replicaForProject, submitReplica } from "@/lib/replicate-job";
+import { pollReplica, recoverReplica, replicaForProject, submitReplica, submitReplicaAsync } from "@/lib/replicate-job";
 import { NextRequest, NextResponse } from "next/server";
 import { createProvider } from "@/lib/providers";
 import { ProviderError } from "@/lib/providers/base";
@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
       const existing = replicaForProject(projectId);
       if (existing) {
         if (existing.provider !== providerName) return apiError(req, "请使用原任务平台", "Select the original provider", 409);
-        return NextResponse.json(await recoverReplica(existing, provider));
+        return NextResponse.json(body.async === true ? await pollReplica(existing, provider) : await recoverReplica(existing, provider));
       }
     }
     const owner = projectId && shotId != null ? writableShot(projectId, body.scriptId, shotId) : null;
@@ -126,7 +126,13 @@ export async function POST(req: NextRequest) {
       ...options,
     };
 
-    if (body.purpose === "replicate") return NextResponse.json(await submitReplica(projectId, provider, videoOptions));
+    if (body.purpose === "replicate") {
+      return NextResponse.json(
+        body.async === true
+          ? await submitReplicaAsync(projectId, provider, videoOptions)
+          : await submitReplica(projectId, provider, videoOptions)
+      );
+    }
     if (owner) writableShot(projectId, owner, shotId);
     // legacy single-phase path for providers without two-phase task support
     if (!provider.submitVideoTask || !provider.waitForTask) {
