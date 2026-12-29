@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { projects, scripts, assets } from "@/lib/db/schema";
+import { aiTasks, projects, scripts, assets } from "@/lib/db/schema";
 
 // A project's stored stage can predate the delivered takes. Resolve progress
 // on read, including for old desktop databases, without rewriting their data.
@@ -12,6 +12,11 @@ export function projectsWithProgress(id?: string) {
     savedShots: sql<number>`count(distinct ${assets.shotId})`,
     totalShots: sql<number>`coalesce(json_array_length(${scripts.shots}), 0)`,
     lastAsset: sql<number | null>`max(${assets.createdAt})`,
+    replicateStatus: sql<string | null>`(
+      select t.status from ai_tasks t
+      where t.project_id = ${projects.id} and t.purpose = 'replicate'
+      order by t.created_at desc limit 1
+    )`,
   }).from(projects)
     .leftJoin(scripts, eq(scripts.id, sql`(
       select s.id from scripts s where s.project_id = ${projects.id}
@@ -28,12 +33,28 @@ export function projectsWithProgress(id?: string) {
     .orderBy(desc(sql`max(coalesce(${projects.updatedAt}, 0), coalesce(max(${assets.createdAt}), 0))`))
     .all();
 
-  return rows.map(({ project, activeScriptId, savedShots, totalShots, lastAsset }) => ({
-    ...project,
-    activeScriptId, savedShots, totalShots,
-    status: savedShots > 0 && (project.status === "draft" || project.status === "scripting")
-      ? "assets" as const : project.status,
-    updatedAt: lastAsset && lastAsset * 1000 > (project.updatedAt?.getTime() ?? 0)
-      ? new Date(lastAsset * 1000) : project.updatedAt,
-  }));
+  void aiTasks;
+
+  return rows.map(({ project, activeScriptId, savedShots, totalShots, lastAsset, replicateStatus }) => {
+    let status: string =
+      savedShots > 0 && (project.status === "draft" || project.status === "scripting")
+        ? "assets"
+        : project.status;
+    if (project.status !== "done" && (project.sourceType === "clone" || replicateStatus)) {
+      if (replicateStatus === "submitted" || replicateStatus === "processing" || replicateStatus === "unknown") {
+        status = "generating";
+      } else if (replicateStatus === "failed") {
+        status = "failed";
+      }
+    }
+    return {
+      ...project,
+      activeScriptId,
+      savedShots,
+      totalShots,
+      status,
+      updatedAt: lastAsset && lastAsset * 1000 > (project.updatedAt?.getTime() ?? 0)
+        ? new Date(lastAsset * 1000) : project.updatedAt,
+    };
+  });
 }

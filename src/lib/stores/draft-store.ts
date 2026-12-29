@@ -21,6 +21,14 @@ export interface StartDraft {
   imageUrls: string[];
 }
 
+export interface RemixActiveJob {
+  taskId: string;
+  projectId: string;
+  model: string;
+  provider: string;
+  startedAt: number;
+}
+
 export interface RemixDraft {
   /** string = user-selected/uploaded URL; null = explicitly cleared; absent = template default */
   slotImages: Record<string, string | null>;
@@ -31,6 +39,7 @@ export interface RemixDraft {
   customPrompt: string;
   customRefVideoUrl?: string;
   result?: { url: string; projectId: string } | null;
+  activeJob?: RemixActiveJob | null;
   updatedAt: number;
 }
 
@@ -65,6 +74,7 @@ interface DraftState {
     },
   ) => void;
   resetRemixDraft: (templateId: string) => void;
+  clearProjectRemixRefs: (projectId: string) => void;
   setActiveRemixTemplateId: (templateId: string | null) => void;
   dismissRecentTasks: (ids: string[]) => void;
 }
@@ -133,6 +143,28 @@ export const useDraftStore = create<DraftState>()(
           const next = { ...state.remixDrafts };
           delete next[templateId];
           return { remixDrafts: next };
+        }),
+
+      clearProjectRemixRefs: (projectId) =>
+        set((state) => {
+          if (!projectId) return state;
+          let changed = false;
+          const next: Record<string, RemixDraft> = {};
+          for (const [key, draft] of Object.entries(state.remixDrafts)) {
+            const staleResult = draft.result?.projectId === projectId;
+            const staleJob = draft.activeJob?.projectId === projectId;
+            if (staleResult || staleJob) {
+              changed = true;
+              next[key] = {
+                ...draft,
+                ...(staleResult ? { result: null } : {}),
+                ...(staleJob ? { activeJob: null } : {}),
+              };
+            } else {
+              next[key] = draft;
+            }
+          }
+          return changed ? { remixDrafts: next } : state;
         }),
 
       setActiveRemixTemplateId: (templateId) =>

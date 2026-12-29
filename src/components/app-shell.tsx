@@ -24,6 +24,7 @@ import { LanguageToggle } from "@/components/language-toggle";
 import { TaskCenter } from "@/components/task-center";
 import { useLocale, useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/lib/stores/settings-store";
+import { useDraftStore } from "@/lib/stores/draft-store";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -183,6 +184,7 @@ function RecentProjects({
       const res = await fetch(`/api/project/${encodeURIComponent(id)}`, { method: "DELETE" });
       if (res.ok) {
         setConfirmId(null);
+        useDraftStore.getState().clearProjectRemixRefs(id);
         refreshProjects();
         if (pathname.startsWith(`/project/${id}/`)) {
           router.push("/");
@@ -221,10 +223,21 @@ function RecentProjects({
       >
         <Link
           aria-current={pathname.startsWith(`/project/${project.id}/`) ? "page" : undefined}
-          href={`/project/${project.id}/${stepFor(project.status)}`}
+          href={`/project/${project.id}/${stepFor(project.status, project.sourceType)}`}
         >
           <span>{project.name || project.productName || t("untitledProject")}</span>
-          <small className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+          <small
+            className={`inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums ${
+              project.status === "generating"
+                ? "font-medium text-[var(--studio-accent)]"
+                : project.status === "failed"
+                  ? "text-destructive/80"
+                  : "text-muted-foreground"
+            }`}
+          >
+            {project.status === "generating" && (
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--studio-accent)] animate-pulse" />
+            )}
             {t(stageKeyFor(project.status))}
             {project.status === "assets" && project.savedShots > 0 ? ` ${project.savedShots}/${project.totalShots}` : ""}
           </small>

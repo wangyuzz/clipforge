@@ -10,6 +10,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { narrationSettings, useSettingsStore } from "@/lib/stores/settings-store";
+import { useRecentProjects } from "@/components/recent-projects";
 import { buildPublishPack, buildAiDeclaration, type CommentKit } from "@/lib/publish-pack";
 import { readSseJsonStream } from "@/lib/sse-client";
 import { ThinkingProgress } from "@/components/thinking-progress";
@@ -76,13 +77,25 @@ function ExportVersion({ requested }: { requested: string | null }) {
   const [loading, setLoading] = useState(true);
   const player = useRef<HTMLVideoElement>(null);
   const [projectName, setProjectName] = useState("");
+  const [sourceType, setSourceType] = useState<string | null>(null);
+  const [replicaTask, setReplicaTask] = useState<{
+    taskId: string;
+    provider: string;
+    model: string;
+    status: string;
+    error?: string | null;
+    startedAt: number;
+    apiProgress?: number;
+  } | null>(null);
+  const [replicaNowMs, setReplicaNowMs] = useState<number>(() => Date.now());
   const [composition, setComposition] = useState<Composition | null>(null);
   // full output history (variant-matrix renders carry a label) — the latest-only view hid variants
   const [history, setHistory] = useState<Array<{ id: string; url: string | null; label?: string | null; createdAt?: string | number | null }>>([]);
   const [scriptInfo, setScriptInfo] = useState<ScriptInfo | null>(null);
   const [fileSize, setFileSize] = useState<string>("");
   // publish copy
-  const { llm } = useSettingsStore();
+  const { llm, providers } = useSettingsStore();
+  const { refreshProjects } = useRecentProjects();
   const [productMeta, setProductMeta] = useState<{ productName: string; category: string; description: string; shopUrl?: string; affiliateCode?: string } | null>(null);
   const [publish, setPublish] = useState<{ loading: boolean; titles: string[]; hashtags: string[]; caption: string; commentKit?: CommentKit; shopLink?: string; error?: string; template?: boolean }>({ loading: false, titles: [], hashtags: [], caption: "" });
   const [publishThinking, setPublishThinking] = useState("");
@@ -363,15 +376,17 @@ function ExportVersion({ requested }: { requested: string | null }) {
       setLoading(true);
       try {
         // list *successful* compositions (a failed retry on top must not blank this page)
-        const [compRes, projRes, scriptsRes] = await Promise.all([
+        const [compRes, projRes, scriptsRes, tasksRes] = await Promise.all([
           fetch(`/api/project/${id}/compositions`),
           fetch(`/api/project/${id}`),
           fetch(`/api/project/${id}/scripts`),
+          fetch(`/api/ai/tasks?projectId=${encodeURIComponent(id)}`),
         ]);
         if (projRes.ok) {
           const proj = await projRes.json();
           if (!cancelled) {
             setProjectName(proj.name ?? proj.productName ?? "");
+            setSourceType(typeof proj.sourceType === "string" ? proj.sourceType : null);
             setProductMeta({
               productName: proj.productName ?? proj.name ?? "",
               category: proj.productCategory ?? "",
@@ -379,6 +394,28 @@ function ExportVersion({ requested }: { requested: string | null }) {
               shopUrl: proj.shopUrl ?? undefined,
               affiliateCode: proj.affiliateCode ?? undefined,
             });
+          }
+        }
+        if (tasksRes.ok) {
+          const taskRows = await tasksRes.json().catch(() => []);
+          if (!cancelled && Array.isArray(taskRows)) {
+            const rep = taskRows.find(
+              (r: { purpose?: string | null; taskId?: string }) =>
+                r?.purpose === "replicate" && typeof r.taskId === "string" && r.taskId.length > 0,
+            );
+            if (rep && rep.status !== "completed") {
+              const createdMs = rep.createdAt ? new Date(rep.createdAt).getTime() : Date.now();
+              setReplicaTask({
+                taskId: rep.taskId,
+                provider: rep.provider || "randian",
+                model: rep.model || "",
+                status: rep.status || "processing",
+                error: rep.error ?? null,
+                startedAt: Number.isFinite(createdMs) ? createdMs : Date.now(),
+              });
+            } else {
+              setReplicaTask(null);
+            }
           }
         }
         const scriptRows = scriptsRes.ok ? await scriptsRes.json() : [];
@@ -457,8 +494,97 @@ function ExportVersion({ requested }: { requested: string | null }) {
     ? new Date(composition.createdAt).toLocaleDateString("zh-CN")
     : "";
 
+  // Auto-poll an in-flight template-remix task when the user opens a generating clone project.
+  const replicaTaskId = replicaTask?.taskId ?? "";
+  const replicaProvider = replicaTask?.provider ?? "randian";
+  const replicaStatus = replicaTask?.status ?? "";
+  const isReplicaRunning =
+    !composition?.url &&
+    Boolean(replicaTaskId) &&
+    replicaStatus !== "failed" &&
+    replicaStatus !== "completed";
+
+  useEffect(() => {
+    if (!isReplicaRunning) return;
+    const tick = window.setInterval(() => setReplicaNowMs(Date.now()), 1000);
+    return () => window.clearInterval(tick);
+  }, [isReplicaRunning]);
+
+  useEffect(() => {
+    if (!isReplicaRunning) return;
+    const apiKey = providers.randian?.apiKey;
+    const baseUrl = providers.randian?.baseUrl;
+    if (!apiKey) return;
+    let cancelled = false;
+    const pollOnce = async () => {
+      try {
+        const res = await fetch("/api/ai/video/task", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            provider: replicaProvider,
+            apiKey,
+            baseUrl,
+            taskId: replicaTaskId,
+            wait: false,
+            pollOnly: true,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!res.ok) {
+          if (res.status >= 400 && res.status < 500) {
+            setReplicaTask((prev) => (prev ? { ...prev, status: "failed", error: data.error || "生成失败" } : prev));
+            refreshProjects();
+          }
+          return;
+        }
+        if (data.status === "failed" || data.status === "cancelled") {
+          setReplicaTask((prev) => (prev ? { ...prev, status: "failed", error: data.error || "生成失败" } : prev));
+          refreshProjects();
+          return;
+        }
+        if (data.status === "completed" && data.url) {
+          const compRes = await fetch(`/api/project/${id}/compositions`);
+          if (!cancelled && compRes.ok) {
+            const compData = await compRes.json().catch(() => ({}));
+            const rows: Composition[] = Array.isArray(compData.compositions) ? compData.compositions : [];
+            if (rows[0]) {
+              setComposition(rows[0]);
+              setHistory(rows);
+              setReplicaTask(null);
+              refreshProjects();
+              window.dispatchEvent(new Event("randian:refresh-quota"));
+            }
+          }
+          return;
+        }
+        if (typeof data.progress === "number" && Number.isFinite(data.progress)) {
+          const pct = Math.min(99, Math.max(0, Math.round(data.progress)));
+          setReplicaTask((prev) =>
+            prev ? { ...prev, apiProgress: Math.max(prev.apiProgress ?? 0, pct) } : prev,
+          );
+        }
+      } catch {
+        // ignore transient network error; next interval retries
+      }
+    };
+    void pollOnce();
+    const timer = window.setInterval(() => {
+      void pollOnce();
+    }, 3500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isReplicaRunning, replicaTaskId, replicaProvider, providers.randian?.apiKey, providers.randian?.baseUrl, id, refreshProjects]);
+
+  const isDirectRemix = sourceType === "clone" && !scriptInfo;
+
   // slim context strip (shared by loading, empty and normal states); global chrome lives in AppShell
-  const headerBar = <ProjectHeader projectName={projectName || t("projectFallback")} />;
+  const headerBar = (
+    <ProjectHeader projectName={projectName || t("projectFallback")} directMode={isDirectRemix} />
+  );
 
   if (loading) {
     return (
@@ -472,8 +598,90 @@ function ExportVersion({ requested }: { requested: string | null }) {
     );
   }
 
-  // empty state: no composed video yet
+  // empty state: no composed video yet (or direct template-remix task still generating)
   if (!composition || !composition.url) {
+    if (isReplicaRunning && replicaTask) {
+      const elapsedSec = Math.max(0, Math.floor((replicaNowMs - replicaTask.startedAt) / 1000));
+      const pct = Math.min(
+        92,
+        Math.max(
+          replicaTask.apiProgress ?? 0,
+          Math.round(14 + 76 * (1 - Math.exp(-elapsedSec / 38))),
+        ),
+      );
+      return (
+        <div className="min-h-screen grid-bg">
+          {headerBar}
+          <div className="mx-auto max-w-lg flex flex-col items-center justify-center py-24 px-6 text-center">
+            <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--studio-accent)]/10 text-[var(--studio-accent)]">
+              <LuLoaderCircle className="h-7 w-7 animate-spin" />
+            </div>
+            <h2 className="text-lg font-semibold mb-1.5">
+              {locale === "zh" ? "同款带货视频生成中" : "Generating remix video"}
+            </h2>
+            <p className="text-xs text-muted-foreground mb-5">
+              {replicaTask.model
+                ? (locale === "zh" ? `模型：${replicaTask.model} · 生成完成后会自动展示成片` : `Model: ${replicaTask.model} · Video will appear automatically when ready`)
+                : (locale === "zh" ? "生成完成后会自动展示成片" : "Video will appear automatically when ready")}
+            </p>
+            <div className="w-full rounded-2xl border border-border/80 bg-card p-4 text-left shadow-sm">
+              <div className="mb-2 flex items-center justify-between text-xs">
+                <span className="font-medium text-foreground">
+                  {locale === "zh" ? "视频生成中" : "Generating video"}
+                </span>
+                <span className="font-mono font-semibold tabular-nums text-muted-foreground">
+                  {pct}% · {elapsedSec}s
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[var(--studio-accent)] to-amber-500 transition-[width] duration-500 ease-out"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+            <div className="mt-6 flex items-center gap-3">
+              <Link href="/start">
+                <Button variant="outline">{locale === "zh" ? "返回灵感模板" : "Back to templates"}</Button>
+              </Link>
+              <Link href="/projects">
+                <Button variant="ghost">{t("backToProjects")}</Button>
+              </Link>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (isDirectRemix && replicaTask?.status === "failed") {
+      return (
+        <div className="min-h-screen grid-bg">
+          {headerBar}
+          <div className="mx-auto max-w-md flex flex-col items-center justify-center py-28 px-6 text-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-destructive/10 text-destructive mb-5">
+              <LuCircleX className="w-8 h-8" />
+            </div>
+            <h2 className="text-lg font-semibold mb-2">
+              {locale === "zh" ? "同款视频生成失败" : "Remix video generation failed"}
+            </h2>
+            <p className="text-sm text-muted-foreground mb-6">
+              {replicaTask.error || (locale === "zh" ? "请返回模板页重新提交生成" : "Return to templates and try again")}
+            </p>
+            <div className="flex items-center gap-3">
+              <Link href="/start">
+                <Button className="brand-gradient text-white">
+                  {locale === "zh" ? "返回灵感模板" : "Back to templates"}
+                </Button>
+              </Link>
+              <Link href="/projects">
+                <Button variant="outline">{t("backToProjects")}</Button>
+              </Link>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="min-h-screen grid-bg">
         {headerBar}
@@ -492,8 +700,10 @@ function ExportVersion({ requested }: { requested: string | null }) {
           </p>
           </>}
           <div className="flex items-center gap-3">
-            <Link href={`/project/${id}/video`}>
-              <Button className="brand-gradient text-white">{t("goCompose")}</Button>
+            <Link href={isDirectRemix ? "/start" : `/project/${id}/video`}>
+              <Button className="brand-gradient text-white">
+                {isDirectRemix ? (locale === "zh" ? "返回灵感模板" : "Back to templates") : t("goCompose")}
+              </Button>
             </Link>
             <Link href="/projects">
               <Button variant="outline">{t("backToProjects")}</Button>
@@ -670,7 +880,8 @@ function ExportVersion({ requested }: { requested: string | null }) {
             {/* performance feedback: backfill data after publishing → learn which style sells better */}
             <PerformanceFeedback projectId={id} />
 
-            {/* A/B variants: re-render one video per subtitle style + BGM combo to compare conversion rates in ads */}
+            {/* A/B variants: re-render one video per subtitle style + BGM combo (multi-shot projects only) */}
+            {!isDirectRemix && (
             <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm">
               <CardContent className="p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -701,6 +912,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
                 )}
               </CardContent>
             </Card>
+            )}
 
             {/* release gate: aggregated pre-publish verdict (script readiness + video QC + asset licenses) */}
             <div className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 sm:p-5 shadow-sm [overflow-wrap:anywhere]">

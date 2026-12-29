@@ -213,16 +213,25 @@ export function TemplateRemixStudio({
     return Boolean(d?.productName || d?.sellingPoints || d?.customPrompt);
   });
 
-  const [isGenerating, setIsGenerating] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(
+    () => Boolean(useDraftStore.getState().remixDrafts[template.id]?.activeJob),
+  );
   const [statusMessage, setStatusMessage] = useState("");
   const [genProgress, setGenProgress] = useState<{
     stage: "preparing" | "uploading" | "submitting" | "generating" | "saving";
     apiProgress?: number;
     startedAt: number;
     taskId?: string;
-  } | null>(null);
+    model?: string;
+  } | null>(() => {
+    const job = useDraftStore.getState().remixDrafts[template.id]?.activeJob;
+    return job
+      ? { stage: "generating", startedAt: job.startedAt, taskId: job.taskId, model: job.model }
+      : null;
+  });
   const [genNowMs, setGenNowMs] = useState<number>(() => Date.now());
   const mountedRef = useRef(true);
+  const resumingTaskRef = useRef<string | null>(null);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -235,9 +244,92 @@ export function TemplateRemixStudio({
     return () => window.clearInterval(timer);
   }, [isGenerating]);
   const [error, setError] = useState("");
-  const [result, setResult] = useState<{ url: string; projectId: string } | null>(
-    () => useDraftStore.getState().remixDrafts[template.id]?.result ?? null,
-  );
+  const [result, setResult] = useState<{ url: string; projectId: string } | null>(() => {
+    const d = useDraftStore.getState().remixDrafts[template.id];
+    return d?.activeJob ? null : (d?.result ?? null);
+  });
+
+  // Verify persisted result still exists on disk (clears stale 404 cards when a project was deleted).
+  useEffect(() => {
+    if (!result?.url || isGenerating) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(result.url, { method: "HEAD" });
+        if (!cancelled && res.status === 404) {
+          setResult(null);
+          patchRemixDraft(template.id, { result: null });
+        }
+      } catch {
+        // ignore transient network glitches
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [result?.url, isGenerating, template.id, patchRemixDraft]);
+
+  // Auto-resume an in-flight remix task when returning to this template or reopening the app.
+  const persistedJob = savedDraft?.activeJob ?? null;
+  useEffect(() => {
+    if (!persistedJob) return;
+    if (resumingTaskRef.current === persistedJob.taskId) return;
+    const apiKey = providers.randian?.apiKey;
+    const baseUrl = providers.randian?.baseUrl;
+    if (!apiKey) return;
+    resumingTaskRef.current = persistedJob.taskId;
+    (async () => {
+      await Promise.resolve();
+      if (!mountedRef.current) return;
+      setIsGenerating(true);
+      setError("");
+      setResult(null);
+      setGenProgress({
+        stage: "generating",
+        startedAt: persistedJob.startedAt,
+        taskId: persistedJob.taskId,
+        model: persistedJob.model,
+      });
+      try {
+        const finalUrl = await pollRemixVideoTask({
+          provider: persistedJob.provider || "randian",
+          apiKey,
+          baseUrl,
+          taskId: persistedJob.taskId,
+          fallbackError: t("generateFailed"),
+          isMounted: () => mountedRef.current,
+          onProgress: (pct) => {
+            setGenProgress((prev) =>
+              prev
+                ? { ...prev, stage: "generating", apiProgress: Math.max(prev.apiProgress ?? 0, pct) }
+                : prev,
+            );
+          },
+          onSaving: () => {
+            setGenProgress((prev) => (prev ? { ...prev, stage: "saving", apiProgress: 96 } : prev));
+          },
+        });
+        if (!mountedRef.current) return;
+        if (!finalUrl) throw new Error(t("generateNoVideo"));
+        const nextResult = { url: finalUrl, projectId: persistedJob.projectId };
+        setResult(nextResult);
+        patchRemixDraft(template.id, { result: nextResult, activeJob: null });
+        refreshProjects();
+        window.dispatchEvent(new Event("randian:refresh-quota"));
+      } catch (err) {
+        if (!mountedRef.current) return;
+        setError(err instanceof Error ? err.message : t("generateFailed"));
+        patchRemixDraft(template.id, { activeJob: null });
+        refreshProjects();
+      } finally {
+        resumingTaskRef.current = null;
+        if (mountedRef.current) {
+          setIsGenerating(false);
+          setGenProgress(null);
+        }
+      }
+    })();
+  }, [persistedJob, providers.randian?.apiKey, providers.randian?.baseUrl, template.id, patchRemixDraft, refreshProjects, t]);
   const [uploadingRefVideo, setUploadingRefVideo] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; label: string } | null>(null);
 
@@ -489,7 +581,8 @@ export function TemplateRemixStudio({
     setError("");
     setResult(null);
     setStatusMessage("");
-    setGenProgress({ stage: "preparing", startedAt });
+    setGenProgress({ stage: "preparing", startedAt, model: activeModel.model });
+    patchRemixDraft(template.id, { result: null, activeJob: null });
 
     let createdProjectId: string | null = null;
     try {
@@ -586,7 +679,19 @@ export function TemplateRemixStudio({
       let finalUrl: string | undefined = genData.url || genData.videoUrls?.[0];
       if (!finalUrl && genData.async && typeof genData.taskId === "string" && genData.taskId) {
         const taskId = genData.taskId;
-        setGenProgress({ stage: "generating", startedAt, taskId });
+        resumingTaskRef.current = taskId;
+        patchRemixDraft(template.id, {
+          result: null,
+          activeJob: {
+            taskId,
+            projectId: project.id,
+            model: activeModel.model,
+            provider: activeModel.provider,
+            startedAt,
+          },
+        });
+        refreshProjects();
+        setGenProgress({ stage: "generating", startedAt, taskId, model: activeModel.model });
         finalUrl = await pollRemixVideoTask({
           provider: activeModel.provider,
           apiKey: activeModel.apiKey,
@@ -614,14 +719,17 @@ export function TemplateRemixStudio({
       if (!mountedRef.current) return;
       const nextResult = { url: finalUrl, projectId: project.id };
       setResult(nextResult);
-      patchRemixDraft(template.id, { result: nextResult });
+      patchRemixDraft(template.id, { result: nextResult, activeJob: null });
       refreshProjects();
       window.dispatchEvent(new Event("randian:refresh-quota"));
     } catch (err) {
       if (mountedRef.current) {
         setError(err instanceof Error ? err.message : t("generateFailed"));
+        patchRemixDraft(template.id, { activeJob: null });
+        refreshProjects();
       }
     } finally {
+      resumingTaskRef.current = null;
       if (mountedRef.current) {
         setIsGenerating(false);
         setGenProgress(null);
@@ -693,8 +801,8 @@ export function TemplateRemixStudio({
           : genProgress.stage === "saving"
             ? (locale === "zh" ? "保存成片中" : "Saving video")
             : locale === "zh"
-              ? `视频生成中 · ${activeModel?.model ?? ""}`
-              : `Generating video · ${activeModel?.model ?? ""}`
+              ? `视频生成中 · ${genProgress.model ?? activeModel?.model ?? ""}`
+              : `Generating video · ${genProgress.model ?? activeModel?.model ?? ""}`
     : "";
 
   return (

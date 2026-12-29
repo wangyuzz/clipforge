@@ -7,6 +7,7 @@ export interface RecentProject {
   name: string;
   productName: string | null;
   productImages?: string[] | null;
+  sourceType?: string | null;
   status: string;
   savedShots: number;
   totalShots: number;
@@ -19,9 +20,9 @@ export interface ProjectFolderItem {
   createdAt: string;
 }
 
-// navigate to the appropriate step based on project status
-export const stepFor = (status: string) =>
-  status === "done"
+// navigate to the appropriate step based on project status & source type
+export const stepFor = (status: string, sourceType?: string | null) =>
+  sourceType === "clone" || status === "done" || status === "generating" || status === "failed"
     ? "export"
     : status === "composing" || status === "video"
       ? "video"
@@ -33,11 +34,15 @@ export const stepFor = (status: string) =>
 export const stageKeyFor = (status: string) =>
   status === "done"
     ? "pjStageDone"
-    : status === "video" || status === "composing"
-      ? "pjStageVideo"
-      : status === "assets"
-        ? "pjStageAssets"
-        : "pjStageScript";
+    : status === "generating"
+      ? "pjStageGenerating"
+      : status === "failed"
+        ? "pjStageFailed"
+        : status === "video" || status === "composing"
+          ? "pjStageVideo"
+          : status === "assets"
+            ? "pjStageAssets"
+            : "pjStageScript";
 
 export function useProjectList() {
   const pathname = usePathname();
@@ -70,7 +75,7 @@ export function useProjectList() {
           setTotalProjects(sorted.length);
           setInProgress(
             sorted.filter((project) =>
-              ["scripting", "assets", "composing", "video"].includes(project.status),
+              ["scripting", "assets", "composing", "video", "generating"].includes(project.status),
             ).length,
           );
           setRecent(sorted.slice(0, 30));

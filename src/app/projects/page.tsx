@@ -1,6 +1,7 @@
 "use client";
 
 import { stepFor, useRecentProjects } from "@/components/recent-projects";
+import { useDraftStore } from "@/lib/stores/draft-store";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
@@ -16,6 +17,7 @@ interface ProjectRow {
   name: string;
   productName: string | null;
   productImages?: string[] | null;
+  sourceType?: string | null;
   status: string;
   savedShots: number;
   totalShots: number;
@@ -149,6 +151,7 @@ export default function ProjectsPage() {
     try {
       const res = await fetch(`/api/project/${p.id}`, { method: "DELETE" });
       if (!res.ok) throw new Error(String(res.status));
+      useDraftStore.getState().clearProjectRemixRefs(p.id);
       refreshProjects();
       setRows((prev) => prev.filter((r) => r.id !== p.id));
       setWorks((prev) => prev.filter((w) => w.projectId !== p.id));
@@ -397,7 +400,7 @@ export default function ProjectsPage() {
               return (
                 <Card key={p.id} className="group h-full overflow-hidden rounded-2xl bg-card py-0 border-border/70 shadow-sm transition-[translate,box-shadow] duration-200 motion-safe:hover:-translate-y-1 hover:shadow-lg">
                   <CardContent className="p-0">
-                    <Link href={`/project/${p.id}/${stepFor(p.status)}`} className="block">
+                    <Link href={`/project/${p.id}/${stepFor(p.status, p.sourceType)}`} className="block">
                       {/* poster: latest render's first frame, falling back to the product photo */}
                       <div className="relative aspect-video overflow-hidden bg-secondary">
                         {poster ? (
@@ -412,7 +415,11 @@ export default function ProjectsPage() {
                           variant={p.status === "done" ? "default" : "secondary"}
                           className="absolute left-3 top-3 rounded-full text-xs"
                         >
-                          {tc(statusKeyFor(p.status))}
+                          {p.status === "generating"
+                            ? (locale === "zh" ? "生成中" : "Generating")
+                            : p.status === "failed"
+                              ? (locale === "zh" ? "生成失败" : "Failed")
+                              : tc(statusKeyFor(p.status))}
                         </Badge>
                       </div>
                       <div className="p-4 pb-3">
@@ -430,8 +437,15 @@ export default function ProjectsPage() {
                       {p.totalShots > 0 && <Link className="rounded-full bg-secondary/70 px-3 py-2 font-medium transition-colors hover:bg-accent" href={`/project/${p.id}/assets`}>
                         {locale === "zh" ? "素材" : "Media"} {p.savedShots}/{p.totalShots}
                       </Link>}
-                      {(p.status === "done" || p.status === "video" || p.status === "composing" || (p.totalShots > 0 && p.savedShots === p.totalShots)) &&
-                        <Link className="rounded-full bg-secondary/70 px-3 py-2 font-medium transition-colors hover:bg-accent" href={`/project/${p.id}/video`}>{locale === "zh" ? "合成设置" : "Render settings"}</Link>}
+                      {p.sourceType === "clone" && p.totalShots === 0 ? (
+                        <Link className="rounded-full bg-secondary/70 px-3 py-2 font-medium transition-colors hover:bg-accent" href={`/project/${p.id}/export`}>
+                          {p.status === "generating"
+                            ? (locale === "zh" ? "查看进度" : "View progress")
+                            : (locale === "zh" ? "查看成片" : "View video")}
+                        </Link>
+                      ) : (p.status === "done" || p.status === "video" || p.status === "composing" || (p.totalShots > 0 && p.savedShots === p.totalShots)) && (
+                        <Link className="rounded-full bg-secondary/70 px-3 py-2 font-medium transition-colors hover:bg-accent" href={`/project/${p.id}/video`}>{locale === "zh" ? "合成设置" : "Render settings"}</Link>
+                      )}
                       <div className="flex-1" />
                       {folders.length > 0 && (
                         <select

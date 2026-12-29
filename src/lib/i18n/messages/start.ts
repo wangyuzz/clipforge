@@ -172,6 +172,8 @@ export const start: NamespaceMessages = {
     pjStageScript: "脚本",
     pjStageAssets: "素材",
     pjStageVideo: "合成",
+    pjStageGenerating: "生成中",
+    pjStageFailed: "失败",
     pjStageDone: "已完成",
     // 高级入口
     advLink: "高级设置 · 多平台 / 自定义模型 / 生成参数 ›",
@@ -364,6 +366,8 @@ export const start: NamespaceMessages = {
     pjStageScript: "Script",
     pjStageAssets: "Assets",
     pjStageVideo: "Compose",
+    pjStageGenerating: "Generating",
+    pjStageFailed: "Failed",
     pjStageDone: "Done",
     // 高级入口
     advLink: "Advanced · multi-platform / custom models / generation params ›",

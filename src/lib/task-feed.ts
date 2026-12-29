@@ -3,6 +3,7 @@ export interface TaskRow {
   id: string;
   projectId?: string | null;
   projectName?: string;
+  purpose?: string | null;
   progress?: number;
   revision?: number;
   sourceId?: string;
@@ -37,7 +38,12 @@ export function taskHref(row: TaskRow): string {
     case "transcript":
     case "transcript_failed": return project ? `${project}/transcript${row.sourceId ? `?source=${encodeURIComponent(row.sourceId)}` : ""}` : "/projects";
     case "paid":
-    case "paid_unknown": return project ? `${project}/assets` : "/projects";
+    case "paid_unknown":
+      return project
+        ? row.purpose === "replicate"
+          ? `${project}/export`
+          : `${project}/assets`
+        : "/projects";
     case "pipeline":
     case "pipeline_failed":
     case "pipeline_interrupted": return project ? `${project}/script` : "/projects";

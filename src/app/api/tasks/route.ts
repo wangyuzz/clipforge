@@ -88,6 +88,7 @@ export async function GET() {
         id: tsk.id,
         projectId: tsk.projectId,
         projectName: tsk.projectId ? projectName.get(tsk.projectId) ?? "" : "",
+        purpose: tsk.purpose ?? undefined,
         provider: tsk.provider,
         model: tsk.model,
         mediaType: tsk.mediaType,
