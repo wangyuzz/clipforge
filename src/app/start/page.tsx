@@ -473,6 +473,20 @@ export default function StartPage() {
         next.push({ id: randomUUID(), persistedUrl: src });
         continue;
       }
+      if (src.startsWith("data:image/")) {
+        try {
+          const comma = src.indexOf(",");
+          const mime = src.slice(5, comma).split(";")[0] || "image/png";
+          const bin = atob(src.slice(comma + 1));
+          const bytes = new Uint8Array(bin.length);
+          for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+          const file = new File([bytes], `product-${i}.png`, { type: mime });
+          next.push({ id: randomUUID(), file });
+        } catch {
+          /* non-fatal per image */
+        }
+        continue;
+      }
       try {
         const res = await fetch(src);
         if (!res.ok) continue;
@@ -981,7 +995,7 @@ export default function StartPage() {
                       <button key={p.id} type="button" className="cf-chip" title={p.description || p.name} onClick={() => void fillFromLibraryProduct(p)}>
                         {p.images[0] && (
                           // eslint-disable-next-line @next/next/no-img-element -- local product library image
-                          <img src={p.images[0]} width={28} height={28} alt="" />
+                          <img src={p.images[0]} width={36} height={36} alt="" />
                         )}
                         {p.name}
                       </button>
@@ -992,9 +1006,9 @@ export default function StartPage() {
                   <span>{t("examplesLabel")}</span>
                   {examples.slice(0, 3).map(ex => <button key={ex.id} type="button" className="cf-chip" title={`${ex.name} · ¥${ex.price}`} onClick={() => fillExample(ex)}>
                     {/* eslint-disable-next-line @next/next/no-img-element -- packaged sample image */}
-                    <img src={ex.image} width={28} height={28} alt="" />{ex.name}
+                    <img src={ex.image} width={36} height={36} alt="" />{ex.name}
                   </button>)}
-                  <Link href="/examples/showcase" className="cf-chip">{locale === "zh" ? "离线样片试改" : "Try offline demos"}<ArrowRight size={14} /></Link>
+                  <Link href="/examples/showcase" className="cf-chip cf-chip-text">{locale === "zh" ? "离线样片试改" : "Try offline demos"}<ArrowRight size={14} /></Link>
                 </div>
                 <div className="cf-fields">
                 <label className="cf-field">
