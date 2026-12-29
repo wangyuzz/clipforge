@@ -52,12 +52,12 @@ const bgmOptions = [
 
 // 镜头类型标签（labelKey 为 i18n key）
 const shotTypeLabels: Record<Shot["type"], { labelKey: string; color: string }> = {
-  hook: { labelKey: "shotHook", color: "bg-red-500/20 text-red-400" },
-  pain_point: { labelKey: "shotPainPoint", color: "bg-orange-500/20 text-orange-400" },
-  product_reveal: { labelKey: "shotProductReveal", color: "bg-blue-500/20 text-blue-400" },
-  demo: { labelKey: "shotDemo", color: "bg-green-500/20 text-green-400" },
-  social_proof: { labelKey: "shotSocialProof", color: "bg-purple-500/20 text-purple-400" },
-  cta: { labelKey: "shotCta", color: "bg-amber-500/20 text-amber-400" },
+  hook: { labelKey: "shotHook", color: "bg-rose-500/12 text-rose-700 dark:text-rose-300" },
+  pain_point: { labelKey: "shotPainPoint", color: "bg-orange-500/12 text-orange-700 dark:text-orange-300" },
+  product_reveal: { labelKey: "shotProductReveal", color: "bg-sky-500/12 text-sky-700 dark:text-sky-300" },
+  demo: { labelKey: "shotDemo", color: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" },
+  social_proof: { labelKey: "shotSocialProof", color: "bg-violet-500/12 text-violet-700 dark:text-violet-300" },
+  cta: { labelKey: "shotCta", color: "bg-amber-500/12 text-amber-700 dark:text-amber-300" },
 };
 
 interface DbShot {
@@ -692,7 +692,7 @@ function VideoEditor() {
                   <div className="flex items-center gap-2 min-w-0">
                     <h2 className="text-sm font-semibold">{showResult ? (isDirectFilm ? (zh ? "历史整片预览" : "Previous direct film") : (zh ? "已合成版本" : "Rendered video")) : (zh ? "原素材预览" : "Source preview") + " · " + active?.shotId}</h2>
                     {showResult && isDirectFilm && (
-                      <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[11px] font-normal text-amber-600 dark:text-amber-400">
+                      <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-xs font-normal text-amber-600 dark:text-amber-400">
                         {zh ? "九宫格直出整片" : "Direct film pass"}
                       </Badge>
                     )}
@@ -708,7 +708,7 @@ function VideoEditor() {
                       : "This preview is an earlier direct-film render, not composed from the timeline shots below. Click Re-compose to render from your timeline assets."}
                   </p>
                 )}
-                <div className="grid h-[clamp(230px,42dvh,520px)] place-items-center overflow-hidden rounded-xl bg-zinc-950">
+                <div className="grid h-[clamp(230px,42dvh,520px)] place-items-center overflow-hidden rounded-2xl bg-[#101012] ring-1 ring-black/10 dark:ring-white/10 shadow-xl">
                   {media ? isVideoPath(media) ? <video key={media} controls playsInline preload="auto" src={media} className="size-full min-h-0 object-contain" /> :
                     /* eslint-disable-next-line @next/next/no-img-element -- local source */
                     <img src={media} alt={active.voiceover} className="size-full min-h-0 object-contain" />
@@ -718,16 +718,16 @@ function VideoEditor() {
                   ? (zh ? "当前播放已生成的成片，修改设置后需重新合成。" : "Recompose to apply edits to this render.")
                   : active?.voiceover || (zh ? "此镜头没有旁白" : "No narration for this shot")}</p>
                 <h2 className="text-sm font-semibold">{t("timelineTitle")}</h2>
-                <div className="divide-y rounded-xl border bg-card">
+                <div className="rounded-2xl border border-border/70 bg-card p-2 shadow-sm space-y-1">
                   {clips.map((clip, index) => {
                     const typeInfo = shotTypeLabels[clip.type];
                     const next = clips[index + 1];
                     return <div key={clip.shotId}>
                       <button type="button" aria-pressed={!showResult && active.shotId === clip.shotId}
-                        onClick={() => setSelectedShot(clip.shotId)} className="flex w-full items-center gap-3 rounded-lg p-3 transition-colors hover:bg-muted/60 aria-pressed:bg-muted">
+                        onClick={() => setSelectedShot(clip.shotId)} className="flex w-full items-center gap-3 rounded-xl border border-transparent p-2 sm:p-3 transition-colors hover:bg-secondary/70 aria-pressed:border-[var(--studio-accent)]/40 aria-pressed:bg-[var(--studio-accent)]/10">
                         <span className="text-xs tabular-nums text-muted-foreground">{String(index + 1).padStart(2,"0")}</span>
                           {/* 缩略图：有已生成的画面就直接预览，否则回退占位图 */}
-                          <div className="w-20 h-14 bg-muted/30 rounded-md shrink-0 overflow-hidden border border-border/30 relative">
+                          <div className="w-16 sm:w-24 aspect-video bg-secondary rounded-xl shrink-0 overflow-hidden border border-border/30 relative">
                             <div className="absolute inset-0 bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center">
                               <LuPlay className="w-4 h-4 text-primary/60" />
                             </div>
@@ -752,22 +752,22 @@ function VideoEditor() {
 
                           {/* 信息 */}
                           <div className="flex-1 min-w-0 text-left">
-                            <div className="flex items-center gap-2 mb-1">
-                              {typeInfo?.labelKey && <Badge className={`${typeInfo.color} border-0 text-[10px]`}>
+                            <div className="flex flex-wrap items-center gap-2 mb-1">
+                              {typeInfo?.labelKey && <Badge className={`${typeInfo.color} h-6 rounded-full border-0 px-2.5 transition-colors text-xs`}>
                                 {t(typeInfo.labelKey)}
                               </Badge>}
                               <span className="text-xs text-muted-foreground">{clip.duration}s</span>
                             </div>
-                            <p className="text-xs text-muted-foreground truncate">
+                            <p className="text-sm text-foreground truncate">
                               {!thumbs[clip.shotId] ? <span className="text-amber-600">{zh ? "缺少素材" : "Missing media"}</span> : clip.voiceover || (zh ? "无旁白" : "No narration")}
                             </p>
                           </div>
 
 
                       </button>
-                      {next && !scriptShots[index + 1]?.referenceCut && <label className="flex items-center justify-center gap-2 pb-2 text-xs text-muted-foreground">
+                      {next && !scriptShots[index + 1]?.referenceCut && <label className="flex items-center justify-center gap-2 py-2 text-xs text-muted-foreground">
                         {zh ? "转场" : "Transition"}
-                        <select aria-label={(zh ? "转入镜头 " : "Transition into shot ") + next.shotId} className="rounded-md border bg-background px-2 py-1 text-foreground"
+                        <select aria-label={(zh ? "转入镜头 " : "Transition into shot ") + next.shotId} className="min-w-0 rounded-full border border-border/70 bg-secondary/60 px-3 py-1.5 font-medium text-foreground transition-colors hover:bg-secondary"
                           value={next.transition} onChange={e => updateTransition(next.shotId, e.target.value)}>
                           <option value="direct_concat">{t("transitionDirectConcat")}</option>
                           <option value="ffmpeg_fade">{t("transitionFfmpegFade")}</option>
@@ -778,15 +778,15 @@ function VideoEditor() {
                 </div>
               </section>
               <aside className="min-w-0 space-y-3 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto lg:pr-1">
-                <nav aria-label={t("composeSettings")} className="sticky top-0 z-10 grid grid-cols-4 rounded-lg bg-muted p-1">
+                <nav aria-label={t("composeSettings")} className="sticky top-0 z-10 grid grid-cols-4 gap-1 rounded-2xl border border-border/60 bg-secondary p-1">
                   {([["sound",zh ? "声音" : "Audio"],["frame",zh ? "画面" : "Video"],["caption",zh ? "字幕" : "Text"],["more",zh ? "更多" : "More"]] as const).map(([key, title]) =>
                     <button type="button" key={key} aria-pressed={key === panel} onClick={event => { setPanel(key); event.currentTarget.closest("aside")?.scrollTo(0,0); }}
-                      className="h-9 rounded-md text-sm font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">{title}</button>)}
+                      className="h-9 rounded-xl text-sm font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">{title}</button>)}
                 </nav>
                 <div hidden={panel !== "sound"} className="space-y-3">
             {/* 背景音乐 */}
-            <Card className="glass-card">
-              <CardContent className="p-4 space-y-3">
+            <Card className="rounded-xl bg-card py-0 border-border/80">
+              <CardContent className="p-4 space-y-4">
                 <Label className="text-sm font-medium">{t("bgmSectionLabel")}</Label>
                 {!bgm && <Select value={config.bgm} onValueChange={(v) => setConfig((c) => ({ ...c, bgm: v ?? c.bgm }))}>
                   <SelectTrigger className="bg-muted/30 border-border/50 text-xs">
@@ -807,15 +807,15 @@ function VideoEditor() {
                   </SelectContent>
                 </Select>}
               {/* 背景音乐（可选，合成时混入并自动压低让位配音） */}
-              <div className="flex items-center justify-between p-3 rounded-lg border border-border/40 bg-muted/10">
+              <div className="flex items-center justify-between p-3 rounded-xl border border-border/40 bg-muted/10">
                 <div className="min-w-0">
                   <p className="text-xs font-medium">{t("bgmOptionalTitle")}</p>
-                  <p className="text-[11px] text-muted-foreground truncate">{bgm ? t("bgmSelected", { name: bgm.name }) : t("bgmUploadHint")}</p>
+                  <p className="text-sm text-foreground truncate">{bgm ? t("bgmSelected", { name: bgm.name }) : t("bgmUploadHint")}</p>
                 </div>
                 <label className="shrink-0">
                   <input type="file" accept="audio/*" className="hidden" disabled={isComposing || bgmUploading}
                     onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadBgm(f); e.target.value = ""; }} />
-                  <span className={`inline-flex items-center h-8 px-3 rounded-md border border-border/60 text-xs cursor-pointer hover:border-primary/50 ${(isComposing || bgmUploading) ? "opacity-50 pointer-events-none" : ""}`}>
+                  <span className={`inline-flex items-center h-8 px-3 rounded-xl border border-border/60 text-xs cursor-pointer hover:border-primary/50 ${(isComposing || bgmUploading) ? "opacity-50 pointer-events-none" : ""}`}>
                     {bgmUploading ? t("bgmUploading") : bgm ? t("bgmReplace") : t("bgmUploadCta")}
                   </span>
                 </label>
@@ -840,7 +840,7 @@ function VideoEditor() {
                     step={1}
                     value={Math.round(config.bgmVolume * 100)}
                     onChange={(event) => setConfig((c) => ({ ...c, bgmVolume: Number(event.target.value) / 100 }))}
-                    className="w-full accent-primary"
+                    className="h-5 w-full cursor-pointer rounded-full accent-[var(--studio-accent)]"
                     aria-label={t("bgmVolumeLabel")}
                   />
                 </div>
@@ -849,7 +849,7 @@ function VideoEditor() {
                   <span className="text-xs text-muted-foreground">{t("bgmDuckLabel")}</span>
                   <button role="switch" aria-label={t("bgmDuckLabel")} aria-checked={config.bgmDuck}
                     onClick={() => setConfig((c) => ({ ...c, bgmDuck: !c.bgmDuck }))}
-                    className={`relative w-10 h-5 rounded-full transition-colors ${config.bgmDuck ? "bg-primary" : "bg-muted"}`}
+                    className={`relative w-10 h-5 rounded-full transition-colors ${config.bgmDuck ? "bg-[var(--studio-accent)]" : "bg-border"}`}
                   >
                     <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.bgmDuck ? "translate-x-5" : "translate-x-0.5"}`} />
                   </button>
@@ -861,7 +861,7 @@ function VideoEditor() {
                 </div>
                 <div hidden={panel !== "frame"} className="space-y-3">
             {/* 画面设置 */}
-            <Card className="glass-card">
+            <Card className="rounded-xl bg-card py-0 border-border/80">
               <CardContent className="p-4 space-y-4">
                 <Label className="text-sm font-medium">{t("canvasLabel")}</Label>
                 {/* Encoding and frame dimensions are independent. */}
@@ -875,9 +875,9 @@ function VideoEditor() {
                         onClick={() =>
                           setConfig((c) => ({ ...c, renderPreset: preset }))
                         }
-                        className={`flex flex-col items-center gap-0.5 rounded-md py-1.5 text-xs border transition-all ${
+                        className={`flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-xs border transition-colors ${
                           config.renderPreset === preset
-                            ? "border-primary bg-primary/10 text-primary"
+                            ? "border-[var(--studio-accent)]/50 bg-[var(--studio-accent)]/10 text-foreground"
                             : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
                         }`}
                       >
@@ -885,7 +885,7 @@ function VideoEditor() {
                       </button>
                     ))}
                   </div>
-                  <p className="text-[11px] text-muted-foreground">{t(`renderPresetDesc_${config.renderPreset}`)}</p>
+                  <p className="text-xs text-muted-foreground">{t(`renderPresetDesc_${config.renderPreset}`)}</p>
                 </div>
                 {/* 比例 */}
                 <div className="space-y-2">
@@ -895,9 +895,9 @@ function VideoEditor() {
                       <button
                         key={ratio} aria-pressed={config.aspectRatio === ratio}
                         onClick={() => setConfig((c) => ({ ...c, aspectRatio: ratio }))}
-                        className={`h-9 rounded-md text-xs border transition-all ${
+                        className={`h-9 rounded-xl text-xs border transition-colors ${
                           config.aspectRatio === ratio
-                            ? "border-primary bg-primary/10 text-primary"
+                            ? "border-[var(--studio-accent)]/50 bg-[var(--studio-accent)]/10 text-foreground"
                             : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
                         }`}
                       >
@@ -915,9 +915,9 @@ function VideoEditor() {
                         key={res}
                         aria-pressed={config.resolution === res}
                         onClick={() => setConfig((c) => ({ ...c, resolution: res }))}
-                        className={`h-9 rounded-md text-xs border transition-all ${
+                        className={`h-9 rounded-xl text-xs border transition-colors ${
                           config.resolution === res
-                            ? "border-primary bg-primary/10 text-primary"
+                            ? "border-[var(--studio-accent)]/50 bg-[var(--studio-accent)]/10 text-foreground"
                             : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
                         }`}
                       >
@@ -933,17 +933,17 @@ function VideoEditor() {
                 </div>
                 <div hidden={panel !== "caption"} className="space-y-3">
             {/* 字幕设置 */}
-            <Card className="glass-card">
-              <CardContent className="p-4 space-y-3">
+            <Card className="rounded-xl bg-card py-0 border-border/80">
+              <CardContent className="p-4 space-y-4">
                 <Label className="text-sm font-medium">{t("subtitleLabel")}</Label>
                 <div className="grid grid-cols-4 gap-1.5">
                   {(["none", "bottom", "center", "top"] as const).map((pos) => (
                     <button
                       key={pos} aria-pressed={config.subtitlePosition === pos}
                       onClick={() => setConfig((c) => ({ ...c, subtitlePosition: pos }))}
-                      className={`h-9 rounded-md text-xs border transition-all ${
+                      className={`h-9 rounded-xl text-xs border transition-colors ${
                         config.subtitlePosition === pos
-                          ? "border-primary bg-primary/10 text-primary"
+                          ? "border-[var(--studio-accent)]/50 bg-[var(--studio-accent)]/10 text-foreground"
                           : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
                       }`}
                     >
@@ -960,9 +960,9 @@ function VideoEditor() {
                         key={preset}
                         aria-pressed={config.captionPreset === preset}
                         onClick={() => setConfig((c) => ({ ...c, captionPreset: preset }))}
-                        className={`h-9 rounded-md text-xs border transition-all ${
+                        className={`h-9 rounded-xl text-xs border transition-colors ${
                           config.captionPreset === preset
-                            ? "border-primary bg-primary/10 text-primary"
+                            ? "border-[var(--studio-accent)]/50 bg-[var(--studio-accent)]/10 text-foreground"
                             : "border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40"
                         }`}
                       >
@@ -970,15 +970,15 @@ function VideoEditor() {
                       </button>
                     ))}
                   </div>
-                  <p className="text-[11px] text-muted-foreground">{t(`captionPresetDesc_${config.captionPreset}`)}</p>
+                  <p className="text-xs text-muted-foreground">{t(`captionPresetDesc_${config.captionPreset}`)}</p>
                 </div>
                 )}
               </CardContent>
             </Card>
 
             {/* 带货转化：购买 CTA 片尾 */}
-            <Card className="glass-card">
-              <CardContent className="p-4 space-y-3">
+            <Card className="rounded-xl bg-card py-0 border-border/80">
+              <CardContent className="p-4 space-y-4">
                 <Label className="text-sm font-medium">{t("complianceLabel")}</Label>
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-muted-foreground">{t("ctaLabel")}</span>
@@ -990,7 +990,7 @@ function VideoEditor() {
                         return { ...c, ctaEnabled: enabling, ctaText: enabling && !c.ctaText.trim() ? t("ctaPlaceholder") : c.ctaText };
                       })
                     }
-                    className={`relative w-10 h-5 rounded-full transition-colors ${config.ctaEnabled ? "bg-primary" : "bg-muted"}`}
+                    className={`relative w-10 h-5 rounded-full transition-colors ${config.ctaEnabled ? "bg-[var(--studio-accent)]" : "bg-border"}`}
                   >
                     <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.ctaEnabled ? "translate-x-5" : "translate-x-0.5"}`} />
                   </button>
@@ -1026,13 +1026,13 @@ function VideoEditor() {
                           };
                         })
                       }
-                      className={`relative w-10 h-5 rounded-full transition-colors ${config.productCard ? "bg-primary" : "bg-muted"}`}
+                      className={`relative w-10 h-5 rounded-full transition-colors ${config.productCard ? "bg-[var(--studio-accent)]" : "bg-border"}`}
                     >
                       <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${config.productCard ? "translate-x-5" : "translate-x-0.5"}`} />
                     </button>
                   </div>
                   {config.productCard && (
-                    <div className="space-y-2 rounded-lg border border-border/50 bg-muted/20 p-2.5">
+                    <div className="space-y-2 rounded-xl border border-border/50 bg-muted/20 p-2.5">
                       <input
                         ref={cardImgInputRef}
                         type="file"
@@ -1046,7 +1046,7 @@ function VideoEditor() {
                       />
                       <div className="grid grid-cols-3 gap-2">
                         {productCardImages.map((src, idx) => (
-                          <div key={`${src}-${idx}`} className="group relative aspect-square overflow-hidden rounded-lg border border-border/60 bg-background">
+                          <div key={`${src}-${idx}`} className="group relative aspect-square overflow-hidden rounded-xl border border-border/60 bg-background">
                             {/* eslint-disable-next-line @next/next/no-img-element -- local uploaded product card image */}
                             <img src={src} alt="" className="h-full w-full object-cover" />
                             <button
@@ -1076,7 +1076,7 @@ function VideoEditor() {
                             ) : (
                               <LuPlus className="h-4 w-4" />
                             )}
-                            <span className="text-[11px]">
+                            <span className="text-xs">
                               {cardUploading
                                 ? (zh ? "上传中…" : "Uploading…")
                                 : (zh ? `放图 (${productCardImages.length}/3)` : `Add (${productCardImages.length}/3)`)}
@@ -1084,7 +1084,7 @@ function VideoEditor() {
                           </button>
                         )}
                       </div>
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                         <span>
                           {productCardImages.length === 0
                             ? (zh ? "请放入 1–3 张商品/贴片图，合成时展示在左下角" : "Add 1–3 images to show on the bottom-left card")
@@ -1100,7 +1100,7 @@ function VideoEditor() {
                           </button>
                         )}
                       </div>
-                      {cardUploadError && <p className="text-[11px] text-destructive">{cardUploadError}</p>}
+                      {cardUploadError && <p className="text-xs text-destructive">{cardUploadError}</p>}
                     </div>
                   )}
                 </div>
@@ -1111,8 +1111,8 @@ function VideoEditor() {
                 </div>
                 <div hidden={panel !== "more"} className="space-y-3">
             {/* style packs: apply a whole look at once; import shared packs / export the current settings */}
-            <Card className="glass-card">
-              <CardContent className="p-4 space-y-3">
+            <Card className="rounded-xl bg-card py-0 border-border/80">
+              <CardContent className="p-4 space-y-4">
                 <Label className="text-sm font-medium">{t("stylePackLabel")}</Label>
                 <div className="grid grid-cols-2 gap-2">
                   {BUILTIN_STYLE_PACKS.map((p) => (
@@ -1120,7 +1120,7 @@ function VideoEditor() {
                       key={p.name}
                       onClick={() => applyStylePack(p)}
                       title={p.description}
-                      className="h-9 rounded-md text-xs border border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40 hover:text-primary transition-all px-1 truncate"
+                      className="h-9 rounded-xl text-xs border border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors px-1 truncate"
                     >
                       {p.name.split(" / ")[0]}
                     </button>
@@ -1129,13 +1129,13 @@ function VideoEditor() {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={() => packFileRef.current?.click()}
-                    className="h-8 rounded-md text-xs border border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40 transition-all"
+                    className="h-8 rounded-xl text-xs border border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40 transition-colors"
                   >
                     {t("stylePackImport")}
                   </button>
                   <button
                     onClick={exportStylePack}
-                    className="h-8 rounded-md text-xs border border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40 transition-all"
+                    className="h-8 rounded-xl text-xs border border-border/50 bg-muted/20 text-muted-foreground hover:border-primary/40 transition-colors"
                   >
                     {t("stylePackExport")}
                   </button>
@@ -1151,15 +1151,15 @@ function VideoEditor() {
                     e.target.value = ""; // allow re-importing the same file
                   }}
                 />
-                {packNotice && <p className="text-[11px] text-primary">{packNotice}</p>}
-                <p className="text-[11px] text-muted-foreground">{t("stylePackHint")}</p>
+                {packNotice && <p className="text-xs text-primary">{packNotice}</p>}
+                <p className="text-xs text-muted-foreground">{t("stylePackHint")}</p>
               </CardContent>
             </Card>
 
               {/* Variant matrix: hook × caption × BGM combos as
                   labeled outputs — same assets, compose-only reruns, zero AI-gen cost */}
               {clips.length > 0 && (
-                <div className="rounded-lg border border-border/50 bg-muted/10 p-3 space-y-2">
+                <div className="rounded-xl border border-border/50 bg-muted/10 p-3 space-y-2">
                   <button
                     type="button"
                     onClick={toggleMatrixOpen}
@@ -1179,9 +1179,9 @@ function VideoEditor() {
                               key={h.key}
                               type="button"
                               onClick={() => toggleInSet(setMatrixHooks, h.key)}
-                              className={`rounded-full border px-2 py-0.5 transition-all ${
+                              className={`rounded-full border px-2 py-0.5 transition-colors ${
                                 matrixHooks.has(h.key)
-                                  ? "border-primary bg-primary/10 text-primary"
+                                  ? "border-[var(--studio-accent)]/50 bg-[var(--studio-accent)]/10 text-foreground"
                                   : "border-border/60 text-muted-foreground hover:border-primary/40"
                               }`}
                             >
@@ -1198,9 +1198,9 @@ function VideoEditor() {
                               key={c}
                               type="button"
                               onClick={() => toggleInSet(setMatrixCaptions, c)}
-                              className={`rounded-full border px-2 py-0.5 transition-all ${
+                              className={`rounded-full border px-2 py-0.5 transition-colors ${
                                 matrixCaptions.has(c)
-                                  ? "border-primary bg-primary/10 text-primary"
+                                  ? "border-[var(--studio-accent)]/50 bg-[var(--studio-accent)]/10 text-foreground"
                                   : "border-border/60 text-muted-foreground hover:border-primary/40"
                               }`}
                             >
@@ -1217,9 +1217,9 @@ function VideoEditor() {
                               key={b}
                               type="button"
                               onClick={() => toggleInSet(setMatrixBgms, b)}
-                              className={`rounded-full border px-2 py-0.5 transition-all ${
+                              className={`rounded-full border px-2 py-0.5 transition-colors ${
                                 matrixBgms.has(b)
-                                  ? "border-primary bg-primary/10 text-primary"
+                                  ? "border-[var(--studio-accent)]/50 bg-[var(--studio-accent)]/10 text-foreground"
                                   : "border-border/60 text-muted-foreground hover:border-primary/40"
                               }`}
                             >
@@ -1268,7 +1268,7 @@ function VideoEditor() {
                               )}
                             </div>
                           ))}
-                          <p className="text-[10px] text-muted-foreground pt-1">{t("matrixExportHint")}</p>
+                          <p className="text-xs text-muted-foreground pt-1">{t("matrixExportHint")}</p>
                         </div>
                       )}
                     </div>

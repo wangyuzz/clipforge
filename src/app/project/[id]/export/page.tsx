@@ -518,11 +518,11 @@ function ExportVersion({ requested }: { requested: string | null }) {
 
       {headerBar}
 
-      <main className="mx-auto max-w-5xl px-4 py-5 sm:px-6">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+        <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-lg font-semibold">{locale === "zh" ? "成片导出" : "Export video"}</h1>
-            <p className="mt-1 text-xs text-muted-foreground">{[composition.resolution, composition.aspectRatio, "MP4", fileSize, dateStr].filter(Boolean).join(" · ")}</p>
+            <h1 className="text-2xl font-semibold tracking-tight">{locale === "zh" ? "成片导出" : "Export video"}</h1>
+            <p className="mt-1.5 text-sm tabular-nums text-muted-foreground">{[composition.resolution, composition.aspectRatio, "MP4", fileSize, dateStr].filter(Boolean).join(" · ")}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={handleCopyLink}><LuLink2/>{t("copyShareLink")}</Button>
@@ -532,10 +532,16 @@ function ExportVersion({ requested }: { requested: string | null }) {
               label={locale === "zh" ? "下载原成片" : "Download original"}
               locale={locale}
               variant="primary"
+              className="min-h-11 rounded-xl px-5 text-sm font-semibold shadow-sm"
             />
           </div>
         </div>
-        <PlatformExportPanel projectId={id} compositions={history} compositionId={composition.id} video={player} />
+        <div className="[&_h3]:text-base [&_select]:rounded-xl [&_button]:rounded-xl
+          [&_:is(video,.bg-zinc-900)]:rounded-2xl [&_:is(video,.bg-zinc-900)]:bg-[#101012]
+          [&_:is(video,.bg-zinc-900)]:shadow-xl [&_:is(video,.bg-zinc-900)]:ring-1
+          [&_:is(video,.bg-zinc-900)]:ring-black/10 dark:[&_:is(video,.bg-zinc-900)]:ring-white/10">
+          <PlatformExportPanel projectId={id} compositions={history} compositionId={composition.id} video={player} />
+        </div>
 
         {composition.scriptId && <CaptionRevision key={"captions-" + composition.id} projectId={id} compositionId={composition.id} />}
         <ReviewDelivery key={composition.id} projectId={id} compositionId={composition.id}
@@ -547,12 +553,12 @@ function ExportVersion({ requested }: { requested: string | null }) {
           }} />
 
         {/* publish copy (AI-generated title / hashtags / promotional caption) */}
-        <Card className="glass-card mb-6">
+        <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm mb-6">
           <CardContent className="p-5">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div className="flex items-center gap-2">
                 <LuFileText className="w-4 h-4 text-primary" />
-                <h3 className="text-sm font-semibold">{t("publishTitle")}</h3>
+                <h3 className="text-base font-semibold">{t("publishTitle")}</h3>
               </div>
               <Button size="sm" variant="outline" className="text-xs" disabled={publish.loading} onClick={generatePublish}>
                 {publish.loading ? t("publishGenerating") : publish.titles.length ? t("publishRegenerate") : t("publishGenerate")}
@@ -574,13 +580,13 @@ function ExportVersion({ requested }: { requested: string | null }) {
             {publish.titles.length > 0 && (
               <div className="space-y-3">
                 {publish.template && (
-                  <p className="text-[11px] text-muted-foreground">{t("publishTemplateNote")}</p>
+                  <p className="text-xs leading-5 text-muted-foreground">{t("publishTemplateNote")}</p>
                 )}
                 <div>
                   <p className="text-xs text-muted-foreground mb-1.5">{t("publishTitlesLabel")}</p>
                   <div className="space-y-1.5">
                     {publish.titles.map((t, i) => (
-                      <button key={i} onClick={() => copyText(t)} className="w-full text-left text-sm px-3 py-2 rounded-lg border border-border/50 bg-muted/10 hover:border-primary/50 transition-colors">
+                      <button key={i} onClick={() => copyText(t)} className="w-full text-left text-sm px-3 py-2 rounded-xl border border-transparent bg-secondary/60 hover:border-foreground/20 transition-colors">
                         {t}
                       </button>
                     ))}
@@ -588,7 +594,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
                 </div>
                 {publish.hashtags.length > 0 && (
                   <div>
-                    <div className="flex items-center justify-between mb-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                       <p className="text-xs text-muted-foreground">{t("publishHashtagsLabel")}</p>
                       <button onClick={() => copyText(publish.hashtags.join(" "))} className="text-xs text-primary">{t("publishCopyAll")}</button>
                     </div>
@@ -602,7 +608,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
                 {publish.caption && (
                   <div>
                     <p className="text-xs text-muted-foreground mb-1.5">{t("publishCaptionLabel")}</p>
-                    <button onClick={() => copyText(publish.caption)} className="w-full text-left text-sm px-3 py-2 rounded-lg border border-border/50 bg-muted/10 hover:border-primary/50 transition-colors">
+                    <button onClick={() => copyText(publish.caption)} className="w-full text-left text-sm px-3 py-2 rounded-xl border border-transparent bg-secondary/60 hover:border-foreground/20 transition-colors">
                       {publish.caption}
                     </button>
                   </div>
@@ -610,7 +616,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
                 {publish.shopLink && (
                   <div>
                     <p className="text-xs text-muted-foreground mb-1.5">{t("publishShopLinkLabel")}</p>
-                    <button onClick={() => copyText(publish.shopLink!)} className="w-full text-left text-xs px-3 py-2 rounded-lg border border-border/50 bg-muted/10 hover:border-primary/50 transition-colors break-all">
+                    <button onClick={() => copyText(publish.shopLink!)} className="w-full text-left text-xs px-3 py-2 rounded-xl border border-transparent bg-secondary/60 hover:border-foreground/20 transition-colors break-all">
                       {publish.shopLink}
                     </button>
                   </div>
@@ -620,27 +626,27 @@ function ExportVersion({ requested }: { requested: string | null }) {
                 {publish.commentKit && (
                   <div>
                     <p className="text-xs text-muted-foreground mb-1.5">{t("publishCommentKitLabel")}</p>
-                    <p className="text-[11px] text-muted-foreground mb-1">{t("publishCommentPinned")}</p>
-                    <button onClick={() => copyText(publish.commentKit!.pinned)} className="w-full text-left text-sm px-3 py-2 rounded-lg border border-border/50 bg-muted/10 hover:border-primary/50 transition-colors mb-2">
+                    <p className="text-xs leading-5 text-muted-foreground mb-1">{t("publishCommentPinned")}</p>
+                    <button onClick={() => copyText(publish.commentKit!.pinned)} className="w-full text-left text-sm px-3 py-2 rounded-xl border border-transparent bg-secondary/60 hover:border-foreground/20 transition-colors mb-2">
                       {publish.commentKit.pinned}
                     </button>
-                    <p className="text-[11px] text-muted-foreground mb-1">{t("publishCommentObjections")}</p>
+                    <p className="text-xs leading-5 text-muted-foreground mb-1">{t("publishCommentObjections")}</p>
                     <div className="space-y-1.5">
                       {publish.commentKit.objections.map((o, i) => (
-                        <button key={i} onClick={() => copyText(o.a)} className="w-full text-left px-3 py-2 rounded-lg border border-border/50 bg-muted/10 hover:border-primary/50 transition-colors">
-                          <span className="block text-[11px] text-muted-foreground">{o.q}</span>
+                        <button key={i} onClick={() => copyText(o.a)} className="w-full text-left px-3 py-2 rounded-xl border border-transparent bg-secondary/60 hover:border-foreground/20 transition-colors">
+                          <span className="block text-xs leading-5 text-muted-foreground">{o.q}</span>
                           <span className="block text-sm">{o.a}</span>
                         </button>
                       ))}
                     </div>
-                    <p className="text-[11px] text-amber-500/90 mt-1.5">{publish.commentKit.notice}</p>
+                    <p className="text-xs leading-5 text-amber-700 dark:text-amber-300 mt-1.5">{publish.commentKit.notice}</p>
                   </div>
                 )}
                 {/* platform AI-disclosure kit: toggle reminder + paste-ready caption line (undeclared AI content gets auto-flagged and throttled) */}
                 <div>
                   <p className="text-xs text-muted-foreground mb-1.5">{t("publishAiDeclLabel")}</p>
-                  <p className="text-[11px] text-amber-500/90 mb-1.5">{aiDecl.notice}</p>
-                  <button onClick={() => copyText(aiDecl.line)} className="text-left text-xs px-3 py-2 rounded-lg border border-border/50 bg-muted/10 hover:border-primary/50 transition-colors">
+                  <p className="text-xs leading-5 text-amber-700 dark:text-amber-300 mb-1.5">{aiDecl.notice}</p>
+                  <button onClick={() => copyText(aiDecl.line)} className="text-left text-xs px-3 py-2 rounded-xl border border-transparent bg-secondary/60 hover:border-foreground/20 transition-colors">
                     {aiDecl.line}
                   </button>
                 </div>
@@ -652,7 +658,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
 
 
         {/* advanced tools (collapsed by default): feedback / A/B testing / QC & compliance — keeps the primary download action prominent for casual users */}
-        <details className="group rounded-xl border border-border/50 bg-card/30 mb-6">
+        <details className="group rounded-2xl border border-border/70 bg-secondary/40 mb-6">
           <summary className="flex items-center justify-between cursor-pointer list-none select-none px-5 py-3.5 text-muted-foreground hover:text-foreground">
             <div className="min-w-0">
               <span className="block text-sm font-medium text-foreground">{t("advancedTitle")}</span>
@@ -660,14 +666,14 @@ function ExportVersion({ requested }: { requested: string | null }) {
             </div>
             <svg className="size-4 shrink-0 transition-transform group-open:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6" /></svg>
           </summary>
-          <div className="px-4 pb-4 space-y-3">
+          <div className="px-3 pb-4 space-y-5 sm:px-5 sm:pb-5">
             {/* performance feedback: backfill data after publishing → learn which style sells better */}
             <PerformanceFeedback projectId={id} />
 
             {/* A/B variants: re-render one video per subtitle style + BGM combo to compare conversion rates in ads */}
-            <Card className="glass-card">
+            <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm">
               <CardContent className="p-5">
-                <div className="flex items-center justify-between mb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2">
                     <LuShuffle className="w-4 h-4 text-primary" />
                     <h3 className="text-sm font-semibold">{t("abTitle")}</h3>
@@ -685,7 +691,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
                         {v.status === "running" && <LuLoaderCircle className="w-3.5 h-3.5 animate-spin text-muted-foreground" />}
                         {v.status === "done" && v.url && (
                           <a href={`${v.url}?download=1`} download>
-                            <Button size="sm" variant="outline" className="text-xs h-7">{t("abDownload")}</Button>
+                            <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl">{t("abDownload")}</Button>
                           </a>
                         )}
                         {v.status === "error" && <span className="text-xs text-destructive">{t("abFailed")}</span>}
@@ -697,24 +703,24 @@ function ExportVersion({ requested }: { requested: string | null }) {
             </Card>
 
             {/* release gate: aggregated pre-publish verdict (script readiness + video QC + asset licenses) */}
-            <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2"><LuClipboardCheck className="w-3.5 h-3.5 text-primary" /><span className="text-xs font-medium">{t("gateTitle")}</span></div>
-                <Button size="sm" variant="outline" className="text-xs h-7" disabled={gate.loading} onClick={runGate}>
+            <div className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 sm:p-5 shadow-sm [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2"><LuClipboardCheck className="w-3.5 h-3.5 text-primary" /><span className="text-sm font-semibold">{t("gateTitle")}</span></div>
+                <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl" disabled={gate.loading} onClick={runGate}>
                   {gate.loading ? <LuLoaderCircle className="w-3.5 h-3.5 animate-spin" /> : t("gateRun")}
                 </Button>
               </div>
-              <p className="text-[11px] text-muted-foreground">{t("gateHint")}</p>
-              {gate.error && <p className="text-[11px] text-destructive mt-1">{gate.error}</p>}
+              <p className="text-xs leading-5 text-muted-foreground">{t("gateHint")}</p>
+              {gate.error && <p className="text-xs leading-5 text-destructive mt-1">{gate.error}</p>}
               {gate.status && gate.verdict && (
-                <p className={`text-[11px] mt-2 font-medium ${gate.status === "pass" ? "text-emerald-500" : gate.status === "warn" ? "text-amber-500" : "text-destructive"}`}>
+                <p className={`text-xs leading-5 mt-2 font-medium ${gate.status === "pass" ? "text-emerald-700 dark:text-emerald-300" : gate.status === "warn" ? "text-amber-700 dark:text-amber-300" : "text-destructive"}`}>
                   {locale === "en" ? gate.verdict.en : gate.verdict.zh}
                 </p>
               )}
               {gate.items && gate.items.length > 0 && (
                 <ul className="mt-1.5 space-y-1">
                   {gate.items.map((item) => (
-                    <li key={item.id} className="text-[11px] text-muted-foreground">
+                    <li key={item.id} className="text-xs leading-5 text-muted-foreground">
                       <div className="flex items-start gap-1.5">
                         {item.status === "pass" ? <LuCircleCheck className="w-3 h-3 mt-0.5 shrink-0 text-emerald-500" /> : item.status === "warn" ? <LuTriangleAlert className="w-3 h-3 mt-0.5 shrink-0 text-amber-500" /> : <LuCircleX className="w-3 h-3 mt-0.5 shrink-0 text-destructive" />}
                         <span>{locale === "en" ? item.message.en : item.message.zh}</span>
@@ -722,7 +728,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
                       {item.problems.length > 0 && (
                         <ul className="mt-0.5 ml-4 space-y-0.5">
                           {item.problems.map((p, i) => (
-                            <li key={i} className="text-[10px] text-muted-foreground/80">· {locale === "en" ? p.en : p.zh}</li>
+                            <li key={i} className="text-xs leading-5 text-muted-foreground/80">· {locale === "en" ? p.en : p.zh}</li>
                           ))}
                         </ul>
                       )}
@@ -732,24 +738,24 @@ function ExportVersion({ requested }: { requested: string | null }) {
               )}
             </div>
             {/* composed-video quality check */}
-            <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2"><LuShieldCheck className="w-3.5 h-3.5 text-primary" /><span className="text-xs font-medium">{t("qcTitle")}</span></div>
-                <Button size="sm" variant="outline" className="text-xs h-7" disabled={qc.loading || !composition?.url} onClick={runQualityCheck}>
+            <div className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 sm:p-5 shadow-sm [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2"><LuShieldCheck className="w-3.5 h-3.5 text-primary" /><span className="text-sm font-semibold">{t("qcTitle")}</span></div>
+                <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl" disabled={qc.loading || !composition?.url} onClick={runQualityCheck}>
                   {qc.loading ? <LuLoaderCircle className="w-3.5 h-3.5 animate-spin" /> : t("qcRun")}
                 </Button>
               </div>
-              <p className="text-[11px] text-muted-foreground">{t("qcHint")}</p>
-              {qc.error && <p className="text-[11px] text-destructive mt-1">{qc.error}</p>}
+              <p className="text-xs leading-5 text-muted-foreground">{t("qcHint")}</p>
+              {qc.error && <p className="text-xs leading-5 text-destructive mt-1">{qc.error}</p>}
               {qc.status && (
-                <p className={`text-[11px] mt-2 font-medium ${qc.status === "ok" ? "text-emerald-500" : qc.status === "warn" ? "text-amber-500" : "text-destructive"}`}>
+                <p className={`text-xs leading-5 mt-2 font-medium ${qc.status === "ok" ? "text-emerald-700 dark:text-emerald-300" : qc.status === "warn" ? "text-amber-700 dark:text-amber-300" : "text-destructive"}`}>
                   {qc.status === "ok" ? t("qcPass") : qc.status === "warn" ? t("qcWarn") : t("qcFail")}
                 </p>
               )}
               {qc.checks && qc.checks.length > 0 && (
                 <ul className="mt-1.5 space-y-1">
                   {qc.checks.map((c) => (
-                    <li key={c.id} className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
+                    <li key={c.id} className="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
                       {c.level === "ok" ? <LuCircleCheck className="w-3 h-3 mt-0.5 shrink-0 text-emerald-500" /> : c.level === "warn" ? <LuTriangleAlert className="w-3 h-3 mt-0.5 shrink-0 text-amber-500" /> : <LuCircleX className="w-3 h-3 mt-0.5 shrink-0 text-destructive" />}
                       <span>{locale === "en" ? c.message.en : c.message.zh}</span>
                     </li>
@@ -758,19 +764,19 @@ function ExportVersion({ requested }: { requested: string | null }) {
               )}
             </div>
             {/* contact sheet: eyeball overview (filmstrip + waveform) */}
-            <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2"><LuFilm className="w-3.5 h-3.5 text-primary" /><span className="text-xs font-medium">{t("sheetTitle")}</span></div>
-                <Button size="sm" variant="outline" className="text-xs h-7" disabled={sheet.loading || !composition?.url} onClick={runContactSheet}>
+            <div className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 sm:p-5 shadow-sm [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2"><LuFilm className="w-3.5 h-3.5 text-primary" /><span className="text-sm font-semibold">{t("sheetTitle")}</span></div>
+                <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl" disabled={sheet.loading || !composition?.url} onClick={runContactSheet}>
                   {sheet.loading ? <LuLoaderCircle className="w-3.5 h-3.5 animate-spin" /> : t("sheetRun")}
                 </Button>
               </div>
-              <p className="text-[11px] text-muted-foreground">{t("sheetHint")}</p>
-              <label className="flex items-center gap-1.5 mt-1.5 text-[11px] text-muted-foreground cursor-pointer select-none">
+              <p className="text-xs leading-5 text-muted-foreground">{t("sheetHint")}</p>
+              <label className="flex items-center gap-1.5 mt-1.5 text-xs leading-5 text-muted-foreground cursor-pointer select-none">
                 <input type="checkbox" className="w-3 h-3 accent-primary" checked={wantProxy} onChange={(e) => setWantProxy(e.target.checked)} />
                 {t("sheetProxyOpt")}
               </label>
-              {sheet.error && <p className="text-[11px] text-destructive mt-1">{sheet.error}</p>}
+              {sheet.error && <p className="text-xs leading-5 text-destructive mt-1">{sheet.error}</p>}
               {sheet.url && (
                 <a href={sheet.url} target="_blank" rel="noreferrer" className="block mt-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -778,39 +784,39 @@ function ExportVersion({ requested }: { requested: string | null }) {
                 </a>
               )}
               {sheet.url && typeof sheet.cuts === "number" && (
-                <p className="text-[11px] text-muted-foreground mt-1">{t("sheetCuts").replace("{n}", String(sheet.cuts))}</p>
+                <p className="text-xs leading-5 text-muted-foreground mt-1">{t("sheetCuts").replace("{n}", String(sheet.cuts))}</p>
               )}
               {sheet.proxy && (
-                <a href={sheet.proxy} target="_blank" rel="noreferrer" className="inline-block mt-1 text-[11px] text-primary underline underline-offset-2">
+                <a href={sheet.proxy} target="_blank" rel="noreferrer" className="inline-block mt-1 text-xs leading-5 text-primary underline underline-offset-2">
                   {t("sheetProxyLink")}
                 </a>
               )}
             </div>
             {/* asset license manifest */}
-            <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2"><LuFileText className="w-3.5 h-3.5 text-primary" /><span className="text-xs font-medium">{t("creditsTitle")}</span></div>
-                <Button size="sm" variant="outline" className="text-xs h-7" disabled={credits.loading} onClick={runCredits}>
+            <div className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 sm:p-5 shadow-sm [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2"><LuFileText className="w-3.5 h-3.5 text-primary" /><span className="text-sm font-semibold">{t("creditsTitle")}</span></div>
+                <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl" disabled={credits.loading} onClick={runCredits}>
                   {credits.loading ? <LuLoaderCircle className="w-3.5 h-3.5 animate-spin" /> : t("creditsRun")}
                 </Button>
               </div>
-              <p className="text-[11px] text-muted-foreground">{t("creditsHint")}</p>
-              {credits.error && <p className="text-[11px] text-destructive mt-1">{credits.error}</p>}
+              <p className="text-xs leading-5 text-muted-foreground">{t("creditsHint")}</p>
+              {credits.error && <p className="text-xs leading-5 text-destructive mt-1">{credits.error}</p>}
               {credits.summary && (
                 <>
-                  <p className={`text-[11px] mt-2 font-medium ${credits.summary.commercialSafe ? "text-emerald-500" : "text-amber-500"}`}>
+                  <p className={`text-xs leading-5 mt-2 font-medium ${credits.summary.commercialSafe ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}`}>
                     {credits.summary.commercialSafe ? t("creditsSafe") : t("creditsUnsafe", { n: credits.summary.needsReview })}
                     {" · "}
                     <span className="text-muted-foreground font-normal">{t("creditsSummary", { total: credits.summary.total, attr: credits.summary.needsAttribution })}</span>
                   </p>
                   {credits.attributions && credits.attributions.length > 0 && (
                     <div className="mt-1.5">
-                      <p className="text-[11px] text-muted-foreground mb-1">{t("creditsAttrLabel")}</p>
+                      <p className="text-xs leading-5 text-muted-foreground mb-1">{t("creditsAttrLabel")}</p>
                       <ul className="space-y-1">
                         {credits.attributions.map((line, i) => (
                           <li key={i}>
                             <button
-                              className="text-left text-[11px] text-foreground/80 hover:text-primary break-all"
+                              className="text-left text-xs leading-5 text-foreground/80 hover:text-primary break-all"
                               onClick={() => copyAttribution(line, i)}
                             >
                               {line}{credits.copiedIdx === i && <span className="ml-1.5 text-emerald-500">{t("creditsCopied")}</span>}
@@ -821,88 +827,88 @@ function ExportVersion({ requested }: { requested: string | null }) {
                     </div>
                   )}
                   <a href={`/api/project/${id}/credits?format=md&lang=${locale === "en" ? "en" : "zh"}`} download>
-                    <Button size="sm" variant="outline" className="text-xs h-7 mt-2"><LuDownload className="w-3 h-3 mr-1" />{t("creditsDownloadMd")}</Button>
+                    <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl mt-2"><LuDownload className="w-3 h-3 mr-1" />{t("creditsDownloadMd")}</Button>
                   </a>
                 </>
               )}
             </div>
             {/* native feel (hand-shot look) */}
-            <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2"><LuFilm className="w-3.5 h-3.5 text-primary" /><span className="text-xs font-medium">{t("feelTitle")}</span></div>
-                <div className="flex items-center gap-2">
-                  <select className="rounded-md border border-border/50 bg-background/50 px-2 py-1 text-xs" value={feelStrength} onChange={(e) => setFeelStrength(e.target.value === "medium" || e.target.value === "strong" ? (e.target.value as "medium" | "strong") : "subtle")}>
+            <div className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 sm:p-5 shadow-sm [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2"><LuFilm className="w-3.5 h-3.5 text-primary" /><span className="text-sm font-semibold">{t("feelTitle")}</span></div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select className="max-w-full rounded-full border border-border/70 bg-secondary/60 px-3 py-1.5 text-xs" value={feelStrength} onChange={(e) => setFeelStrength(e.target.value === "medium" || e.target.value === "strong" ? (e.target.value as "medium" | "strong") : "subtle")}>
                     <option value="subtle">{t("feelStrengthSubtle")}</option>
                     <option value="medium">{t("feelStrengthMedium")}</option>
                     <option value="strong">{t("feelStrengthStrong")}</option>
                   </select>
-                  <label className="flex items-center gap-1 text-[11px] text-muted-foreground cursor-pointer">
+                  <label className="flex items-center gap-1 text-xs leading-5 text-muted-foreground cursor-pointer">
                     <input type="checkbox" className="accent-primary" checked={feelHalation} onChange={(e) => setFeelHalation(e.target.checked)} />
                     {t("feelHalation")}
                   </label>
-                  <label className="flex items-center gap-1 text-[11px] text-muted-foreground cursor-pointer">
+                  <label className="flex items-center gap-1 text-xs leading-5 text-muted-foreground cursor-pointer">
                     <input type="checkbox" className="accent-primary" checked={feelPhoneCompress} onChange={(e) => setFeelPhoneCompress(e.target.checked)} />
                     {t("feelPhoneCompress")}
                   </label>
-                  <Button size="sm" variant="outline" className="text-xs h-7" disabled={more.feel?.loading || !composition?.url} onClick={genNativeFeel}>
+                  <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl" disabled={more.feel?.loading || !composition?.url} onClick={genNativeFeel}>
                     {more.feel?.loading ? <LuLoaderCircle className="w-3.5 h-3.5 animate-spin" /> : t("moreGenerate")}
                   </Button>
                 </div>
               </div>
-              <p className="text-[11px] text-muted-foreground">{t("feelHint")}</p>
-              {more.feel?.error && <p className="text-[11px] text-destructive mt-1">{more.feel.error}</p>}
+              <p className="text-xs leading-5 text-muted-foreground">{t("feelHint")}</p>
+              {more.feel?.error && <p className="text-xs leading-5 text-destructive mt-1">{more.feel.error}</p>}
               {more.feel?.video && (
                 <a href={`${more.feel.video}?download=1`} download>
-                  <Button size="sm" variant="outline" className="text-xs h-7 mt-1"><LuDownload className="w-3 h-3 mr-1" />{t("feelDownload")}</Button>
+                  <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl mt-1"><LuDownload className="w-3 h-3 mr-1" />{t("feelDownload")}</Button>
                 </a>
               )}
             </div>
             {/* script translation */}
-            <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2"><LuLanguages className="w-3.5 h-3.5 text-primary" /><span className="text-xs font-medium">{t("moreDub")}</span></div>
-                <div className="flex items-center gap-2">
-                  <select className="rounded-md border border-border/50 bg-background/50 px-2 py-1 text-xs" value={dubLang} onChange={(e) => setDubLang(e.target.value)}>
+            <div className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 sm:p-5 shadow-sm [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2"><LuLanguages className="w-3.5 h-3.5 text-primary" /><span className="text-sm font-semibold">{t("moreDub")}</span></div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select className="max-w-full rounded-full border border-border/70 bg-secondary/60 px-3 py-1.5 text-xs" value={dubLang} onChange={(e) => setDubLang(e.target.value)}>
                     {DUB_LANGUAGES.map((code) => (
                       <option key={code} value={code}>{new Intl.DisplayNames([code], { type: "language" }).of(code)}</option>
                     ))}
                   </select>
-                  <Button size="sm" variant="outline" className="text-xs h-7" disabled={more.dub?.loading} onClick={genDub}>
+                  <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl" disabled={more.dub?.loading} onClick={genDub}>
                     {more.dub?.loading ? <LuLoaderCircle className="w-3.5 h-3.5 animate-spin" /> : t("moreGenerate")}
                   </Button>
                 </div>
               </div>
-              <p className="text-[11px] text-muted-foreground">{t("moreDubHint")}</p>
-              {more.dub?.error && <p className="text-[11px] text-destructive mt-1">{more.dub.error}</p>}
-              {more.dub?.note && <p className="text-[11px] text-emerald-500 mt-1">{more.dub.note}</p>}
+              <p className="text-xs leading-5 text-muted-foreground">{t("moreDubHint")}</p>
+              {more.dub?.error && <p className="text-xs leading-5 text-destructive mt-1">{more.dub.error}</p>}
+              {more.dub?.note && <p className="text-xs leading-5 text-emerald-500 mt-1">{more.dub.note}</p>}
             </div>
           </div>
         </details>
 
         {/* more outputs: monetization + localization tools (cover / carousel / shop QR / end-card / translation) */}
-        <Card className="glass-card mb-6">
+        <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm mb-6">
           <CardContent className="p-5">
             <div className="flex items-center gap-2 mb-1">
               <LuSparkles className="w-4 h-4 text-primary" />
               <h3 className="text-sm font-semibold">{t("moreTitle")}</h3>
             </div>
             <p className="text-xs text-muted-foreground mb-4">{t("moreDesc")}</p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {/* cover */}
-              <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
-                <div className="flex items-center gap-2 mb-2"><LuImage className="w-3.5 h-3.5 text-primary" /><span className="text-xs font-medium">{t("moreCover")}</span></div>
+              <div className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 sm:p-5 shadow-sm [overflow-wrap:anywhere]">
+                <div className="flex items-center gap-2 mb-2"><LuImage className="w-3.5 h-3.5 text-primary" /><span className="text-sm font-semibold">{t("moreCover")}</span></div>
                 <div className="flex gap-2">
                   <input
-                    className="flex-1 min-w-0 rounded-md border border-border/50 bg-background/50 px-2 py-1 text-xs"
+                    className="flex-1 min-w-0 max-w-full rounded-full border border-border/70 bg-secondary/60 px-3 py-1.5 text-xs"
                     placeholder={productMeta?.productName || projectName || t("moreCoverTitlePlaceholder")}
                     value={coverTitle}
                     onChange={(e) => setCoverTitle(e.target.value)}
                   />
-                  <Button size="sm" variant="outline" className="text-xs h-7 shrink-0" disabled={more.cover?.loading || !composition?.url} onClick={genCover}>
+                  <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl shrink-0" disabled={more.cover?.loading || !composition?.url} onClick={genCover}>
                     {more.cover?.loading ? <LuLoaderCircle className="w-3.5 h-3.5 animate-spin" /> : t("moreGenerate")}
                   </Button>
                 </div>
-                {more.cover?.error && <p className="mt-1.5 text-[11px] text-destructive">{more.cover.error}</p>}
+                {more.cover?.error && <p className="mt-1.5 text-xs leading-5 text-destructive">{more.cover.error}</p>}
                 {more.cover?.images?.[0] && (
                   <a href={`${more.cover.images[0]}?download=1`} download className="mt-2 block">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -911,14 +917,14 @@ function ExportVersion({ requested }: { requested: string | null }) {
                 )}
               </div>
               {/* xiaohongshu carousel */}
-              <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2"><LuLayoutGrid className="w-3.5 h-3.5 text-primary" /><span className="text-xs font-medium">{t("moreCarousel")}</span></div>
-                  <Button size="sm" variant="outline" className="text-xs h-7" disabled={more.carousel?.loading} onClick={genCarousel}>
+              <div className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 sm:p-5 shadow-sm [overflow-wrap:anywhere]">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-2"><LuLayoutGrid className="w-3.5 h-3.5 text-primary" /><span className="text-sm font-semibold">{t("moreCarousel")}</span></div>
+                  <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl" disabled={more.carousel?.loading} onClick={genCarousel}>
                     {more.carousel?.loading ? <LuLoaderCircle className="w-3.5 h-3.5 animate-spin" /> : t("moreGenerate")}
                   </Button>
                 </div>
-                {more.carousel?.error && <p className="text-[11px] text-destructive">{more.carousel.error}</p>}
+                {more.carousel?.error && <p className="text-xs leading-5 text-destructive">{more.carousel.error}</p>}
                 {more.carousel?.images && more.carousel.images.length > 0 && (
                   <div className="flex gap-1.5 overflow-x-auto pb-1">
                     {more.carousel.images.map((img, i) => (
@@ -931,16 +937,16 @@ function ExportVersion({ requested }: { requested: string | null }) {
                 )}
               </div>
               {/* shop QR */}
-              <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2"><LuQrCode className="w-3.5 h-3.5 text-primary" /><span className="text-xs font-medium">{t("moreQr")}</span></div>
-                  <Button size="sm" variant="outline" className="text-xs h-7" disabled={more.qr?.loading || !hasShopUrl} onClick={genQr}>
+              <div className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 sm:p-5 shadow-sm [overflow-wrap:anywhere]">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-2"><LuQrCode className="w-3.5 h-3.5 text-primary" /><span className="text-sm font-semibold">{t("moreQr")}</span></div>
+                  <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl" disabled={more.qr?.loading || !hasShopUrl} onClick={genQr}>
                     {more.qr?.loading ? <LuLoaderCircle className="w-3.5 h-3.5 animate-spin" /> : t("moreGenerate")}
                   </Button>
                 </div>
-                {!hasShopUrl && <p className="text-[11px] text-muted-foreground">{t("moreNeedShopUrl")}</p>}
-                {more.qr?.error && <p className="text-[11px] text-destructive">{more.qr.error}</p>}
-                {more.qr?.warning && <p className="text-[11px] text-amber-600 dark:text-amber-400">⚠️ {more.qr.warning}</p>}
+                {!hasShopUrl && <p className="text-xs leading-5 text-muted-foreground">{t("moreNeedShopUrl")}</p>}
+                {more.qr?.error && <p className="text-xs leading-5 text-destructive">{more.qr.error}</p>}
+                {more.qr?.warning && <p className="text-xs leading-5 text-amber-600 dark:text-amber-400">⚠️ {more.qr.warning}</p>}
                 {more.qr?.images?.[0] && (
                   <a href={`${more.qr.images[0]}?download=1`} download className="mt-1 block">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -949,19 +955,19 @@ function ExportVersion({ requested }: { requested: string | null }) {
                 )}
               </div>
               {/* scan-to-buy end-card */}
-              <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2"><LuScanLine className="w-3.5 h-3.5 text-primary" /><span className="text-xs font-medium">{t("moreEndCard")}</span></div>
-                  <Button size="sm" variant="outline" className="text-xs h-7" disabled={more.endcard?.loading || !hasShopUrl || !composition?.url} onClick={genEndCard}>
+              <div className="min-w-0 rounded-2xl border border-border/70 bg-card p-4 sm:p-5 shadow-sm [overflow-wrap:anywhere]">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-2"><LuScanLine className="w-3.5 h-3.5 text-primary" /><span className="text-sm font-semibold">{t("moreEndCard")}</span></div>
+                  <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl" disabled={more.endcard?.loading || !hasShopUrl || !composition?.url} onClick={genEndCard}>
                     {more.endcard?.loading ? <LuLoaderCircle className="w-3.5 h-3.5 animate-spin" /> : t("moreGenerate")}
                   </Button>
                 </div>
-                {!hasShopUrl && <p className="text-[11px] text-muted-foreground">{t("moreNeedShopUrl")}</p>}
-                {more.endcard?.error && <p className="text-[11px] text-destructive">{more.endcard.error}</p>}
-                {more.endcard?.warning && <p className="text-[11px] text-amber-600 dark:text-amber-400">⚠️ {more.endcard.warning}</p>}
+                {!hasShopUrl && <p className="text-xs leading-5 text-muted-foreground">{t("moreNeedShopUrl")}</p>}
+                {more.endcard?.error && <p className="text-xs leading-5 text-destructive">{more.endcard.error}</p>}
+                {more.endcard?.warning && <p className="text-xs leading-5 text-amber-600 dark:text-amber-400">⚠️ {more.endcard.warning}</p>}
                 {more.endcard?.video && (
                   <a href={`${more.endcard.video}?download=1`} download>
-                    <Button size="sm" variant="outline" className="text-xs h-7 mt-1"><LuDownload className="w-3 h-3 mr-1" />{t("moreEndCardDownload")}</Button>
+                    <Button size="sm" variant="outline" className="text-xs h-8 rounded-xl mt-1"><LuDownload className="w-3 h-3 mr-1" />{t("moreEndCardDownload")}</Button>
                   </a>
                 )}
               </div>
@@ -970,7 +976,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
         </Card>
 
         {/* video details (real script data) */}
-        <Card className="glass-card">
+        <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm">
           <CardContent className="p-5">
             <h3 className="text-sm font-semibold mb-4">{t("detailTitle")}</h3>
             <div className="grid grid-cols-2 gap-4">
@@ -999,7 +1005,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
         </Card>
 
         {/* bottom navigation */}
-        <div className="mt-8 flex items-center justify-center gap-4">
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
           <Link href="/project/new">
             <Button className="brand-gradient text-white">
               <LuPlus className="w-4 h-4 mr-1.5" />

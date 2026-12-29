@@ -28,7 +28,7 @@ import { resolveDefaultModelTarget, buildImageOptions } from "@/lib/gen-params";
  * Sheet generations run per-presenter (a Set of in-flight ids), so styling one
  * presenter no longer locks the button on every other card.
  */
-export function PresenterManager() {
+export function PresenterManager({ header }: { header?: React.ReactNode }) {
   const t = useT("settings");
   const locale = useLocale();
   const { characters, addCharacter, updateCharacter, removeCharacter } = useCharacterStore();
@@ -168,14 +168,19 @@ export function PresenterManager() {
   };
 
   return (
-    <div className="space-y-4">
-      <Card className="glass-card">
-        <CardContent className="p-4">
-          <p className="text-sm text-muted-foreground leading-relaxed">
-            {t("characterIntro")}
-          </p>
-        </CardContent>
-      </Card>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 empty:hidden">
+        {header}
+        {!isCreating && (
+          <Button className="brand-gradient min-h-10 rounded-xl px-4 text-sm font-medium text-white" onClick={() => setIsCreating(true)}>
+            <LuPlus className="w-4 h-4 mr-2" />
+            {t("characterAddButton")}
+          </Button>
+        )}
+      </div>
+      <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
+        {t("characterIntro")}
+      </p>
 
       {sheetNotice && (
         <div className="rounded-lg border border-border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
@@ -183,90 +188,8 @@ export function PresenterManager() {
         </div>
       )}
 
-      {characters.length > 0 && (
-        <div className="space-y-3">
-          {characters.map((char) => (
-            <Card key={char.id} className={`glass-card ${char.isDefault ? "ring-1 ring-primary/50" : ""}`}>
-              <CardContent className="p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3 flex-1 min-w-0">
-                    {char.referenceImages?.[0] ? (
-                      // click opens the full-size sheet so the four views are actually inspectable
-                      <button
-                        type="button"
-                        className="shrink-0 cursor-zoom-in"
-                        onClick={() => setPreview({ url: char.referenceImages![0], name: char.name })}
-                        title={t("characterSheetAlt", { name: char.name })}
-                      >
-                        <img
-                          src={char.referenceImages[0]}
-                          alt={t("characterSheetAlt", { name: char.name })}
-                          className="h-16 w-16 rounded-lg object-cover ring-1 ring-border"
-                        />
-                      </button>
-                    ) : (
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10">
-                        <LuUser className="w-5 h-5 text-primary" />
-                      </div>
-                    )}
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
-                        <h3 className="font-semibold text-sm">{char.name}</h3>
-                        {char.isDefault && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-xs text-primary">
-                            <LuStar className="w-3 h-3" />
-                            {t("characterDefault")}
-                          </span>
-                        )}
-                      </div>
-                      {char.description && <p className="text-xs text-muted-foreground mb-1">{char.description}</p>}
-                      {char.appearance && <p className="text-xs text-muted-foreground/70 line-clamp-1">{t("characterAppearancePrefix", { appearance: char.appearance })}</p>}
-                      {char.voiceProfile?.style && <p className="text-xs text-muted-foreground/70 mt-0.5">{t("characterVoicePrefix", { voice: char.voiceProfile.style })}</p>}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-xs h-7 px-2"
-                      disabled={uploadingPhoto}
-                      onClick={() => {
-                        setCardUploadTarget(char.id);
-                        cardPhotoInput.current?.click();
-                      }}
-                    >
-                      <LuUpload className="w-3 h-3 mr-1" />
-                      {locale === "en" ? "Photo" : "传参考图"}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-xs h-7 px-2 text-primary"
-                      disabled={sheetGenIds.has(char.id)}
-                      onClick={() => generateSheet(char)}
-                      title={t("characterSheetTip")}
-                    >
-                      {sheetGenIds.has(char.id) ? t("characterSheetRunning") : char.referenceImages?.[0] ? t("characterSheetRedo") : t("characterSheetBtn")}
-                    </Button>
-                    {!char.isDefault && (
-                      <Button variant="ghost" size="sm" className="text-xs h-7 px-2" onClick={() => setAsDefault(char.id)}>
-                        <LuStar className="w-3 h-3" />
-                      </Button>
-                    )}
-                    <Button variant="ghost" size="sm" className="text-xs h-7 px-2" onClick={() => startEdit(char)}>{t("characterEdit")}</Button>
-                    <Button variant="ghost" size="sm" className="text-xs h-7 px-2 text-destructive hover:text-destructive" onClick={() => removeCharacter(char.id)}>
-                      <LuTrash2 className="w-3 h-3" />
-                    </Button>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
-
-      {isCreating ? (
-        <Card className="glass-card ring-1 ring-primary/30">
+      {isCreating && (
+        <Card className="rounded-2xl py-0 ring-1 ring-[var(--studio-accent)]/30">
           <CardContent className="p-5 space-y-4">
             <h3 className="text-sm font-semibold">{editingId ? t("characterFormEditTitle") : t("characterFormAddTitle")}</h3>
             <div className="space-y-1.5">
@@ -280,7 +203,7 @@ export function PresenterManager() {
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">{t("characterAppearanceLabel")}</Label>
               <Textarea value={form.appearance} onChange={(e) => setForm((f) => ({ ...f, appearance: e.target.value }))} placeholder={t("characterAppearancePlaceholder")} rows={3} className="text-sm resize-none" />
-              <p className="text-[11px] text-muted-foreground/60">{t("characterAppearanceTip")}</p>
+              <p className="text-xs text-muted-foreground">{t("characterAppearanceTip")}</p>
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">{t("characterVoiceLabel")}</Label>
@@ -346,11 +269,88 @@ export function PresenterManager() {
             </div>
           </CardContent>
         </Card>
-      ) : (
-        <Button variant="outline" className="w-full h-12 border-dashed" onClick={() => setIsCreating(true)}>
-          <LuPlus className="w-4 h-4 mr-2" />
-          {t("characterAddButton")}
-        </Button>
+      )}
+
+      {characters.length > 0 && (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-6">
+          {characters.map((char) => (
+            <Card key={char.id} className={`group rounded-2xl py-0 shadow-sm transition-[translate,box-shadow] duration-200 motion-safe:hover:-translate-y-1 hover:shadow-lg ${char.isDefault ? "ring-2 ring-[var(--studio-accent)]/50" : ""}`}>
+              <CardContent className="flex-1 p-0">
+                <div className="flex h-full flex-col">
+                  <div className="min-w-0 flex-1">
+                    {char.referenceImages?.[0] ? (
+                      // click opens the full-size sheet so the four views are actually inspectable
+                      <button
+                        type="button"
+                        className="block aspect-square w-full cursor-zoom-in overflow-hidden bg-secondary focus-visible:outline-offset-[-3px]"
+                        onClick={() => setPreview({ url: char.referenceImages![0], name: char.name })}
+                        title={t("characterSheetAlt", { name: char.name })}
+                      >
+                        <img
+                          src={char.referenceImages[0]}
+                          alt={t("characterSheetAlt", { name: char.name })}
+                          className="h-full w-full object-cover motion-safe:transition-transform duration-500 ease-out motion-safe:group-hover:scale-105"
+                        />
+                      </button>
+                    ) : (
+                      <div className="flex aspect-square items-center justify-center bg-secondary">
+                        <LuUser className="size-24 rounded-full bg-card p-6 text-muted-foreground shadow-sm" />
+                      </div>
+                    )}
+                    <div className="min-w-0 space-y-1.5 p-4 [overflow-wrap:anywhere]">
+                      <div className="flex items-center gap-2 mb-1">
+                        <h3 className="font-semibold text-base">{char.name}</h3>
+                        {char.isDefault && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-xs text-primary">
+                            <LuStar className="w-3 h-3" />
+                            {t("characterDefault")}
+                          </span>
+                        )}
+                      </div>
+                      {char.description && <p className="text-xs text-muted-foreground mb-1">{char.description}</p>}
+                      {char.appearance && <p className="text-xs text-muted-foreground line-clamp-1">{t("characterAppearancePrefix", { appearance: char.appearance })}</p>}
+                      {char.voiceProfile?.style && <p className="text-xs text-muted-foreground mt-0.5">{t("characterVoicePrefix", { voice: char.voiceProfile.style })}</p>}
+                    </div>
+                  </div>
+                  <div className="mx-4 flex flex-wrap items-center gap-1 border-t border-border/60 py-3">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-xs h-8 rounded-lg px-2"
+                      disabled={uploadingPhoto}
+                      onClick={() => {
+                        setCardUploadTarget(char.id);
+                        cardPhotoInput.current?.click();
+                      }}
+                    >
+                      <LuUpload className="w-3 h-3 mr-1" />
+                      {locale === "en" ? "Photo" : "传参考图"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-xs h-8 rounded-lg px-2 text-primary"
+                      disabled={sheetGenIds.has(char.id)}
+                      onClick={() => generateSheet(char)}
+                      title={t("characterSheetTip")}
+                    >
+                      {sheetGenIds.has(char.id) ? t("characterSheetRunning") : char.referenceImages?.[0] ? t("characterSheetRedo") : t("characterSheetBtn")}
+                    </Button>
+                    {!char.isDefault && (
+                      <Button variant="ghost" size="sm" className="text-xs h-8 rounded-lg px-2" onClick={() => setAsDefault(char.id)}>
+                        <LuStar className="w-3 h-3" />
+                      </Button>
+                    )}
+                    <Button variant="ghost" size="sm" className="text-xs h-8 rounded-lg px-2" onClick={() => startEdit(char)}>{t("characterEdit")}</Button>
+                    <Button variant="ghost" size="sm" className="text-xs h-8 rounded-lg px-2 text-destructive hover:text-destructive" onClick={() => removeCharacter(char.id)}>
+                      <LuTrash2 className="w-3 h-3" />
+                    </Button>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
       )}
 
       {/* hidden upload input for quick photo update on existing presenter cards */}

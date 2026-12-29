@@ -80,7 +80,7 @@
 
 :root {
   color-scheme: light;
-  --background: #fafafa;
+  --background: #ffffff;
   --foreground: #18181b;
   --card: #ffffff;
   --card-foreground: var(--foreground);
@@ -88,97 +88,120 @@
   --popover-foreground: var(--foreground);
   --primary: #18181b;
   --primary-foreground: #ffffff;
-  --link: #27272a;
-  --secondary: #f3f3f6;
+  --link: #1f1f24;
+  --secondary: #f4f4f6;
   --secondary-foreground: #3f3f46;
   --muted: #f2f2f5;
-  --muted-foreground: #71717a;
+  --muted-foreground: #696972;
   --accent: #ececf0;
   --accent-foreground: #18181b;
   --destructive: #dc2626;
-  --border: #e6e6eb;
-  --input: #d8d8df;
-  --ring: #f45922;
+  --border: rgba(24, 24, 27, 0.09);
+  --input: rgba(24, 24, 27, 0.14);
+  --ring: #ea501a;
   --chart-1: #4564a6;
   --chart-2: #70867d;
   --chart-3: #a9846b;
   --chart-4: #a99040;
   --chart-5: #6c838d;
-  --radius: .875rem;
-  --sidebar: #f4f4f6;
-  --studio-accent: #f45922;
+  --radius: 0.875rem;
+  --sidebar: #f5f5f7;
+  --studio-canvas: #ffffff;
+  --studio-sidebar: #f5f5f7;
+  --studio-surface: #f7f7f9;
+  --studio-raised: #ffffff;
+  --studio-inset: #f0f0f3;
+  --studio-stage: #111113;
+  --studio-accent: #ea501a;
   --studio-ink: #c2410c;
-  --studio-tint: #fff1e8;
+  --studio-tint: rgba(234, 80, 26, 0.1);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: #e7e7ec;
-  --sidebar-accent-foreground: var(--link);
-  --sidebar-border: rgba(24, 24, 27, 0.08);
+  --sidebar-accent: rgba(24, 24, 27, 0.06);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: rgba(24, 24, 27, 0.07);
   --sidebar-ring: var(--ring);
   --brand: var(--primary);
   --brand-foreground: var(--primary-foreground);
   --amber: #b45309;
-  /* RandianTV-inspired motion & elevation tokens */
-  --motion-snappy: 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  --motion-smooth: 260ms cubic-bezier(0.22, 0.72, 0.26, 1);
-  --elevation-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(24, 24, 27, 0.06);
-  --elevation-card-hover: 0 10px 28px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(24, 24, 27, 0.09);
-  --focus-ring-soft: 0 0 0 3px color-mix(in srgb, var(--studio-accent) 20%, transparent);
+  /* Studio UI 2.0 motion & elevation tokens (RandianTV + transitions.dev) */
+  --motion-snappy: 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-smooth: 250ms cubic-bezier(0.22, 0.72, 0.26, 1);
+  --elevation-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(24, 24, 27, 0.05);
+  --elevation-card-hover: 0 12px 28px -8px rgba(0, 0, 0, 0.09), 0 2px 6px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(24, 24, 27, 0.09);
+  --focus-ring-soft: 0 0 0 3px color-mix(in srgb, var(--studio-accent) 18%, transparent);
 }
 .dark {
   color-scheme: dark;
-  --background: #111113;
+  --background: #101012;
   --foreground: #f4f4f6;
-  --card: #18181b;
+  --card: #17171a;
+  --card-foreground: var(--foreground);
   --popover: #1e1e22;
+  --popover-foreground: var(--foreground);
   --primary: #f4f4f6;
-  --primary-foreground: #18181b;
+  --primary-foreground: #141417;
   --link: #e4e4e7;
-  --secondary: #242428;
+  --secondary: #202024;
   --secondary-foreground: #d4d4d8;
-  --muted: #222226;
-  --muted-foreground: #a1a1aa;
-  --accent: #2c2c31;
+  --muted: #1d1d21;
+  --muted-foreground: #9b9ba4;
+  --accent: #27272c;
   --accent-foreground: #f4f4f6;
   --destructive: #f87171;
-  --border: #2b2b30;
-  --input: #3a3a40;
+  --border: rgba(255, 255, 255, 0.09);
+  --input: rgba(255, 255, 255, 0.14);
   --ring: #ff8552;
-  --sidebar: #151518;
+  --sidebar: #141417;
+  --studio-canvas: #101012;
+  --studio-sidebar: #141417;
+  --studio-surface: #18181c;
+  --studio-raised: #222227;
+  --studio-inset: #1c1c20;
+  --studio-stage: #09090b;
+  --studio-accent: #ff7a45;
   --studio-ink: #ff9466;
-  --studio-tint: rgba(244, 89, 34, 0.16);
-  --sidebar-accent: #28282d;
+  --studio-tint: rgba(255, 122, 69, 0.14);
+  --sidebar-accent: rgba(255, 255, 255, 0.08);
   --sidebar-border: rgba(255, 255, 255, 0.07);
   --amber: #f59e0b;
-  --elevation-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --elevation-card-hover: 0 12px 30px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.12);
+  --elevation-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --elevation-card-hover: 0 14px 32px -6px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 @layer base {
   * { @apply border-border outline-ring/50; }
-  body { @apply bg-background text-foreground; }
-  html { font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  body {
+    @apply bg-background text-foreground antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  html { font-family: var(--font-sans); }
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--foreground) 14%, transparent); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--foreground) 26%, transparent); }
 }
 @layer utilities {
   .text-primary { color: var(--link); }
 }
-/* Retain existing utility names so every product surface picks up the same theme. */
+/* Studio UI 2.0 surfaces & tactile brand CTA */
 .brand-gradient {
-  background: linear-gradient(120deg, #ff7832 0%, #ea4b17 100%);
+  background: linear-gradient(135deg, #f05a24 0%, #cf380c 100%);
   color: #ffffff;
-  box-shadow: 0 4px 14px rgba(234, 75, 23, 0.22);
+  border-color: transparent;
+  box-shadow: 0 4px 14px -2px rgba(207, 56, 12, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.18);
   transition: transform var(--motion-snappy), box-shadow var(--motion-snappy), filter var(--motion-snappy);
 }
 .brand-gradient:hover:not(:disabled) {
-  filter: brightness(1.03);
+  filter: brightness(1.05);
   transform: translateY(-1px);
-  box-shadow: 0 8px 20px rgba(234, 75, 23, 0.28);
+  box-shadow: 0 8px 22px -4px rgba(207, 56, 12, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 .brand-gradient:active:not(:disabled) {
   transform: scale(0.985);
 }
 .brand-gradient-text {
-  background: linear-gradient(120deg, #f45922 0%, #d9381e 100%);
+  background: linear-gradient(125deg, #ea501a 0%, #c9330c 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -186,15 +209,26 @@
 .glass-card {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: calc(var(--radius) + 2px);
+  border-radius: 16px;
   box-shadow: var(--elevation-card);
   transition: border-color var(--motion-snappy), box-shadow var(--motion-smooth), transform var(--motion-smooth);
 }
-.grid-bg { background: var(--background); }
-.neon-glow { outline: 2px solid var(--ring); outline-offset: -2px; }
+.grid-bg { background: var(--studio-canvas); }
+.neon-glow {
+  border-color: color-mix(in srgb, var(--studio-accent) 50%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--studio-accent) 22%, transparent), var(--elevation-card);
+}
 .card-hover:hover {
   border-color: color-mix(in srgb, var(--foreground) 16%, transparent);
   box-shadow: var(--elevation-card-hover);
+  transform: translateY(-1px);
+}
+@keyframes studio-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.studio-enter {
+  animation: studio-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .cf-shell-side {
@@ -285,8 +319,9 @@
 .dark .cf-shell-side { border-color: rgba(255, 255, 255, 0.06); }
 
 @media (prefers-reduced-motion: reduce) {
-  .brand-gradient, .glass-card, .cf-shell-side, .cf-shell-nav, .cf-theme-button, .rc-brand-row button {
+  .brand-gradient, .glass-card, .cf-shell-side, .cf-shell-nav, .cf-theme-button, .rc-brand-row button, .studio-enter {
     transition: none !important;
+    animation: none !important;
     transform: none !important;
   }
 }

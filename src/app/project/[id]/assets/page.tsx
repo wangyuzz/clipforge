@@ -58,12 +58,12 @@ import {
 
 // shot type labels (label changed to i18n key in the assets namespace, resolved per locale)
 const shotTypeLabels: Record<Shot["type"], { key: string; color: string }> = {
-  hook: { key: "shotTypeHook", color: "bg-red-500/20 text-red-400" },
-  pain_point: { key: "shotTypePainPoint", color: "bg-orange-500/20 text-orange-400" },
-  product_reveal: { key: "shotTypeProductReveal", color: "bg-blue-500/20 text-blue-400" },
-  demo: { key: "shotTypeDemo", color: "bg-green-500/20 text-green-400" },
-  social_proof: { key: "shotTypeSocialProof", color: "bg-purple-500/20 text-purple-400" },
-  cta: { key: "shotTypeCta", color: "bg-amber-500/20 text-amber-400" },
+  hook: { key: "shotTypeHook", color: "bg-rose-500/12 text-rose-700 dark:text-rose-300" },
+  pain_point: { key: "shotTypePainPoint", color: "bg-orange-500/12 text-orange-700 dark:text-orange-300" },
+  product_reveal: { key: "shotTypeProductReveal", color: "bg-sky-500/12 text-sky-700 dark:text-sky-300" },
+  demo: { key: "shotTypeDemo", color: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" },
+  social_proof: { key: "shotTypeSocialProof", color: "bg-violet-500/12 text-violet-700 dark:text-violet-300" },
+  cta: { key: "shotTypeCta", color: "bg-amber-500/12 text-amber-700 dark:text-amber-300" },
 };
 
 // platform info for the default image model (used when initiating generation requests)
@@ -1192,7 +1192,7 @@ export default function AssetsPage() {
         onChange={onUploadFileChange}
       />
 
-      <main className={isReference ? "mx-auto max-w-[1520px] px-3 py-4 sm:px-5 xl:px-7" : "mx-auto max-w-6xl px-4 py-6 sm:px-6"}>
+      <main className={isReference ? "mx-auto max-w-7xl px-3 py-4 sm:px-5 xl:px-7" : "mx-auto max-w-7xl px-4 py-6 sm:px-6"}>
             {assets[0]?.referenceCut && referencePath && (
               <ReferenceEditor key={id} projectId={id} scriptId={scriptId} versions={versions} source={referencePath} modelName={modelTarget?.model}
                 assets={assets} products={productImages} reload={reloadAssets} busy={isBatchGenerating || isGridGenerating || isFilmGenerating || assets.some((a) => a.status === "generating")}
@@ -1346,7 +1346,7 @@ export default function AssetsPage() {
             : catalog.models.filter((m) => m.mediaType === "video").map((m) => m.id);
           if (!imageChoices.length && !videoChoices.length) return null;
           return (
-            <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border/50 bg-muted/15 px-3 py-2 text-xs">
+            <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl bg-secondary/60 border border-border/60 p-3 sm:p-4 text-xs [&_label]:min-w-0 [&_select]:min-w-0">
               {imageChoices.length > 0 && (
                 <label className="flex items-center gap-2">
                   <span className="shrink-0 font-medium text-muted-foreground">
@@ -1356,7 +1356,7 @@ export default function AssetsPage() {
                     value={defaultImageModel}
                     disabled={busy}
                     onChange={(e) => setDefaultImageModel(e.target.value)}
-                    className="h-8 max-w-[220px] truncate rounded-lg border border-border/60 bg-background px-2.5 text-xs text-foreground outline-none focus:border-primary"
+                    className="h-9 max-w-[220px] truncate rounded-full border border-border/60 bg-card px-3 text-xs text-foreground shadow-sm transition-colors hover:border-foreground/25 focus:border-primary"
                   >
                     {!imageChoices.includes(defaultImageModel) && defaultImageModel && (
                       <option value={defaultImageModel}>{defaultImageModel}</option>
@@ -1376,7 +1376,7 @@ export default function AssetsPage() {
                     value={defaultVideoModel}
                     disabled={busy}
                     onChange={(e) => setDefaultVideoModel(e.target.value)}
-                    className="h-8 max-w-[220px] truncate rounded-lg border border-border/60 bg-background px-2.5 text-xs text-foreground outline-none focus:border-primary"
+                    className="h-9 max-w-[220px] truncate rounded-full border border-border/60 bg-card px-3 text-xs text-foreground shadow-sm transition-colors hover:border-foreground/25 focus:border-primary"
                   >
                     {!videoChoices.includes(defaultVideoModel) && defaultVideoModel && (
                       <option value={defaultVideoModel}>{defaultVideoModel}</option>
@@ -1401,7 +1401,7 @@ export default function AssetsPage() {
                       const unlocked = assets.filter((a) => !a.referenceCut?.locked).map((a) => a.shotId);
                       void updateShotDurations(unlocked, sec);
                     }}
-                    className="h-8 rounded-lg border border-border/60 bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
+                    className="h-9 max-w-[220px] truncate rounded-full border border-border/60 bg-card px-3 text-xs text-foreground shadow-sm transition-colors hover:border-foreground/25 focus:border-primary"
                   >
                     <option value="">{locale === "zh" ? "批量设时长…" : "Set all…"}</option>
                     {shotDurationOptions.map((sec) => (
@@ -1417,13 +1417,13 @@ export default function AssetsPage() {
                       type="button"
                       onClick={() => setProductSafe((v) => !v)}
                       title={t("productSafeTip")}
-                      className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-all ${
+                      className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
                         productSafe
-                          ? "border-primary bg-primary/10 text-primary"
+                          ? "border-[var(--studio-accent)]/40 bg-[var(--studio-accent)]/10 text-foreground"
                           : "border-border/60 bg-background text-muted-foreground"
                       }`}
                     >
-                      <span className={`h-1.5 w-1.5 rounded-full ${productSafe ? "bg-primary" : "bg-muted-foreground/40"}`} />
+                      <span className={`h-1.5 w-1.5 rounded-full ${productSafe ? "bg-[var(--studio-accent)]" : "bg-muted-foreground/40"}`} />
                       {t("productSafe")}{productSafe ? t("on") : t("off")}
                     </button>
                   )}
@@ -1432,13 +1432,13 @@ export default function AssetsPage() {
                       type="button"
                       onClick={() => setAutoMotion((v) => !v)}
                       title={t("autoMotionTip")}
-                      className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-all ${
+                      className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
                         autoMotion
-                          ? "border-primary bg-primary/10 text-primary"
+                          ? "border-[var(--studio-accent)]/40 bg-[var(--studio-accent)]/10 text-foreground"
                           : "border-border/60 bg-background text-muted-foreground"
                       }`}
                     >
-                      <span className={`h-1.5 w-1.5 rounded-full ${autoMotion ? "bg-primary" : "bg-muted-foreground/40"}`} />
+                      <span className={`h-1.5 w-1.5 rounded-full ${autoMotion ? "bg-[var(--studio-accent)]" : "bg-muted-foreground/40"}`} />
                       {t("autoMotion")}{autoMotion ? t("on") : t("off")}
                     </button>
                   )}
@@ -1452,7 +1452,7 @@ export default function AssetsPage() {
             One labeled container instead of loose pills scattered through the action bar.
             Pro mode only — beginners get working defaults without the vocabulary. */}
         {uiMode === "pro" && (
-        <div className="mb-6 flex flex-wrap items-center gap-2 rounded-xl border border-border/50 bg-muted/10 px-3 py-2.5">
+        <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl bg-secondary/60 border border-border/60 p-3 sm:p-4 text-xs [&_label]:min-w-0 [&_select]:min-w-0">
           <span className="mr-1 text-xs font-semibold tracking-wide text-muted-foreground">{t("directorPanel")}</span>
           <Link href={`/project/${id}/production`} className="inline-flex h-8 items-center rounded-full border border-primary/30 bg-primary/10 px-3 text-xs font-medium text-primary transition-colors hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
             {t("productionConsole")}
@@ -1461,7 +1461,7 @@ export default function AssetsPage() {
               anchor the person's identity through the grid and film passes */}
           {presenterLib.length > 0 && (
             <div
-              className="flex items-center gap-1 rounded-full border border-border/60 bg-muted/20 pl-2.5 pr-1.5 h-8"
+              className="flex items-center gap-1 rounded-full border border-border/60 bg-card shadow-sm focus-within:ring-2 focus-within:ring-ring/50 pl-3 pr-1.5 h-8"
               title={t("presenterTip")}
             >
               <span className="text-xs font-medium text-muted-foreground">{t("presenterLabel")}</span>
@@ -1483,7 +1483,7 @@ export default function AssetsPage() {
           {/* Visual-look picker with enumerated lighting/palette
               panel): applies to keyframe image prompts AND pins lighting through the i2v pass */}
           <div
-            className="flex items-center gap-1 rounded-full border border-border/60 bg-muted/20 pl-2.5 pr-1.5 h-8"
+            className="flex items-center gap-1 rounded-full border border-border/60 bg-card shadow-sm focus-within:ring-2 focus-within:ring-ring/50 pl-3 pr-1.5 h-8"
             title={t("lookTip")}
           >
             <span className="text-xs font-medium text-muted-foreground">{t("lookLabel")}</span>
@@ -1512,7 +1512,7 @@ export default function AssetsPage() {
           </div>
           {videoModelTarget && (
             <div
-              className="flex items-center gap-0.5 rounded-full border border-border/60 bg-muted/20 pl-2.5 pr-1 h-8"
+              className="flex items-center max-w-full flex-wrap gap-0.5 rounded-2xl border border-border/60 bg-card shadow-sm focus-within:ring-2 focus-within:ring-ring/50 pl-3 pr-1 py-1"
               title={t("motionIntensityTip")}
             >
               <span className="text-xs font-medium text-muted-foreground mr-1">{t("motionIntensity")}</span>
@@ -1521,9 +1521,9 @@ export default function AssetsPage() {
                   key={v}
                   type="button"
                   onClick={() => setMotionIntensity(v)}
-                  className={`rounded-full px-2 h-6 text-xs font-medium transition-all ${
+                  className={`rounded-full px-2 h-6 text-xs font-medium transition-colors ${
                     motionIntensity === v
-                      ? "bg-primary/15 text-primary"
+                      ? "bg-foreground text-background shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -1534,7 +1534,7 @@ export default function AssetsPage() {
           )}
           {videoModelTarget && (
             <div
-              className="flex items-center gap-0.5 rounded-full border border-border/60 bg-muted/20 pl-2.5 pr-1 h-8"
+              className="flex items-center max-w-full flex-wrap gap-0.5 rounded-2xl border border-border/60 bg-card shadow-sm focus-within:ring-2 focus-within:ring-ring/50 pl-3 pr-1 py-1"
               title={t("motionRealismTip")}
             >
               <span className="text-xs font-medium text-muted-foreground mr-1">{t("motionRealism")}</span>
@@ -1543,9 +1543,9 @@ export default function AssetsPage() {
                   key={v}
                   type="button"
                   onClick={() => setMotionRealism(v)}
-                  className={`rounded-full px-2 h-6 text-xs font-medium transition-all ${
+                  className={`rounded-full px-2 h-6 text-xs font-medium transition-colors ${
                     motionRealism === v
-                      ? "bg-primary/15 text-primary"
+                      ? "bg-foreground text-background shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -1556,7 +1556,7 @@ export default function AssetsPage() {
           )}
           {videoModelTarget && modelSupportsLastFrame(videoModelTarget.model) && (
             <div
-              className="flex items-center gap-0.5 rounded-full border border-border/60 bg-muted/20 pl-2.5 pr-1 h-8"
+              className="flex items-center max-w-full flex-wrap gap-0.5 rounded-2xl border border-border/60 bg-card shadow-sm focus-within:ring-2 focus-within:ring-ring/50 pl-3 pr-1 py-1"
               title={t("chainModeTip")}
             >
               <span className="text-xs font-medium text-muted-foreground mr-1">{t("chainMode")}</span>
@@ -1565,9 +1565,9 @@ export default function AssetsPage() {
                   key={v}
                   type="button"
                   onClick={() => setChainMode(v)}
-                  className={`rounded-full px-2 h-6 text-xs font-medium transition-all ${
+                  className={`rounded-full px-2 h-6 text-xs font-medium transition-colors ${
                     chainMode === v
-                      ? "bg-primary/15 text-primary"
+                      ? "bg-foreground text-background shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -1581,13 +1581,13 @@ export default function AssetsPage() {
               type="button"
               onClick={() => setAutoMotion((v) => !v)}
               title={t("autoMotionTip")}
-              className={`flex items-center gap-1.5 rounded-full border px-3 h-8 text-xs font-medium transition-all ${
+              className={`flex items-center gap-1.5 rounded-full border px-3 h-8 text-xs font-medium transition-colors ${
                 autoMotion
-                  ? "border-primary bg-primary/10 text-primary"
+                  ? "border-[var(--studio-accent)]/40 bg-[var(--studio-accent)]/10 text-foreground"
                   : "border-border/60 bg-muted/20 text-muted-foreground"
               }`}
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${autoMotion ? "bg-primary" : "bg-muted-foreground/40"}`} />
+              <span className={`h-1.5 w-1.5 rounded-full ${autoMotion ? "bg-[var(--studio-accent)]" : "bg-muted-foreground/40"}`} />
               {t("autoMotion")}{autoMotion ? t("on") : t("off")}
             </button>
           )}
@@ -1596,13 +1596,13 @@ export default function AssetsPage() {
               type="button"
               onClick={() => setProductSafe((v) => !v)}
               title={t("productSafeTip")}
-              className={`flex items-center gap-1.5 rounded-full border px-3 h-8 text-xs font-medium transition-all ${
+              className={`flex items-center gap-1.5 rounded-full border px-3 h-8 text-xs font-medium transition-colors ${
                 productSafe
-                  ? "border-primary bg-primary/10 text-primary"
+                  ? "border-[var(--studio-accent)]/40 bg-[var(--studio-accent)]/10 text-foreground"
                   : "border-border/60 bg-muted/20 text-muted-foreground"
               }`}
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${productSafe ? "bg-primary" : "bg-muted-foreground/40"}`} />
+              <span className={`h-1.5 w-1.5 rounded-full ${productSafe ? "bg-[var(--studio-accent)]" : "bg-muted-foreground/40"}`} />
               {t("productSafe")}{productSafe ? t("on") : t("off")}
             </button>
           )}
@@ -1737,7 +1737,7 @@ export default function AssetsPage() {
                         disabled={resumingTasks.has(task.id)}
                         variant="outline"
                         size="sm"
-                        className="h-6 px-2 text-[11px] border-blue-500/40 text-blue-700 dark:text-blue-300 hover:bg-blue-500/15 shrink-0"
+                        className="h-6 px-2 text-xs border-blue-500/40 text-blue-700 dark:text-blue-300 hover:bg-blue-500/15 shrink-0"
                       >
                         {resumingTasks.has(task.id) ? (
                           <>
@@ -1790,15 +1790,15 @@ export default function AssetsPage() {
           <>
             {/* progress bar */}
             <div className="mb-6">
-              <div className="h-1 bg-muted rounded-full overflow-hidden">
+              <div className="h-2 bg-secondary rounded-full overflow-hidden ring-1 ring-inset ring-border/50">
                 <div
-                  className="h-full bg-emerald-500 rounded-full"
+                  className="h-full bg-[var(--studio-accent)] rounded-full motion-safe:transition-[width] duration-300"
                   style={{ width: `${assets.length ? (doneCount / assets.length) * 100 : 0}%` }}
                 />
               </div>
               {/* real/AI mix meter — Douyin tilts traffic toward hybrid content at ≥50% real (duration-weighted) */}
               {uiMode === "pro" && mix.realRatio != null && (
-                <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground" title={t("mixTiltTip")}>
+                <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-foreground" title={t("mixTiltTip")}>
                   <span className="shrink-0">{t("mixLabel")}</span>
                   <div className="h-1.5 w-32 rounded-full overflow-hidden bg-muted/30 flex shrink-0">
                     <div className="h-full bg-emerald-500/80" style={{ width: `${Math.round(mix.realRatio * 100)}%` }} />
@@ -1814,7 +1814,7 @@ export default function AssetsPage() {
 
             <div className="mb-4 flex flex-wrap gap-2">
               {filters.map(f => <button key={f.key} type="button" aria-pressed={mediaFilter === f.key}
-                onClick={() => setMediaFilter(f.key)} className="rounded-lg border px-3 py-2 text-xs hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground">
+                onClick={() => setMediaFilter(f.key)} className="rounded-full border px-4 py-2 text-xs font-medium transition-colors hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground">
                 {f.label} · {f.rows.length}
               </button>)}
             </div>
@@ -1833,11 +1833,11 @@ export default function AssetsPage() {
                   done: asset.status === "done",
                 });
                 return (
-                  <Card key={asset.shotId} className="p-0 shadow-none">
+                  <Card key={asset.shotId} className="rounded-2xl bg-card py-0 border-border/80 shadow-sm transition-[border-color,box-shadow] duration-200 hover:shadow-md">
                     <CardContent className="p-0">
-                      <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-start gap-x-4 gap-y-2 p-3 sm:grid-cols-[8rem_minmax(0,1fr)] sm:grid-rows-[auto_1fr_auto] sm:gap-x-5 sm:p-4">
+                      <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-x-4 gap-y-3 p-3 sm:grid-cols-[9rem_minmax(0,1fr)] lg:grid-cols-[11rem_minmax(0,1fr)] sm:grid-rows-[auto_1fr_auto] sm:gap-x-6 sm:p-5">
                           {/* thumbnail area (click to open full-size image / video lightbox) */}
-                          <div className="relative row-span-2 sm:row-span-3 aspect-[3/4] w-full bg-muted rounded-lg flex items-center justify-center border border-border/30 overflow-hidden">
+                          <div className="relative row-span-2 sm:row-span-3 aspect-[3/4] w-full bg-secondary rounded-xl flex items-center justify-center ring-1 ring-border/70 overflow-hidden transition-shadow hover:shadow-lg focus-within:ring-2 focus-within:ring-ring">
                             {asset.status === "done" && asset.thumbnailUrl ? (
                               <button
                                 type="button"
@@ -1850,7 +1850,7 @@ export default function AssetsPage() {
                                   <video src={asset.thumbnailUrl} muted playsInline className="w-full h-full object-cover" />
                                 ) : (
                                   // eslint-disable-next-line @next/next/no-img-element
-                                  <img src={asset.thumbnailUrl} alt={t("assetPreviewAlt")} className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105" />
+                                  <img src={asset.thumbnailUrl} alt={t("assetPreviewAlt")} className="w-full h-full object-cover motion-safe:transition-transform duration-300 motion-safe:group-hover:scale-105" />
                                 )}
                                 <span className="pointer-events-none absolute inset-0 flex items-center justify-center transition-colors group-hover:bg-black/25">
                                   <span className={`flex size-9 items-center justify-center rounded-full bg-black/60 text-white transition-opacity ${asset.isVideo ? "" : "opacity-0 group-hover:opacity-100"}`}>
@@ -1873,8 +1873,8 @@ export default function AssetsPage() {
 
                         <fieldset disabled={Boolean(asset.referenceCut?.locked)} className="contents">
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          <strong className="text-sm tabular-nums text-foreground">{String(asset.shotId).padStart(2, "0")}</strong>
-                          {typeInfo && <Badge className={`${typeInfo.color} border-0 text-[11px]`}>{t(typeInfo.key)}</Badge>}
+                          <strong className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-secondary text-sm font-semibold tabular-nums text-foreground">{String(asset.shotId).padStart(2, "0")}</strong>
+                          {typeInfo && <Badge className={`${typeInfo.color} h-6 rounded-full border-0 px-2.5 transition-colors text-xs`}>{t(typeInfo.key)}</Badge>}
                           {scriptId && !asset.referenceCut?.locked ? (
                             <select
                               aria-label={locale === "zh" ? `镜头 ${asset.shotId} 时长` : `Shot ${asset.shotId} duration`}
@@ -1909,7 +1909,7 @@ export default function AssetsPage() {
 
                         {/* center content */}
                         <div className="min-w-0 [overflow-wrap:anywhere]">
-                          {asset.voiceover && <p className="mb-1 text-sm font-medium">{asset.voiceover}</p>}
+                          {asset.voiceover && <p className="mb-1 text-base leading-relaxed font-medium">{asset.voiceover}</p>}
                           <p className="mb-2 text-[13px] leading-relaxed text-muted-foreground">{asset.description}</p>
                           {/* per-shot camera move: named-preset picker + inline free-text edit
                               (curated moves instead of prompt guessing).
@@ -1950,7 +1950,7 @@ export default function AssetsPage() {
                                 value=""
                                 onChange={(e) => e.target.value && applyCameraPreset(asset.shotId, e.target.value)}
                                 title={t("cameraPresetTip")}
-                                className="shrink-0 bg-muted/20 border border-border/60 rounded px-1 h-5 text-[11px] text-muted-foreground outline-none max-w-24"
+                                className="shrink-0 bg-muted/20 border border-border/60 rounded px-1 h-5 text-xs text-muted-foreground outline-none max-w-24"
                               >
                                 <option value="">{t("cameraPresetPick")}</option>
                                 <optgroup label={t("cameraRecommendGroup")}>
@@ -1983,7 +1983,7 @@ export default function AssetsPage() {
                                   value=""
                                   onChange={(e) => e.target.value && applyCameraMix(asset.shotId, base.id, e.target.value)}
                                   title={t("cameraMixTip")}
-                                  className="shrink-0 bg-muted/20 border border-border/60 rounded px-1 h-5 text-[11px] text-muted-foreground outline-none max-w-20"
+                                  className="shrink-0 bg-muted/20 border border-border/60 rounded px-1 h-5 text-xs text-muted-foreground outline-none max-w-20"
                                 >
                                   <option value="">{t("cameraMixPick")}</option>
                                   {candidates.map((p) => (
@@ -2029,7 +2029,7 @@ export default function AssetsPage() {
                           )}
                         </div>
 
-                        <div className="col-span-2 flex flex-wrap items-center gap-1.5 sm:col-span-1 sm:col-start-2">
+                        <div className="col-span-2 flex flex-wrap items-center gap-2 border-t border-border/60 pt-3 [&_button]:rounded-xl sm:col-span-1 sm:col-start-2">
                           {/* action buttons: AI shots can generate/regenerate; product_image shots can also trigger AI scene redraw from the product reference */}
                           {(asset.visualSource === "ai_generate" || asset.visualSource === "product_image") && (
                             <Button
@@ -2103,7 +2103,7 @@ export default function AssetsPage() {
                               (user-initiated paid call; the notice states what the retake changed) */}
                           {asset.isVideo && asset.keyframeUrl && videoModelTarget && (
                             <select
-                              className="h-7 w-24 rounded-md border border-border/60 bg-background px-1 text-[11px] text-muted-foreground"
+                              className="h-7 w-24 rounded-md border border-border/60 bg-background px-1 text-xs text-muted-foreground"
                               disabled={busy}
                               value=""
                               title={t("retakeDiagTip")}

@@ -159,15 +159,15 @@ export default function ProjectsPage() {
 
   return (
     <div className="min-h-screen grid-bg">
-      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
         {/* Page header: title + primary action, same pattern as the other library pages */}
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">{t("pageTitle")}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">{t("pageSubtitle")}</p>
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">{t("pageTitle")}</h1>
+            <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{t("pageSubtitle")}</p>
           </div>
           <Link href="/project/new">
-            <Button size="sm" className="brand-gradient text-white">
+            <Button size="sm" className="brand-gradient min-h-10 rounded-xl px-4 text-sm font-medium text-white">
               <LuPlus className="h-4 w-4" />
               <span className="ml-1.5">{t("newProject")}</span>
             </Button>
@@ -176,14 +176,14 @@ export default function ProjectsPage() {
 
         {/* projects / works view switch */}
         <div className="mb-5 flex flex-wrap items-center gap-3">
-          <div className="flex rounded-lg border border-border/50 p-0.5">
+          <div className="flex rounded-full border border-border/60 bg-secondary/70 p-1">
             {(["projects", "works"] as const).map((v) => (
               <button
                 key={v}
                 type="button"
                 onClick={() => setView(v)}
-                className={`rounded-md px-4 py-1.5 text-xs font-medium transition-colors ${
-                  view === v ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"
+                className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
+                  view === v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
                 }`}
               >
                 {t(v === "projects" ? "tabProjects" : "tabWorks")}
@@ -317,7 +317,7 @@ export default function ProjectsPage() {
           </div>
         ) : view === "works" ? (
           works.length === 0 ? (
-            <Card className="glass-card">
+            <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm">
               <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
                 <LuImage className="h-8 w-8 text-muted-foreground/60" />
                 <div>
@@ -330,33 +330,33 @@ export default function ProjectsPage() {
           ) : (
             <>
               <p className="mb-3 text-xs text-muted-foreground">{t("worksCount", { n: works.length })}</p>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 sm:gap-6">
                 {works.map((w) => {
                   const rel = formatRelativeTime(w.createdAt, locale);
                   return (
-                    <Card key={w.id} className="glass-card card-hover group overflow-hidden">
+                    <Card key={w.id} className="group h-full overflow-hidden rounded-2xl bg-card py-0 border-border/70 shadow-sm transition-[translate,box-shadow] duration-200 motion-safe:hover:-translate-y-1 hover:shadow-lg">
                       <CardContent className="p-0">
                         <Link href={`/project/${w.projectId}/export?compositionId=${encodeURIComponent(w.id)}`} className="block">
-                          <div className="relative aspect-[3/4] bg-muted/30">
+                          <div className="relative aspect-[3/4] overflow-hidden bg-secondary">
                             {w.thumbnailUrl ? (
                               // eslint-disable-next-line @next/next/no-img-element -- local file server, next/image adds nothing
-                              <img src={w.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
+                              <img src={w.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover motion-safe:transition-transform duration-500 ease-out motion-safe:group-hover:scale-105" />
                             ) : (
                               <div className="absolute inset-0 flex items-center justify-center">
                                 <LuPlay className="h-7 w-7 text-muted-foreground/50" />
                               </div>
                             )}
                             {w.label && (
-                              <span className="absolute left-1.5 top-1.5 max-w-[85%] truncate rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white">
+                              <span className="absolute left-3 top-3 max-w-[85%] truncate rounded-full bg-black/60 px-2.5 py-1 text-xs text-white backdrop-blur-md">
                                 {w.label}
                               </span>
                             )}
                           </div>
                         </Link>
-                        <div className="flex items-center justify-between gap-1 p-2.5">
+                        <div className="flex items-center justify-between gap-2 p-3 sm:p-4">
                           <div className="min-w-0">
-                            <p className="truncate text-xs font-medium">{w.productName || w.projectName || t("untitled")}</p>
-                            <p className="truncate text-[11px] text-muted-foreground">{rel}</p>
+                            <p className="truncate text-sm font-semibold">{w.productName || w.projectName || t("untitled")}</p>
+                            <p className="mt-1 truncate text-xs text-muted-foreground">{rel}</p>
                           </div>
                           <a
                             href={`${w.url}?download=1`}
@@ -374,7 +374,7 @@ export default function ProjectsPage() {
             </>
           )
         ) : rows.length === 0 ? (
-          <Card className="glass-card">
+          <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm">
             <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
               <LuFolderOpen className="h-8 w-8 text-muted-foreground/60" />
               <div>
@@ -390,19 +390,19 @@ export default function ProjectsPage() {
         ) : filtered.length === 0 ? (
           <p className="py-10 text-center text-sm text-muted-foreground">{t("noMatch")}</p>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {filtered.map((p) => {
               const rel = formatRelativeTime(p.updatedAt, locale);
               const poster = posterByProject.get(p.id) ?? (p.productImages?.[0] || null);
               return (
-                <Card key={p.id} className="glass-card card-hover group h-full overflow-hidden">
+                <Card key={p.id} className="group h-full overflow-hidden rounded-2xl bg-card py-0 border-border/70 shadow-sm transition-[translate,box-shadow] duration-200 motion-safe:hover:-translate-y-1 hover:shadow-lg">
                   <CardContent className="p-0">
                     <Link href={`/project/${p.id}/${stepFor(p.status)}`} className="block">
                       {/* poster: latest render's first frame, falling back to the product photo */}
-                      <div className="relative aspect-video bg-muted/30">
+                      <div className="relative aspect-video overflow-hidden bg-secondary">
                         {poster ? (
                           // eslint-disable-next-line @next/next/no-img-element -- local file server, next/image adds nothing
-                          <img src={poster} alt="" loading="lazy" className="h-full w-full object-cover" />
+                          <img src={poster} alt="" loading="lazy" className="h-full w-full object-cover motion-safe:transition-transform duration-500 ease-out motion-safe:group-hover:scale-105" />
                         ) : (
                           <div className="absolute inset-0 flex items-center justify-center">
                             <LuImage className="h-7 w-7 text-muted-foreground/40" />
@@ -410,13 +410,13 @@ export default function ProjectsPage() {
                         )}
                         <Badge
                           variant={p.status === "done" ? "default" : "secondary"}
-                          className="absolute left-2 top-2 text-[11px]"
+                          className="absolute left-3 top-3 rounded-full text-xs"
                         >
                           {tc(statusKeyFor(p.status))}
                         </Badge>
                       </div>
                       <div className="p-4 pb-3">
-                        <p className="min-w-0 truncate text-sm font-medium">
+                        <p className="min-w-0 truncate text-base font-semibold">
                           {p.name || p.productName || t("untitled")}
                         </p>
                         <p className="mt-1.5 truncate text-xs text-muted-foreground">
@@ -426,19 +426,19 @@ export default function ProjectsPage() {
                         </p>
                       </div>
                     </Link>
-                    <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-xs">
-                      {p.totalShots > 0 && <Link className="rounded-md bg-muted px-2 py-2 hover:underline" href={`/project/${p.id}/assets`}>
+                    <div className="mx-4 flex flex-wrap items-center gap-2 border-t border-border/60 py-3 text-xs">
+                      {p.totalShots > 0 && <Link className="rounded-full bg-secondary/70 px-3 py-2 font-medium transition-colors hover:bg-accent" href={`/project/${p.id}/assets`}>
                         {locale === "zh" ? "素材" : "Media"} {p.savedShots}/{p.totalShots}
                       </Link>}
                       {(p.status === "done" || p.status === "video" || p.status === "composing" || (p.totalShots > 0 && p.savedShots === p.totalShots)) &&
-                        <Link className="rounded-md border px-2 py-2 hover:bg-muted" href={`/project/${p.id}/video`}>{locale === "zh" ? "合成设置" : "Render settings"}</Link>}
+                        <Link className="rounded-full bg-secondary/70 px-3 py-2 font-medium transition-colors hover:bg-accent" href={`/project/${p.id}/video`}>{locale === "zh" ? "合成设置" : "Render settings"}</Link>}
                       <div className="flex-1" />
                       {folders.length > 0 && (
                         <select
                           value={folderAssignments[p.id] && validFolderIds.has(folderAssignments[p.id]) ? folderAssignments[p.id] : ""}
                           onChange={(e) => void assignProjectFolder(p.id, e.target.value || null)}
                           aria-label={locale === "zh" ? "所属文件夹" : "Folder"}
-                          className="h-7 max-w-[110px] truncate rounded-md border border-border/60 bg-background px-1.5 text-[11px] text-muted-foreground outline-none hover:border-primary/60"
+                          className="h-8 max-w-[110px] truncate rounded-full border border-border/70 bg-card px-2 text-xs text-muted-foreground hover:border-foreground/30"
                         >
                           <option value="">{locale === "zh" ? "未分类" : "No folder"}</option>
                           {folders.map((f) => (
@@ -450,7 +450,7 @@ export default function ProjectsPage() {
                         type="button"
                         onClick={() => handleDelete(p)}
                         title={t("deleteProject")}
-                        className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground/70 opacity-100 transition-colors hover:bg-red-500/15 hover:text-red-400 md:opacity-0 md:group-hover:opacity-100"
+                        className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                       >
                         <LuTrash2 className="h-3.5 w-3.5" />
                       </button>

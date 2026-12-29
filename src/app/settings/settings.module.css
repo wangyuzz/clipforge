@@ -1,48 +1,28 @@
 .workspace {
-  --rt-background: #f8f8fa;
-  --rt-surface: #fff;
-  --rt-raised: #f0f0f3;
-  --rt-input: #fcfcfd;
-  --rt-line: #e2e2e7;
-  --rt-ink: #1d1d21;
-  --rt-secondary: #62626c;
-  --rt-action: #242426;
-  --rt-action-hover: #3b3b41;
-  --rt-action-fg: #fff;
-  --rt-accent: #b93b18;
-  --rt-focus: #c74d26;
-  --rt-warm: #fff3e9;
-  --rt-glow: #ffdfca;
-  --rt-orbit: #ce684333;
-  --rt-emblem: #fff9f4;
-  --rt-emblem-shadow: 0 14px 32px #8f482321, 0 1px 3px #8f482319;
+  --rt-background: var(--background);
+  --rt-surface: var(--card);
+  --rt-raised: var(--secondary);
+  --rt-input: var(--background);
+  --rt-line: var(--border);
+  --rt-ink: var(--foreground);
+  --rt-secondary: var(--muted-foreground);
+  --rt-action: var(--primary);
+  --rt-action-hover: color-mix(in srgb, var(--primary) 88%, var(--background));
+  --rt-action-fg: var(--primary-foreground);
+  --rt-accent: var(--studio-accent);
+  --rt-focus: var(--studio-accent);
+  --rt-warm: color-mix(in srgb, var(--rt-accent) 9%, var(--card));
+  --rt-glow: color-mix(in srgb, var(--rt-accent) 18%, var(--card));
+  --rt-orbit: color-mix(in srgb, var(--rt-accent) 24%, transparent);
+  --rt-emblem: color-mix(in srgb, var(--rt-accent) 5%, var(--card));
+  --rt-emblem-shadow: var(--elevation-card);
   min-height: 100%;
   background: var(--rt-background);
   color: var(--rt-ink);
 }
 
-:global(.dark) .workspace {
-  --rt-background: #101010;
-  --rt-surface: #161616;
-  --rt-raised: #242424;
-  --rt-input: #1a1a1a;
-  --rt-line: #303033;
-  --rt-ink: #f3f3f5;
-  --rt-secondary: #b4b4bc;
-  --rt-action: #f1f1f3;
-  --rt-action-hover: #d9d9de;
-  --rt-action-fg: #1d1d21;
-  --rt-accent: #ffad86;
-  --rt-focus: #f78c5c;
-  --rt-warm: #251a17;
-  --rt-glow: #44251e;
-  --rt-orbit: #ff976a38;
-  --rt-emblem: #36231d;
-  --rt-emblem-shadow: 0 14px 36px #0a070758;
-}
-
 .page {
-  width: min(100%, 1128px);
+  width: min(100%, 1280px);
   margin-inline: auto;
   padding: clamp(22px, 4vw, 52px) clamp(16px, 3.4vw, 42px) 44px;
 }
@@ -86,7 +66,7 @@
 .modelHeader p {
   margin-top: 4px;
   color: var(--rt-secondary);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.45;
 }
 .saved {
@@ -108,7 +88,7 @@
 
 .layout {
   display: grid;
-  grid-template-columns: 176px minmax(0, 1fr);
+  grid-template-columns: 192px minmax(0, 1fr);
   align-items: start;
   gap: clamp(16px, 2.4vw, 31px);
 }
@@ -129,11 +109,11 @@
   gap: 9px;
   width: 100%;
   min-height: 39px;
-  border-radius: 9px;
+  border-radius: 12px;
   padding-inline: 9px;
   text-align: start;
   color: var(--rt-secondary);
-  font-size: 13px;
+  font-size: 14px;
 }
 .navigation button svg {
   width: 16px;
@@ -145,6 +125,8 @@
   color: var(--rt-ink);
 }
 .navigation button[aria-current="page"] {
+  background: var(--rt-warm);
+  box-shadow: inset 0 0 0 1px var(--rt-orbit);
   font-weight: 650;
 }
 .navigation button[aria-current="page"] svg:first-child {
@@ -186,10 +168,10 @@
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--rt-raised);
   color: var(--rt-secondary);
-  font-size: 13px;
+  font-size: 14px;
   overflow-wrap: anywhere;
 }
 .modelAccount svg {
@@ -201,17 +183,17 @@
 .connectionHint {
   margin-bottom: 10px;
   color: var(--rt-secondary);
-  font-size: 13px;
+  font-size: 14px;
 }
 .tools {
   display: grid;
-  gap: 9px;
-  margin-top: 14px;
+  gap: 12px;
+  margin-top: 18px;
 }
 .detail {
   min-width: 0;
   border: 1px solid var(--rt-line);
-  border-radius: 13px;
+  border-radius: 16px;
   background: var(--rt-surface);
 }
 .detail summary {
@@ -222,13 +204,30 @@
   padding: 10px 14px;
   list-style: none;
   color: var(--rt-secondary);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 550;
   cursor: pointer;
 }
 .detail summary::-webkit-details-marker {
   display: none;
 }
+.modelCard,
+.navigation {
+  box-shadow: var(--elevation-card);
+}
+.detail:hover,
+.detail[open] {
+  border-color: color-mix(in srgb, var(--rt-ink) 16%, var(--rt-line));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .navigation button,
+  .detail,
+  .detail summary {
+    transition: background-color var(--motion-snappy), color var(--motion-snappy),
+      border-color var(--motion-snappy), box-shadow var(--motion-snappy);
+  }
+}
+.detail[open] summary,
 .detail summary:hover {
   color: var(--rt-ink);
 }

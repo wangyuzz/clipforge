@@ -515,9 +515,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-screen bg-sidebar">
       {/* Desktop sidebar */}
-      <aside className={`sticky top-0 cf-shell-side hidden h-dvh shrink-0 flex-col transition-[width] md:flex ${collapsed ? "w-14" : "w-52"}`}>
+      <aside className={`sticky top-0 cf-shell-side hidden h-dvh shrink-0 flex-col border-r-0 transition-[width] md:flex ${collapsed ? "w-16" : "w-60"}`}>
         <div className="rc-brand-row" data-collapsed={collapsed}>
           <Link href="/" aria-label="片小二" className="cf-shell-brand">
             <img src="/randian-logo.png" alt="" width={30} height={30} />
@@ -556,19 +556,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             />
           )}
         </nav>
-        <div className={`space-y-1 border-t border-border/50 py-3 ${collapsed ? "px-2" : "px-3"}`}>
+        <div className={`space-y-1.5 border-t border-sidebar-border py-3 ${collapsed ? "px-2" : "px-3"}`}>
           {/* UI mode: beginner ⇄ director (hidden when collapsed — expand to switch) */}
           {!collapsed && (
-            <div className="mb-1 flex rounded-lg border border-border/50 p-0.5" title={t("uiModeTip")}>
+            <div className="mb-1.5 flex rounded-xl bg-foreground/[0.045] p-1 dark:bg-white/[0.05]" title={t("uiModeTip")}>
               {(["simple", "pro"] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
                   aria-pressed={uiMode === m}
                   onClick={() => setUiMode(m)}
-                  className={`flex-1 rounded-md py-1.5 text-xs transition-colors ${
+                  className={`flex-1 rounded-lg py-1.5 text-xs transition-[color,background-color,box-shadow] duration-150 ${
                     uiMode === m
-                      ? "bg-sidebar-accent font-medium text-foreground"
+                      ? "bg-card font-semibold text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -640,7 +640,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </DropdownMenu>
           </div>
         </header>}
-        <div className="min-w-0 flex-1"><ProjectListContext.Provider value={projects}>{children}</ProjectListContext.Provider></div>
+        <div className="min-w-0 flex-1 bg-background md:my-2 md:mr-2 md:overflow-x-clip md:rounded-2xl md:border md:border-border/70 md:shadow-[0_1px_3px_rgba(0,0,0,0.04)]"><ProjectListContext.Provider value={projects}>{children}</ProjectListContext.Provider></div>
       </div>
     </div>
   );

@@ -37,12 +37,12 @@ const categoryOptions = [
 
 // Category color mapping
 const categoryColorMap: Record<string, string> = {
-  beauty: "bg-pink-500/20 text-pink-400",
-  food: "bg-amber-500/20 text-amber-400",
-  home: "bg-blue-500/20 text-blue-400",
-  fashion: "bg-purple-500/20 text-purple-400",
-  tech: "bg-cyan-500/20 text-cyan-400",
-  other: "bg-zinc-500/20 text-zinc-400",
+  beauty: "bg-pink-50/95 text-pink-800 dark:bg-pink-950/95 dark:text-pink-200",
+  food: "bg-amber-50/95 text-amber-800 dark:bg-amber-950/95 dark:text-amber-200",
+  home: "bg-blue-50/95 text-blue-800 dark:bg-blue-950/95 dark:text-blue-200",
+  fashion: "bg-purple-50/95 text-purple-800 dark:bg-purple-950/95 dark:text-purple-200",
+  tech: "bg-cyan-50/95 text-cyan-800 dark:bg-cyan-950/95 dark:text-cyan-200",
+  other: "bg-zinc-50/95 text-zinc-800 dark:bg-zinc-950/95 dark:text-zinc-200",
 };
 
 // Category value → i18n key mapping
@@ -262,21 +262,21 @@ export default function ProductsPage() {
 
   return (
     <div className="min-h-screen grid-bg">
-      <main className="mx-auto max-w-6xl px-6 py-10">
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
         {/* Page title + add button */}
-        <div className="flex items-center justify-between mb-8">
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
               <span className="brand-gradient-text">{t("pageTitleAccent")}</span>{t("pageTitleRest")}
             </h1>
-            <p className="text-sm text-muted-foreground mt-1">
+            <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
               {t("pageSubtitle")}
             </p>
           </div>
           {!isFormOpen && (
             <div className="flex items-center gap-2">
               <Button
-                className="brand-gradient text-white"
+                className="brand-gradient min-h-10 rounded-xl px-4 text-sm font-medium text-white"
                 onClick={() => {
                   resetForm();
                   setIsFormOpen(true);
@@ -291,7 +291,7 @@ export default function ProductsPage() {
 
         {/* Add / edit form */}
         {isFormOpen && (
-          <Card className="glass-card ring-1 ring-primary/30 mb-8">
+          <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm ring-1 ring-primary/30 mb-8">
             <CardContent className="p-5 space-y-5">
               <h3 className="text-sm font-semibold">
                 {editingId ? t("formEditTitle") : t("formAddTitle")}
@@ -370,7 +370,7 @@ export default function ProductsPage() {
                 {/* Drag-and-drop upload area */}
                 {images.length < 5 && (
                   <div
-                    className={`relative border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-all ${
+                    className={`relative border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-colors ${
                       isDragging
                         ? "border-primary bg-primary/5"
                         : "border-border/60 hover:border-primary/50 hover:bg-muted/20"
@@ -431,12 +431,12 @@ export default function ProductsPage() {
                         {/* Delete button */}
                         <button
                           onClick={() => removeImage(img.id)}
-                          className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity hover:bg-red-500"
+                          className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 transition-opacity hover:bg-red-500"
                         >
                           <LuX className="w-3 h-3" />
                         </button>
                         {/* Hover overlay */}
-                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+                        <div className="pointer-events-none absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
                       </div>
                     ))}
                   </div>
@@ -497,7 +497,7 @@ export default function ProductsPage() {
                 </Button>
                 <Button
                   size="sm"
-                  className="brand-gradient text-white"
+                  className="brand-gradient min-h-10 rounded-xl px-4 text-sm font-medium text-white"
                   onClick={handleSave}
                   disabled={!name.trim() || isSaving}
                 >
@@ -511,7 +511,7 @@ export default function ProductsPage() {
         {/* Product list */}
         {products.length === 0 && !isFormOpen ? (
           // Empty state
-          <Card className="glass-card">
+          <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm">
             <CardContent className="flex flex-col items-center justify-center py-16 text-center">
               <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-muted/50">
                 <LuPackage className="w-7 h-7 text-muted-foreground" />
@@ -521,7 +521,7 @@ export default function ProductsPage() {
               </p>
               <div className="flex items-center gap-3">
                 <Button
-                  className="brand-gradient text-white"
+                  className="brand-gradient min-h-10 rounded-xl px-4 text-sm font-medium text-white"
                   onClick={() => {
                     resetForm();
                     setIsFormOpen(true);
@@ -547,21 +547,21 @@ export default function ProductsPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {products.map((product) => (
                   <Card
                     key={product.id}
-                    className="card-hover glass-card group"
+                    className="group h-full overflow-hidden rounded-2xl bg-card py-0 border-border/70 shadow-sm transition-[translate,box-shadow] duration-200 motion-safe:hover:-translate-y-1 hover:shadow-lg"
                   >
                     <CardContent className="p-0">
                       {/* Product thumbnail */}
-                      <div className="relative aspect-video bg-muted/30 rounded-t-lg overflow-hidden">
+                      <div className="relative aspect-[4/3] overflow-hidden bg-secondary">
                         {product.images.length > 0 ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
                             src={product.images[0]}
                             alt={product.name}
-                            className="h-full w-full object-cover"
+                            className="h-full w-full object-cover motion-safe:transition-transform duration-500 ease-out motion-safe:group-hover:scale-105"
                           />
                         ) : (
                           <div className="absolute inset-0 flex items-center justify-center">
@@ -569,7 +569,7 @@ export default function ProductsPage() {
                           </div>
                         )}
                         {/* Category badge */}
-                        <div className="absolute top-2 left-2">
+                        <div className="absolute top-3 left-3">
                           <Badge
                             className={`${
                               categoryColorMap[product.category] || categoryColorMap.other
@@ -579,13 +579,13 @@ export default function ProductsPage() {
                           </Badge>
                         </div>
                         {/* Floating action buttons */}
-                        <div className="absolute top-2 right-2 flex gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+                        <div className="absolute top-3 right-3 flex gap-1.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
                               startEdit(product);
                             }}
-                            className="flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white hover:bg-primary hover:text-primary-foreground transition-colors"
+                            className="flex size-8 items-center justify-center rounded-full bg-black/60 backdrop-blur-md text-white hover:bg-primary hover:text-primary-foreground transition-colors"
                           >
                             <LuPencil className="w-3.5 h-3.5" />
                           </button>
@@ -594,7 +594,7 @@ export default function ProductsPage() {
                               e.stopPropagation();
                               handleDelete(product.id);
                             }}
-                            className="flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white hover:bg-red-500 transition-colors"
+                            className="flex size-8 items-center justify-center rounded-full bg-black/60 backdrop-blur-md text-white hover:bg-red-500 transition-colors"
                           >
                             <LuTrash2 className="w-3.5 h-3.5" />
                           </button>
@@ -602,7 +602,7 @@ export default function ProductsPage() {
                       </div>
                       {/* Product info */}
                       <div className="p-4">
-                        <h3 className="font-medium text-sm truncate group-hover:text-primary transition-colors">
+                        <h3 className="font-semibold text-base truncate">
                           {product.name}
                         </h3>
                         <div className="flex items-center justify-between mt-2">
@@ -617,7 +617,7 @@ export default function ProductsPage() {
                         </div>
                         {/* Make video: beginner mode routes to the one-tap studio, director mode to the full advanced form — both pre-fill via productId */}
                         <Link href={`${uiMode === "pro" ? "/project/new" : "/start"}?productId=${product.id}`} className="block mt-3">
-                          <Button size="sm" className="w-full brand-gradient text-white border-0">
+                          <Button size="sm" className="w-full h-9 rounded-xl border-0 bg-secondary text-foreground hover:bg-accent">
                             <LuVideo className="w-3.5 h-3.5 mr-1.5" />
                             {t("makeVideo")}
                           </Button>

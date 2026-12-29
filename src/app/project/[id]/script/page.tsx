@@ -26,12 +26,12 @@ import { ThinkingProgress } from "@/components/thinking-progress";
 
 // shot type labels (label changed to i18n key, resolved per locale at render time)
 const shotTypeLabels: Record<Shot["type"], { labelKey: string; color: string }> = {
-  hook: { labelKey: "shotTypeHook", color: "bg-red-500/20 text-red-400" },
-  pain_point: { labelKey: "shotTypePainPoint", color: "bg-orange-500/20 text-orange-400" },
-  product_reveal: { labelKey: "shotTypeProductReveal", color: "bg-blue-500/20 text-blue-400" },
-  demo: { labelKey: "shotTypeDemo", color: "bg-green-500/20 text-green-400" },
-  social_proof: { labelKey: "shotTypeSocialProof", color: "bg-purple-500/20 text-purple-400" },
-  cta: { labelKey: "shotTypeCta", color: "bg-amber-500/20 text-amber-400" },
+  hook: { labelKey: "shotTypeHook", color: "bg-rose-500/12 text-rose-700 dark:text-rose-300" },
+  pain_point: { labelKey: "shotTypePainPoint", color: "bg-orange-500/12 text-orange-700 dark:text-orange-300" },
+  product_reveal: { labelKey: "shotTypeProductReveal", color: "bg-sky-500/12 text-sky-700 dark:text-sky-300" },
+  demo: { labelKey: "shotTypeDemo", color: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" },
+  social_proof: { labelKey: "shotTypeSocialProof", color: "bg-violet-500/12 text-violet-700 dark:text-violet-300" },
+  cta: { labelKey: "shotTypeCta", color: "bg-amber-500/12 text-amber-700 dark:text-amber-300" },
 };
 
 // script style → i18n key (resolved per locale at render time)
@@ -454,7 +454,7 @@ export default function ScriptPage() {
         {headerBar}
         <div className="max-w-4xl mx-auto px-6 py-8 space-y-4" aria-busy="true" aria-label={t("loadingScripts")}>
           {[0, 1, 2].map((i) => (
-            <Card key={i} className="glass-card animate-pulse">
+            <Card key={i} className="rounded-2xl bg-card py-0 border-border/80 shadow-sm animate-pulse">
               <CardContent className="p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="h-4 w-40 rounded bg-muted/60" />
@@ -540,13 +540,13 @@ export default function ScriptPage() {
     <div className="min-h-screen grid-bg">
       {headerBar}
 
-      <main className="mx-auto max-w-7xl px-6 py-8">
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
         {uiMode === "simple" ? (
           /* Beginner view: clear storyboard preview → Step 2 Assets (follows 1 脚本 → 2 素材 → 3 合成 → 4 导出 strictly) */
           <div className="mx-auto max-w-3xl space-y-5">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
-                <h2 className="text-xl font-bold">{currentScript?.title || t("simpleTitle")}</h2>
+                <h2 className="text-2xl font-semibold tracking-tight">{currentScript?.title || t("simpleTitle")}</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
                   {locale === "zh"
                     ? `共 ${currentScript?.shots.length ?? 0} 个分镜 · 约 ${currentScript?.totalDuration ?? 0} 秒${savedShots > 0 ? ` · 已完成 ${savedShots}/${currentScript?.shots.length ?? 0} 个素材` : " · 确认分镜后进入下一步生成素材"}`
@@ -579,7 +579,7 @@ export default function ScriptPage() {
                     onClick={() => void persistSelection(idx)}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
                       selectedScript === idx
-                        ? "border-primary bg-primary/10 text-primary"
+                        ? "bg-card text-foreground ring-2 ring-[var(--studio-accent)]/70 border-[var(--studio-accent)]/40"
                         : "border-border/70 bg-card text-muted-foreground hover:border-foreground/30 hover:text-foreground"
                     }`}
                   >
@@ -598,27 +598,27 @@ export default function ScriptPage() {
               writtenChars={genChars}
             />
 
-            <div className="space-y-2.5">
+            <div className="space-y-4">
               {currentScript?.shots.map((shot, idx) => {
                 const info = shotTypeLabels[shot.type] ?? { labelKey: "shotTypeDemo", color: "bg-muted text-muted-foreground" };
                 return (
-                  <Card key={shot.shotId} className="glass-card">
-                    <CardContent className="p-4 space-y-2">
+                  <Card key={shot.shotId} className="rounded-2xl bg-card py-0 border-border/80 shadow-sm transition-[border-color,box-shadow] duration-200 hover:shadow-md">
+                    <CardContent className="p-4 sm:p-5 space-y-3">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold tabular-nums text-muted-foreground">
+                        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-secondary text-sm font-semibold tabular-nums text-foreground">
                           {String(idx + 1).padStart(2, "0")}
                         </span>
-                        <Badge className={`${info.color} border-0 text-[11px]`}>{t(info.labelKey)}</Badge>
-                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
+                        <Badge className={`${info.color} h-6 rounded-full border-0 px-2.5 transition-colors text-xs`}>{t(info.labelKey)}</Badge>
+                        <span className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
                           <LuClock className="h-3 w-3" />
                           {shot.duration}s
                         </span>
                       </div>
                       {shot.voiceover && (
-                        <p className="text-sm font-medium leading-relaxed text-foreground">{shot.voiceover}</p>
+                        <p className="text-base font-medium leading-relaxed text-foreground">{shot.voiceover}</p>
                       )}
                       {shot.description && (
-                        <p className="text-xs leading-relaxed text-muted-foreground">{shot.description}</p>
+                        <p className="text-sm leading-relaxed text-muted-foreground">{shot.description}</p>
                       )}
                     </CardContent>
                   </Card>
@@ -648,16 +648,16 @@ export default function ScriptPage() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* left panel: script option selection */}
           <div className="lg:col-span-1">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <h2 className="text-base font-semibold">{t("scriptOptions")}</h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {selectionFailed && <span role="alert" className="text-xs text-destructive">{locale === "zh" ? "切换失败，请重试" : "Switch failed. Try again."}</span>}
                 {switching && <LuLoaderCircle className="animate-spin" />}
                 {selectionTip && (
-                  <span className="text-xs text-green-400 animate-in fade-in">{t("selectionSaved")}</span>
+                  <span className="text-xs text-emerald-700 dark:text-emerald-300 animate-in fade-in">{t("selectionSaved")}</span>
                 )}
                 {savedTip && (
-                  <span className="text-xs text-green-400 animate-in fade-in">{t("savedAsTemplate")}</span>
+                  <span className="text-xs text-emerald-700 dark:text-emerald-300 animate-in fade-in">{t("savedAsTemplate")}</span>
                 )}
                 <Button variant="outline" size="sm" className="text-xs" onClick={handleSaveAsTemplate}>
                   <LuBookmarkPlus className="w-3.5 h-3.5 mr-1" />
@@ -674,12 +674,12 @@ export default function ScriptPage() {
               {scripts.map((script, index) => (
                 <Card
                   key={script.id}
-                  className={`cursor-pointer transition-all ${selectedScript === index ? "ring-2 ring-primary neon-glow" : "glass-card card-hover"}`}
+                  className={`cursor-pointer rounded-2xl border py-0 transition-[border-color,box-shadow,background-color] ${selectedScript === index ? "ring-2 ring-[var(--studio-accent)]/70 border-[var(--studio-accent)]/40 bg-[var(--studio-accent)]/5" : "border-border/70 ring-0 hover:border-foreground/20 hover:shadow-md"}`}
                   onClick={() => persistSelection(index)}
                 >
                   <CardContent className="p-4">
                     <div className="flex items-start justify-between mb-2">
-                      <h3 className="font-medium text-sm">{script.title}</h3>
+                      <h3 className="min-w-0 text-base font-semibold [overflow-wrap:anywhere]">{script.title}</h3>
                       <Badge variant="secondary" className="text-xs shrink-0 ml-2">
                         {styleLabelKeys[script.styleType] ? t(styleLabelKeys[script.styleType]) : script.styleType}
                       </Badge>
@@ -692,9 +692,9 @@ export default function ScriptPage() {
                     <div className="mt-3 flex gap-0.5 h-1.5 rounded-full overflow-hidden">
                       {script.shots.map((shot) => {
                         const colors: Record<string, string> = {
-                          hook: "bg-red-500", pain_point: "bg-orange-500",
-                          product_reveal: "bg-blue-500", demo: "bg-green-500",
-                          social_proof: "bg-purple-500", cta: "bg-amber-500",
+                          hook: "bg-rose-500", pain_point: "bg-orange-500",
+                          product_reveal: "bg-sky-500", demo: "bg-emerald-500",
+                          social_proof: "bg-violet-500", cta: "bg-amber-500",
                         };
                         return (
                           <div
@@ -714,12 +714,12 @@ export default function ScriptPage() {
           {/* right panel: shot detail editing */}
           <div className="lg:col-span-2">
             <Tabs defaultValue="timeline" className="w-full">
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <TabsList>
                   <TabsTrigger value="timeline">{t("tabTimeline")}</TabsTrigger>
                   <TabsTrigger value="text">{t("tabText")}</TabsTrigger>
                 </TabsList>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="outline"
                     className="text-sm"
@@ -764,22 +764,22 @@ export default function ScriptPage() {
                 className="mb-4"
               />
               {judgeError && (
-                <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/5 px-4 py-2.5 text-xs text-red-400">{judgeError}</div>
+                <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/5 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">{judgeError}</div>
               )}
               {judgeReport && (
-                <Card className="glass-card mb-4">
+                <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm mb-4">
                   <CardContent className="p-4 space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-semibold">⚖️ {t("judgeReportTitle")}</span>
                       <div className="flex items-center gap-2">
                         {judgeApplied ? (
-                          <span className="text-xs text-green-400">{t("judgeAppliedTip")}</span>
+                          <span className="text-xs text-emerald-700 dark:text-emerald-300">{t("judgeAppliedTip")}</span>
                         ) : autoApplicableRewrites(judgeReport).length + autoApplicableDescriptionRewrites(judgeReport).length > 0 ? (
                           <Button size="sm" className="h-7 text-xs brand-gradient text-white" disabled={judgeApplying} onClick={applyJudgeRewrites}>
                             {judgeApplying ? t("judgeApplying") : t("judgeApply", { n: autoApplicableRewrites(judgeReport).length + autoApplicableDescriptionRewrites(judgeReport).length })}
                           </Button>
                         ) : (
-                          <span className="text-xs text-green-400">{t("judgeAllPass")}</span>
+                          <span className="text-xs text-emerald-700 dark:text-emerald-300">{t("judgeAllPass")}</span>
                         )}
                         <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setJudgeReport(null)}>{tc("cancel")}</Button>
                       </div>
@@ -790,14 +790,14 @@ export default function ScriptPage() {
                         <div key={v.judge} className="rounded-lg border border-border/60 p-2.5">
                           <div className="text-xs font-medium mb-1">
                             {locale === "zh" ? JUDGE_META[v.judge].zh : JUDGE_META[v.judge].en}
-                            {v.issues.length === 0 && <span className="ml-2 text-green-400">✓</span>}
+                            {v.issues.length === 0 && <span className="ml-2 text-emerald-700 dark:text-emerald-300">✓</span>}
                           </div>
                           {v.issues.length > 0 && (
                             <ul className="space-y-1 text-xs text-muted-foreground">
                               {v.issues.map((iss, i) => (
                                 <li key={i}>
                                   {typeof iss.shotId === "number" && <span className="text-primary mr-1">#{iss.shotId}</span>}
-                                  <span className={`mr-1 rounded px-1 text-[10px] ${iss.tier === "invariant" ? "bg-red-500/15 text-red-400" : iss.tier === "default" ? "bg-amber-500/15 text-amber-500" : "bg-muted text-muted-foreground"}`}>
+                                  <span className={`mr-1 rounded px-1 text-xs ${iss.tier === "invariant" ? "bg-red-500/15 text-rose-700 dark:text-rose-300" : iss.tier === "default" ? "bg-amber-500/15 text-amber-500" : "bg-muted text-muted-foreground"}`}>
                                     {t(`judgeTier_${iss.tier}`)}
                                   </span>
                                   {iss.issue}
@@ -818,7 +818,7 @@ export default function ScriptPage() {
                               <div className="text-muted-foreground line-through decoration-red-400/60">#{rw.shotId} {orig}</div>
                               <div>
                                 #{rw.shotId} {rw.voiceover}
-                                {rw.tier === "taste" && <span className="ml-1 rounded bg-muted px-1 text-[10px] text-muted-foreground">{t("judgeTasteOnly")}</span>}
+                                {rw.tier === "taste" && <span className="ml-1 rounded bg-muted px-1 text-xs text-muted-foreground">{t("judgeTasteOnly")}</span>}
                               </div>
                             </div>
                           );
@@ -827,11 +827,11 @@ export default function ScriptPage() {
                           const orig = currentScript?.shots.find((s) => s.shotId === rw.shotId)?.description ?? "";
                           return (
                             <div key={`d${rw.shotId}`} className="rounded-lg border border-border/60 p-2.5 text-xs space-y-1">
-                              <div className="text-[10px] text-muted-foreground">{t("judgeDescRewrite")}</div>
+                              <div className="text-xs text-muted-foreground">{t("judgeDescRewrite")}</div>
                               <div className="text-muted-foreground line-through decoration-red-400/60">#{rw.shotId} {orig}</div>
                               <div>
                                 #{rw.shotId} {rw.description}
-                                {rw.tier === "taste" && <span className="ml-1 rounded bg-muted px-1 text-[10px] text-muted-foreground">{t("judgeTasteOnly")}</span>}
+                                {rw.tier === "taste" && <span className="ml-1 rounded bg-muted px-1 text-xs text-muted-foreground">{t("judgeTasteOnly")}</span>}
                               </div>
                             </div>
                           );
@@ -845,7 +845,7 @@ export default function ScriptPage() {
               {/* regenerate errors (e.g. missing LLM key) used to fail silently in this view —
                   render them here with a direct jump to Settings */}
               {genError && (
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/40 bg-red-500/5 px-4 py-2.5 text-xs text-red-400">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/40 bg-red-500/5 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">
                   <span>{genError}</span>
                   <Link href="/settings?tab=llm" className="shrink-0 text-primary underline underline-offset-2 hover:text-primary/80">
                     {t("goToSettings")}
@@ -900,7 +900,7 @@ export default function ScriptPage() {
                                   it.status === "pass"
                                     ? "text-muted-foreground"
                                     : it.status === "fail"
-                                    ? "text-red-400"
+                                    ? "text-rose-700 dark:text-rose-300"
                                     : "text-amber-400"
                                 }
                               >
@@ -937,17 +937,17 @@ export default function ScriptPage() {
                   {currentScript?.shots.map((shot, index) => {
                     const typeInfo = shotTypeLabels[shot.type];
                     return (
-                      <Card key={shot.shotId} className="glass-card overflow-hidden">
+                      <Card key={shot.shotId} className="rounded-2xl bg-card py-0 border-border/80 shadow-sm transition-[border-color,box-shadow] duration-200 hover:shadow-md">
                         <CardContent className="p-0">
-                          <div className="flex">
+                          <div className="flex flex-col sm:flex-row">
                             {/* left-side index and type */}
-                            <div className="flex flex-col items-center justify-center w-16 py-4 border-r border-border/50 shrink-0">
-                              <span className="text-lg font-bold text-muted-foreground/50">{String(index + 1).padStart(2, "0")}</span>
-                              <Badge className={`${typeInfo.color} border-0 text-[10px] mt-1`}>{t(typeInfo.labelKey)}</Badge>
-                              <span className="text-[10px] text-muted-foreground mt-1">{shot.duration}s</span>
+                            <div className="flex flex-wrap items-center gap-2 bg-secondary/50 px-4 py-3 sm:flex-col sm:justify-center sm:w-32 sm:px-1 sm:py-5 sm:border-r border-border/60 shrink-0">
+                              <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-card shadow-sm text-sm font-semibold tabular-nums text-foreground">{String(index + 1).padStart(2, "0")}</span>
+                              <Badge className={`${typeInfo.color} h-6 rounded-full border-0 px-2.5 transition-colors text-xs mt-1`}>{t(typeInfo.labelKey)}</Badge>
+                              <span className="text-xs text-muted-foreground mt-1">{shot.duration}s</span>
                             </div>
                             {/* right-side content */}
-                            <div className="flex-1 p-4">
+                            <div className="min-w-0 flex-1 p-4 sm:p-5 [overflow-wrap:anywhere]">
                               <div className="flex items-start justify-between gap-4">
                                 <div className="flex-1">
                                   <p className="text-sm leading-relaxed mb-2">{shot.description}</p>
@@ -972,7 +972,7 @@ export default function ScriptPage() {
                                   </div>
                                 </div>
                                 {/* visual preview: product image shots rotate through uploaded product photos; AI shots have no image yet at this stage */}
-                                <div className="w-20 h-14 bg-muted/30 rounded-md shrink-0 overflow-hidden flex items-center justify-center border border-border/30 relative">
+                                <div className="w-16 sm:w-24 aspect-video bg-secondary rounded-xl shrink-0 overflow-hidden flex items-center justify-center relative">
                                   {shot.visualSource === "product_image" && projectMeta?.productImages?.length ? (
                                     // eslint-disable-next-line @next/next/no-img-element
                                     <img
@@ -988,7 +988,7 @@ export default function ScriptPage() {
                                       className="absolute inset-0 w-full h-full object-cover"
                                     />
                                   ) : shot.visualSource === "product_image" ? (
-                                    <span className="text-[10px] text-muted-foreground">{t("productImageShort")}</span>
+                                    <span className="text-xs text-muted-foreground">{t("productImageShort")}</span>
                                   ) : (
                                     <LuImage className="w-4 h-4 text-muted-foreground/40" />
                                   )}
@@ -998,7 +998,7 @@ export default function ScriptPage() {
                               {editingShotId === shot.shotId ? (
                                 <div className="mt-3 space-y-2 rounded-md border border-primary/30 bg-primary/5 p-2.5">
                                   <div>
-                                    <label className="text-[10px] text-muted-foreground">{t("editVoiceoverLabel")}</label>
+                                    <label className="text-xs text-muted-foreground">{t("editVoiceoverLabel")}</label>
                                     <Textarea
                                       className="mt-1 min-h-[64px] bg-background/50 text-xs leading-relaxed"
                                       value={editDraft.voiceover}
@@ -1006,7 +1006,7 @@ export default function ScriptPage() {
                                     />
                                   </div>
                                   <div>
-                                    <label className="text-[10px] text-muted-foreground">{t("editDescriptionLabel")}</label>
+                                    <label className="text-xs text-muted-foreground">{t("editDescriptionLabel")}</label>
                                     <Textarea
                                       className="mt-1 min-h-[48px] bg-background/50 text-xs leading-relaxed"
                                       value={editDraft.description}
@@ -1014,14 +1014,14 @@ export default function ScriptPage() {
                                     />
                                   </div>
                                   <div className="flex items-center justify-end gap-2">
-                                    {editStatus === "failed" && <span className="text-[10px] text-red-400 mr-auto">{t("editSaveFailed")}</span>}
+                                    {editStatus === "failed" && <span className="text-xs text-rose-700 dark:text-rose-300 mr-auto">{t("editSaveFailed")}</span>}
                                     <Button variant="outline" size="sm" className="h-7 text-xs" onClick={cancelEditShot}>{tc("cancel")}</Button>
                                     <Button size="sm" className="h-7 text-xs brand-gradient text-white" disabled={editStatus === "saving"} onClick={() => saveEditShot(shot.shotId)}>{tc("save")}</Button>
                                   </div>
                                 </div>
                               ) : (
                                 shot.voiceover && (
-                                  <div className="mt-3 p-2.5 bg-muted/30 rounded-md">
+                                  <div className="mt-4 p-3 bg-secondary/60 rounded-xl">
                                     <p className="text-xs text-muted-foreground leading-relaxed">
                                       🎙 {shot.voiceover}
                                     </p>
@@ -1038,7 +1038,7 @@ export default function ScriptPage() {
               </TabsContent>
 
               <TabsContent value="text" className="mt-0">
-                <Card className="glass-card">
+                <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm">
                   <CardContent className="p-6 space-y-4">
                     <h3 className="font-medium text-sm mb-2">{t("fullVoiceover")}</h3>
                     {/* read-only preview: per-shot editing happens in the timeline tab (avoids the old
@@ -1048,7 +1048,7 @@ export default function ScriptPage() {
                       className="min-h-[300px] bg-background/50 text-sm leading-relaxed cursor-default"
                       value={currentScript?.shots.map((s) => s.voiceover).filter(Boolean).join("\n\n") ?? ""}
                     />
-                    <p className="text-[11px] text-muted-foreground">{t("textReadOnlyHint")}</p>
+                    <p className="text-xs text-muted-foreground">{t("textReadOnlyHint")}</p>
                     <p className="text-xs text-muted-foreground">
                       {t("statsChars", { n: currentScript?.shots.reduce((sum, s) => sum + (s.voiceover?.length || 0), 0) ?? 0 })} ·
                       {t("statsDuration", { n: currentScript?.totalDuration ?? 0 })} ·
@@ -1066,7 +1066,7 @@ export default function ScriptPage() {
       {/* save template dialog */}
       {showSaveDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <Card className="glass-card w-full max-w-md mx-4">
+          <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm w-full max-w-md mx-4">
             <CardContent className="p-6 space-y-4">
               <h3 className="text-base font-semibold">{t("saveTemplateTitle")}</h3>
               <p className="text-xs text-muted-foreground">{t("saveTemplateDesc")}</p>
@@ -1087,7 +1087,7 @@ export default function ScriptPage() {
       {/* regeneration confirmation dialog: deleting old scripts is irreversible, guard against accidental clicks */}
       {regenConfirmOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <Card className="glass-card w-full max-w-md mx-4">
+          <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm w-full max-w-md mx-4">
             <CardContent className="p-6 space-y-4">
               <h3 className="text-base font-semibold flex items-center gap-2">
                 <LuTriangleAlert className="w-4 h-4 text-amber-400 shrink-0" />

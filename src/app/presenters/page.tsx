@@ -13,12 +13,13 @@ export default function PresentersPage() {
 
   return (
     <div className="min-h-screen grid-bg">
-      <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
-        <div className="mb-6">
-          <h1 className="text-2xl font-bold tracking-tight">{t("pageTitle")}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{t("pageSubtitle")}</p>
-        </div>
-        <PresenterManager />
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
+        <PresenterManager header={(
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">{t("pageTitle")}</h1>
+            <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{t("pageSubtitle")}</p>
+          </div>
+        )} />
       </main>
     </div>
   );
