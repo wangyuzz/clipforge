@@ -765,6 +765,7 @@ export function TemplateRemixStudio({
             <span className="text-xs text-muted-foreground">{t("slotsSectionHint")}</span>
           </div>
 
+          <div className={styles.slotGrid} data-single={template.slots.length === 1 || undefined}>
           {template.slots.map((slot) => {
             const state = slotStates[slot.key];
             const isActor = slot.role === "actor_identity" || slot.role === "actor_secondary";
@@ -773,13 +774,13 @@ export function TemplateRemixStudio({
             return (
               <div key={slot.key} className={styles.slotCard}>
                 <div className={styles.slotHeader}>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-sm font-semibold">
                       {locale === "en" ? slot.labelEn : slot.label}
                     </span>
                     <Badge
                       variant={slot.required ? "default" : "secondary"}
-                      className="text-[10px]"
+                      className="shrink-0 text-[10px]"
                     >
                       {slot.required ? t("slotRequired") : t("slotOptional")}
                     </Badge>
@@ -796,7 +797,7 @@ export function TemplateRemixStudio({
                           if (p?.images?.[0]) setSlotPresetImage(slot.key, p.images[0], p.name);
                           e.target.value = "";
                         }}
-                        className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground"
+                        className="h-7 max-w-[132px] truncate rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground"
                       >
                         <option value="" disabled>
                           {t("pickFromProducts")}
@@ -820,7 +821,7 @@ export function TemplateRemixStudio({
                           }
                           e.target.value = "";
                         }}
-                        className="h-7 rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground"
+                        className="h-7 max-w-[132px] truncate rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground"
                       >
                         <option value="" disabled>
                           {t("pickFromPresenters")}
@@ -850,7 +851,7 @@ export function TemplateRemixStudio({
                 />
 
                 <div
-                  className={styles.slotDrop}
+                  className={`${styles.slotDrop}${state?.previewUrl ? ` ${styles.slotDropFilled}` : ""}`}
                   onClick={() => fileInputRefs.current[slot.key]?.click()}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => {
@@ -876,23 +877,38 @@ export function TemplateRemixStudio({
                       <img
                         src={state.previewUrl}
                         alt={locale === "en" ? slot.labelEn : slot.label}
-                        onClick={() => fileInputRefs.current[slot.key]?.click()}
-                        className="cursor-pointer"
-                      />
-                      <button
-                        type="button"
                         onClick={() =>
                           setLightboxImage({
                             url: state.previewUrl!,
                             label: locale === "en" ? slot.labelEn : slot.label,
                           })
                         }
-                        aria-label={locale === "zh" ? "查看大图" : "Preview image"}
-                        title={locale === "zh" ? "查看大图" : "Preview image"}
-                        className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-black/85"
-                      >
-                        <Maximize2 size={12} />
-                      </button>
+                        className="cursor-zoom-in"
+                      />
+                      <div className={styles.slotOverlayBar}>
+                        <button
+                          type="button"
+                          onClick={() => fileInputRefs.current[slot.key]?.click()}
+                          className={styles.slotOverlayBtn}
+                        >
+                          <Upload size={12} />
+                          <span>{locale === "zh" ? "更换" : "Replace"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxImage({
+                              url: state.previewUrl!,
+                              label: locale === "en" ? slot.labelEn : slot.label,
+                            })
+                          }
+                          aria-label={locale === "zh" ? "查看大图" : "Preview image"}
+                          title={locale === "zh" ? "查看大图" : "Preview image"}
+                          className={styles.slotOverlayIconBtn}
+                        >
+                          <Maximize2 size={12} />
+                        </button>
+                      </div>
                       <button
                         type="button"
                         onClick={() => clearSlot(slot.key)}
@@ -903,10 +919,10 @@ export function TemplateRemixStudio({
                       </button>
                     </div>
                   ) : (
-                    <div className="flex flex-col items-center gap-1.5 text-center">
-                      <ImagePlus size={24} className="text-muted-foreground" />
+                    <div className="flex flex-col items-center gap-1.5 px-3 text-center">
+                      <ImagePlus size={22} className="text-muted-foreground" />
                       <span className="text-xs font-medium">{t("clickOrDropImage")}</span>
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="line-clamp-2 text-[11px] text-muted-foreground">
                         {locale === "en" ? slot.hintEn : slot.hint}
                       </span>
                     </div>
@@ -915,6 +931,7 @@ export function TemplateRemixStudio({
               </div>
             );
           })}
+          </div>
 
           {mobile && (
             <div className={styles.mobileOptions}>
@@ -976,12 +993,14 @@ export function TemplateRemixStudio({
                   </Link>
                 </div>
               </div>
-              <video
-                src={result.url}
-                controls
-                playsInline
-                className="mx-auto max-h-[440px] rounded-xl bg-black"
-              />
+              <div className="flex justify-center rounded-xl bg-zinc-950/90 p-2">
+                <video
+                  src={result.url}
+                  controls
+                  playsInline
+                  className="max-h-[460px] w-auto max-w-full rounded-lg bg-black"
+                />
+              </div>
             </div>
           )}
 
@@ -1032,12 +1051,17 @@ export function TemplateRemixStudio({
                 if (!activeModel) chooseModel();
                 else void handleGenerate();
               }}
-              className={styles.generateBtn}
+              className={result && activeModel ? styles.regenerateBtn : styles.generateBtn}
             >
               {isGenerating ? (
                 <>
                   <Loader2 size={16} className="animate-spin" />
                   {t("generatingBtn")}
+                </>
+              ) : result && activeModel ? (
+                <>
+                  <RefreshCw size={15} />
+                  {locale === "zh" ? "再生成一条" : "Generate another"}
                 </>
               ) : (
                 <>

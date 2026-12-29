@@ -405,12 +405,33 @@ video.posterMedia { object-fit: contain; }
   margin: 0 auto;
 }
 
+.slotGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.slotGrid[data-single="true"] {
+  grid-template-columns: minmax(0, 340px);
+}
+
+@media (max-width: 640px) {
+  .slotGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .slotCard {
-  border-radius: 14px;
+  border-radius: 16px;
   border: 1px solid var(--border);
   background: var(--card);
-  padding: 14px 16px;
-  margin-bottom: 14px;
+  padding: 12px 14px 14px;
+  box-shadow: var(--elevation-card);
+  transition: border-color var(--motion-snappy), box-shadow var(--motion-snappy);
+}
+
+.slotCard:hover {
+  border-color: color-mix(in srgb, var(--foreground) 15%, transparent);
 }
 
 .slotHeader {
@@ -419,12 +440,14 @@ video.posterMedia { object-fit: contain; }
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 10px;
+  min-height: 28px;
   flex-wrap: wrap;
 }
 
 .slotDrop {
   position: relative;
-  min-height: 128px;
+  aspect-ratio: 4 / 3;
+  width: 100%;
   border-radius: 12px;
   border: 1.5px dashed var(--input);
   background: var(--muted);
@@ -434,7 +457,15 @@ video.posterMedia { object-fit: contain; }
   justify-content: center;
   padding: 12px;
   cursor: pointer;
-  transition: border-color 0.15s, background-color 0.15s;
+  overflow: hidden;
+  transition: border-color var(--motion-snappy), background-color var(--motion-snappy);
+}
+
+.slotDropFilled {
+  padding: 0;
+  border-style: solid;
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--muted) 65%, var(--background));
 }
 
 .slotDrop:hover {
@@ -443,33 +474,95 @@ video.posterMedia { object-fit: contain; }
 
 .slotPreviewBox {
   position: relative;
-  width: 112px;
-  height: 112px;
-  border-radius: 10px;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
-  border: 1px solid var(--border);
-  background: var(--background);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .slotPreviewBox img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  display: block;
+  transition: transform var(--motion-smooth);
 }
 
-.slotClearBtn {
+.slotPreviewBox:hover img {
+  transform: scale(1.02);
+}
+
+.slotOverlayBar {
   position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 24px;
-  height: 24px;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.slotOverlayBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
   border-radius: 999px;
-  border: 0;
-  background: rgba(15, 16, 20, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(18, 18, 22, 0.72);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-snappy), transform var(--motion-snappy);
+}
+
+.slotOverlayBtn:hover {
+  background: rgba(18, 18, 22, 0.9);
+}
+
+.slotOverlayIconBtn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(18, 18, 22, 0.72);
+  backdrop-filter: blur(8px);
   color: #fff;
   display: grid;
   place-items: center;
   cursor: pointer;
+  transition: background-color var(--motion-snappy), transform var(--motion-snappy);
+}
+
+.slotOverlayIconBtn:hover {
+  background: rgba(18, 18, 22, 0.9);
+}
+
+.slotClearBtn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(18, 18, 22, 0.76);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color var(--motion-snappy);
+}
+
+.slotClearBtn:hover {
+  background: #dc2626;
 }
 
 .remixFooterBar {
@@ -512,6 +605,38 @@ video.posterMedia { object-fit: contain; }
 }
 
 .generateBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.regenerateBtn {
+  flex: 1;
+  min-width: 160px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color var(--motion-snappy), border-color var(--motion-snappy), transform var(--motion-snappy);
+}
+
+.regenerateBtn:not(:disabled):hover {
+  background: var(--muted);
+  border-color: color-mix(in srgb, var(--foreground) 22%, transparent);
+}
+
+.regenerateBtn:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+.regenerateBtn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
