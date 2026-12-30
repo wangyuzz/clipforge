@@ -1,4 +1,3 @@
-import { authorize } from "@/lib/randian-session";
 import { errText } from "@/lib/api-error";
 import { NextRequest, NextResponse } from "next/server";
 import { getDataDir, fileNameOf } from "@/lib/paths";
@@ -8,12 +7,10 @@ import { existsSync } from "fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, rm, writeFile } from "fs/promises";
-import { hasTTSConfig } from "@/lib/tts-presets";
-import { generateSpeech, estimateSpeechSeconds, type TTSConfig } from "@/lib/tts";
+import type { TTSConfig } from "@/lib/tts";
 import { stripPauseMarks } from "@/lib/voice-markup";
 import { resolveUploadFilePath } from "@/lib/remote-image";
 import { LOCAL_SHOWCASE_IDS, SAAS_TEMPLATE_ID, PODCAST_TEMPLATE_ID } from "@/lib/examples";
-import { shotEmotion, EMOTION_TTS } from "@/lib/emotion-acting";
 import type { TTSWord } from "@/lib/edge-tts";
 import { resolveRenderProfile } from "@/lib/compose-presets";
 import { isCaptionPreset, captionPresetOverrides, CAPTION_PRESETS } from "@/lib/caption-presets";
@@ -25,7 +22,7 @@ import {
   normalizeEcommerceOverlayRequests,
   renderEcommerceOverlaysToFiles,
 } from "@/lib/video-composer/ecommerce-overlay-render";
-import { extractFirstFrame } from "@/lib/video-composer/frame-extract";
+import { extractFirstFrame, LAST_FRAME_SUFFIX } from "@/lib/video-composer/frame-extract";
 import { buildSubtitleTimeline, padDurationsForFade, segmentBoundaries, type TimelineSegment } from "@/lib/video-composer/timeline";
 import { buildKaraokeAss } from "@/lib/video-composer/karaoke";
 import { buildFallbackAss, needsAssFallback } from "@/lib/video-composer/ass-fallback";
@@ -34,11 +31,12 @@ import { buildComplianceOverlays } from "@/lib/compliance-overlays";
 import { fetchFreeBgm, moodQueryForCategory, moodQueryForMood } from "@/lib/free-bgm";
 import { resolveBgmMix } from "@/lib/audio-mix";
 import { renderAudioStems } from "@/lib/audio-stems";
-import type { Shot, ScriptCharacter } from "@/lib/db/schema";
-import { assignCharacterVoices } from "@/lib/character-voices";
+import type { Shot } from "@/lib/db/schema";
 import { desc, and } from "drizzle-orm";
 
 type ComposeRequestBody = {
+  /** Optional existing continuous drama film composition ID — packages BGM/CTA/product-card onto that MP4 instead of re-stitching per-shot assets. */
+  sourceCompositionId?: string;
   exportAudioStems?: boolean;
   voiceoverOverrides?: Array<{ shotId: number; voiceover: string }>;
   ttsConfig?: TTSConfig;
@@ -154,10 +152,6 @@ export async function POST(
     const body: ComposeRequestBody = parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)
       ? parsedBody as ComposeRequestBody
       : {};
-    if (body.ttsConfig) {
-      const denied = authorize(req, body, "audio");
-      if (denied) return denied;
-    }
     const exportAudioStems = body.exportAudioStems === true;
     const db = getDb();
 
@@ -175,12 +169,14 @@ export async function POST(
       return NextResponse.json({ error: "尚未生成脚本，无法合成" }, { status: 400 });
     }
     let shots = selected.shots as Shot[];
-    // The engine reads the transition on the incoming shot. Reference cuts keep exact timing.
+    // Track which shots had explicit transition overrides sent from the compose UI
+    const explicitTransitionShots = new Set<number>();
     const transitions = body.transitions;
     if (transitions && typeof transitions === "object" && !Array.isArray(transitions)) {
       shots = shots.map((shot, index) => {
         const mode = (transitions as Record<string, unknown>)[shot.shotId];
         if (!index || shot.referenceCut || (mode !== "direct_concat" && mode !== "ffmpeg_fade")) return shot;
+        explicitTransitionShots.add(shot.shotId);
         return { ...shot, transition: mode };
       });
     }
@@ -202,33 +198,20 @@ export async function POST(
         return v ? { ...s, voiceover: v } : s;
       });
     }
-    // Dialogue-script cast (drama style): deterministic per-character Edge voices, free multi-voice
-    // dialogue. Narrator shots (no characterId) keep the default/free voice below.
-    const scriptCharacters = (selected.characters ?? []) as ScriptCharacter[];
-    const characterVoices = assignCharacterVoices(scriptCharacters);
-    if (characterVoices.size > 0) {
-      console.info(
-        `[compose] 剧情多音色：${scriptCharacters.map((c) => `${c.name}→${characterVoices.get(c.id)}`).join("、")}`
-      );
-    }
-
     // 已生成的素材（assets 表，按 shotId 索引）
     const assetRows = await db.select().from(assetsTable).where(and(eq(assetsTable.projectId, id), eq(assetsTable.scriptId, selected.id), eq(assetsTable.selected, true)));
     const assetByShot = new Map<number, string>();
+    const assetRowByShot = new Map<number, (typeof assetRows)[number]>();
     for (const a of assetRows) {
-      if (a.filePath) assetByShot.set(a.shotId, a.filePath);
+      if (a.filePath) {
+        assetByShot.set(a.shotId, a.filePath);
+        assetRowByShot.set(a.shotId, a);
+      }
     }
 
-    // 可选 TTS 配音配置（前端从设置带入）
-    const ttsConfig: TTSConfig | undefined =
-      hasTTSConfig(body.ttsConfig)
-        ? body.ttsConfig
-        : undefined;
-    const ttsDir = join(getDataDir(), "uploads", id, "tts", shots[0].dubLanguage ? selected.id : "");
-    if (body.ttsConfig && !ttsConfig) {
-      return NextResponse.json({ error: errText(req, "配音配置不完整，请检查模型和音色。", "Check the narration model and voice.") }, { status: 400 });
-    }
-    if (ttsConfig) await mkdir(ttsDir, { recursive: true });
+    // TTS voiceover is permanently retired — ignore legacy ttsConfig/freeTts payloads so old drafts
+    // or scripts can never accidentally trigger paid speech synthesis. Native video audio + BGM remain active.
+    const ttsConfig: TTSConfig | undefined = undefined;
 
     const probeFile = promisify(execFile);
     /** 视频有原声时保留原声，静音轨仍允许配音。 */
@@ -259,35 +242,57 @@ export async function POST(
     // .timeline.json sidecar so tooling can surface which shots degraded and why)
     const composeWarnings: { code: "ecommerce_overlay_raster_unavailable"; shotId: number }[] = [];
 
-    // Never silently drop explicitly requested narration or switch providers.
-    async function buildVoiceover(
-      shotId: number,
-      text: string,
-      characterVoice?: string,
-      shotType?: string
-    ): Promise<{ file: string; words?: TTSWord[] } | undefined> {
-      if (!text || !ttsConfig) return undefined;
-      // per-shot expressive delivery for paid engines that support it (hook → eager,
-      // pain_point → troubled, cta → confident); providers without the capability
-      // silently ignore these fields inside generateSpeech
-      const emo = shotType ? shotEmotion(shotType) : undefined;
-      const expressive = emo ? { emotion: EMOTION_TTS[emo].minimax, instruction: EMOTION_TTS[emo].instruction } : {};
-      try {
-        const audio = await generateSpeech(text, { ...ttsConfig, ...expressive });
-        if (!audio.length) throw new Error("Empty narration audio");
-        const file = join(ttsDir, `shot-${shotId}.mp3`);
-        await writeFile(file, audio);
-        return { file };
-      } catch (e) {
-        console.warn("Narration failed on shot", shotId, e);
-        throw new NarrationError(errText(req,
-          "第 " + shotId + " 镜配音失败，合成已停止。请检查燃点余额、模型和音色，或关闭本次配音。",
-          "Narration failed on shot " + shotId + ". Check your balance, model and voice, or disable narration."));
+    async function buildVoiceover(): Promise<{ file: string; words?: TTSWord[] } | undefined> {
+      return undefined;
+    }
+
+    // Optional whole-film post-production mode: apply BGM / product card / CTA directly onto an
+    // existing continuous drama film MP4 without re-stitching static per-shot images.
+    let sourceFilmPath: string | undefined;
+    let sourceFilmLabel: string | undefined;
+    if (typeof body.sourceCompositionId === "string" && /^[a-zA-Z0-9-]+$/.test(body.sourceCompositionId.trim())) {
+      const [requestedComp] = await db
+        .select()
+        .from(compositions)
+        .where(and(eq(compositions.projectId, id), eq(compositions.id, body.sourceCompositionId.trim()), eq(compositions.status, "done")))
+        .limit(1);
+      let srcComp = requestedComp;
+      // Server-side guard against double-packaging: if the caller pointed at an already-packaged
+      // output ("· 后期包装"), automatically resolve the original un-packaged continuous film instead.
+      if (srcComp && typeof srcComp.label === "string" && /·\s*后期包装$/.test(srcComp.label)) {
+        const candidates = await db
+          .select()
+          .from(compositions)
+          .where(and(eq(compositions.projectId, id), eq(compositions.scriptId, selected.id), eq(compositions.status, "done")))
+          .orderBy(desc(compositions.createdAt));
+        const originalRaw = candidates.find(
+          (row) =>
+            typeof row.label === "string" &&
+            /^(?:九宫格整片|短剧整片)/.test(row.label) &&
+            !/·\s*后期包装$/.test(row.label) &&
+            Boolean(row.outputPath && existsSync(row.outputPath)),
+        );
+        if (originalRaw) {
+          srcComp = originalRaw;
+        } else {
+          return NextResponse.json(
+            { error: errText(req, "未找到原始连贯整片，不能对已包装成片重复叠加配乐和贴片", "Original unpackaged continuous film not found; refusing to double-package.") },
+            { status: 409 },
+          );
+        }
       }
+      if (!srcComp?.outputPath || !existsSync(srcComp.outputPath)) {
+        return NextResponse.json(
+          { error: errText(req, "未找到源连贯整片文件，请先重新生成整片", "Source continuous film file not found") },
+          { status: 404 },
+        );
+      }
+      sourceFilmPath = srcComp.outputPath;
+      sourceFilmLabel = srcComp.label ?? undefined;
     }
 
     // 廉价预检：至少一个分镜有可用素材（避免返回 202 后才发现没素材）
-    const hasAnyAsset = shots.some((s) => toLocalPath(assetByShot.get(s.shotId) ?? s.referenceCut?.productImage ?? productImages[0]));
+    const hasAnyAsset = Boolean(sourceFilmPath) || shots.some((s) => toLocalPath(assetByShot.get(s.shotId) ?? s.referenceCut?.productImage ?? productImages[0]));
     if (!hasAnyAsset) {
       return NextResponse.json(
         { error: "没有可用素材，请先在素材步骤生成素材或上传商品图" },
@@ -310,7 +315,12 @@ export async function POST(
     const aigcBadge = body.aigcBadge === true;
 
     // Variant label (variant-matrix batch renders): surfaces on the export page's output list
-    const label = typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 60) : undefined;
+    const label =
+      typeof body.label === "string" && body.label.trim()
+        ? body.label.trim().slice(0, 60)
+        : sourceFilmPath
+          ? `${(sourceFilmLabel || "短剧整片").replace(/\s*·\s*后期包装$/, "")} · 后期包装`.slice(0, 60)
+          : undefined;
 
     // 立即建合成记录(composing)并返回；重活(TTS+FFmpeg)后台异步跑，前端轮询 GET 获取结果
     const [comp] = await db
@@ -322,13 +332,31 @@ export async function POST(
     // 后台异步合成（不阻塞请求，避免长视频超时）
     void (async () => {
      try {
-    // Breathing gap in seconds between the end of one narration and the start of the next;
-    // the extra tail needed by acrossfade transitions is added separately by padDurationsForFade
-    const VOICE_GAP = 0.45;
-
-    // 构建渲染分镜：跳过无素材的；有 TTS 配音时按配音实际时长卡点（字幕/贴片/画面严格对齐）
+    // 构建渲染分镜：整片后期包装模式直接以源连贯整片作为单条视频轨；否则逐镜读取素材
     const rendered: { shot: Shot; clip: ClipInput; duration: number; voiceSec?: number; words?: TTSWord[] }[] = [];
     const missing: number[] = [];
+    if (sourceFilmPath) {
+      const filmDur = Math.max(1, (await probeDuration(sourceFilmPath)) || shots.reduce((sum, s) => sum + (s.duration || 4), 0));
+      const hasAudio = await videoHasAudio(sourceFilmPath);
+      rendered.push({
+        shot: {
+          ...shots[0],
+          duration: filmDur,
+          // Continuous film already carries synced voice/subtitles; keep packaging subtitles clean unless requested
+          voiceover: "",
+          textOverlay: undefined,
+        },
+        clip: {
+          type: "video",
+          filePath: sourceFilmPath,
+          duration: filmDur,
+          transition: "direct_concat",
+          hasAudio,
+          sourceDuration: filmDur,
+        },
+        duration: filmDur,
+      });
+    } else {
     for (const shot of shots) {
       // 素材优先级：该分镜已生成素材 → 商品原图兜底
       const ref = assetByShot.get(shot.shotId) ?? shot.referenceCut?.productImage ?? productImages[0];
@@ -355,37 +383,22 @@ export async function POST(
           continue;
         }
       }
-      const redub = Boolean(shot.dubLanguage && shot.voiceover && (ttsConfig));
-      const nativeAudio = isVideo && !redub ? await videoHasAudio(local) : false;
-      const vo =
-        shot.voiceover && !nativeAudio
-          ? await buildVoiceover(shot.shotId, shot.voiceover, !redub && shot.characterId ? characterVoices.get(shot.characterId) : undefined, shot.type)
-          : undefined;
-      if (redub && !vo) throw new Error(`Dub narration failed for shot ${shot.shotId} (${shot.dubLanguage})`);
-      const audioPath = vo?.file;
+      const nativeAudio = isVideo ? await videoHasAudio(local) : false;
+      void buildVoiceover;
 
-      // Effective duration (core fix for issue #14 "next segment starts before speech ends"):
-      // 1) TTS narration → actual audio length + breathing gap (clamped 1.5–20s); when the probe
-      //    fails, estimate from text instead of falling back to the script's guessed duration,
-      //    which used to hard-trim the narration mid-sentence;
-      // 2) video with native voice → play out the real media length so model speech isn't cut;
-      // 3) otherwise → script duration.
+      // Effective duration:
+      // 1) video with native voice → play out the full probed media length (up to 180s) so 30s/45s
+      //    native-audio clips are never truncated mid-sentence;
+      // 2) otherwise → script duration (silent video clips also pass sourceDuration for speed-fitting).
       let duration = shot.duration || 3;
-      let voiceSec: number | undefined;
-      // silent video clips also get probed: the composer speed-fits a moderately-too-long clip into
-      // its slot (preserving a keyframe-chained ending) and needs the real source length for that
+      const voiceSec: number | undefined = undefined;
       let sourceDuration: number | undefined;
-      if (audioPath) {
-        const probed = await probeDuration(audioPath);
-        voiceSec = probed > 0 ? probed : estimateSpeechSeconds(stripPauseMarks(shot.voiceover ?? ""));
-        duration = Math.min(Math.max(voiceSec + VOICE_GAP, 1.5), 20);
-        if (isVideo) {
-          const mediaDur = await probeDuration(local);
-          if (mediaDur > 0) sourceDuration = mediaDur;
-        }
-      } else if (nativeAudio) {
+      if (nativeAudio) {
         const mediaDur = await probeDuration(local);
-        if (mediaDur > 0) duration = Math.min(Math.max(mediaDur, 1.5), 20);
+        if (mediaDur > 0) {
+          duration = Math.min(Math.max(mediaDur, 1.5), 180);
+          sourceDuration = mediaDur;
+        }
       } else if (isVideo) {
         const mediaDur = await probeDuration(local);
         if (mediaDur > 0) sourceDuration = mediaDur;
@@ -401,17 +414,63 @@ export async function POST(
       }
       const segment = shot.referenceCut?.segment;
       const sourceStart = segment && segment.path === ref ? segment.offset : undefined;
+      let effectiveTransition = shot.referenceCut ? "direct_concat" : shot.transition || "ai_start_end";
+      // Continuity-aware fallback: when a shot has no explicit user override from the compose UI
+      // and uses the default `ai_start_end` (or `direct_concat` from legacy scripts) without a
+      // verified AI seam, soften the splice with a smooth cross-fade instead of a jarring hard cut.
+      if (
+        rendered.length > 0 &&
+        !shot.referenceCut &&
+        !explicitTransitionShots.has(shot.shotId) &&
+        effectiveTransition === "ai_start_end"
+      ) {
+        const prevRendered = rendered[rendered.length - 1];
+        const prevRow = assetRowByShot.get(prevRendered.shot.shotId);
+        const curRow = assetRowByShot.get(shot.shotId);
+        const prevPlan =
+          prevRow?.generationPlan && "referenceRoles" in prevRow.generationPlan
+            ? prevRow.generationPlan
+            : undefined;
+        const curPlan =
+          curRow?.generationPlan && "referenceRoles" in curRow.generationPlan
+            ? curRow.generationPlan
+            : undefined;
+        const curOpeningKeyframe = curRow?.thumbnailPath || curRow?.filePath;
+        const prevPinnedNext =
+          prevRendered.clip.type === "video" &&
+          (prevPlan?.seamMode === "pin-next"
+            ? prevPlan.targetShotId === shot.shotId &&
+              (!prevPlan.targetKeyframeUrl || prevPlan.targetKeyframeUrl === curOpeningKeyframe)
+            : prevPlan?.seamMode === undefined &&
+              prevPlan?.strategy === "keyframe" &&
+              Boolean(prevPlan.referenceRoles.includes("end-frame")));
+        const curTailContinued =
+          isVideo &&
+          prevRendered.clip.type === "video" &&
+          Boolean(
+            prevRow?.filePath &&
+              curRow?.thumbnailPath &&
+              curRow.thumbnailPath === `${prevRow.filePath}${LAST_FRAME_SUFFIX}` &&
+              (!curPlan?.seamMode ||
+                (curPlan.seamMode === "tail-prev" &&
+                  (curPlan.sourceTailOfShotId === undefined ||
+                    curPlan.sourceTailOfShotId === prevRendered.shot.shotId))),
+          );
+        if (!prevPinnedNext && !curTailContinued && prevRendered.duration >= 1.2 && duration >= 1.2) {
+          effectiveTransition = "ffmpeg_fade";
+        }
+      }
       const clip: ClipInput = {
         ...(sourceStart !== undefined && { sourceStart }),
         type: isVideo ? "video" : "image",
         filePath: local,
         duration,
-        transition: shot.referenceCut ? "direct_concat" : shot.transition || "ai_start_end",
+        transition: effectiveTransition,
         ...(isVideo ? { hasAudio: nativeAudio } : { motion: defaultMotion(shot) }),
         ...(!shot.referenceCut && sourceDuration && { sourceDuration }),
-        ...(audioPath && { audioPath }),
       };
-      rendered.push({ shot, clip, duration, voiceSec, ...(vo?.words ? { words: vo.words } : {}) });
+      rendered.push({ shot, clip, duration, voiceSec });
+    }
     }
 
     if (missing.length && shots.some((shot) => shot.referenceCut)) throw new ReferenceExportError(errText(req,

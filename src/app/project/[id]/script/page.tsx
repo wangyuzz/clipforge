@@ -2,20 +2,19 @@
 
 import { randomUUID } from "@/lib/uuid";
 import { useRecentProjects } from "@/components/recent-projects";
-import { useState, useEffect, useMemo, useCallback } from "react";
-import { useParams } from "next/navigation";
-import { LuWand, LuClock, LuImage, LuArrowRight, LuBookmarkPlus, LuLoaderCircle, LuTriangleAlert, LuCircleCheck, LuCircleX, LuPencil } from "react-icons/lu";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { LuWand, LuClock, LuArrowRight, LuBookmarkPlus, LuLoaderCircle, LuTriangleAlert, LuCircleCheck, LuCircleX } from "react-icons/lu";
 import { checkScriptCompliance } from "@/lib/ad-compliance";
 import { checkPublishReadiness } from "@/lib/publish-readiness";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import type { Shot } from "@/lib/db/schema";
-import { JUDGE_META, type JudgeReport, autoApplicableRewrites, autoApplicableDescriptionRewrites } from "@/lib/script-judge";
 import { useTemplateStore } from "@/lib/stores/template-store";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import { useT, useLocale } from "@/lib/i18n";
@@ -23,6 +22,42 @@ import { friendlyError } from "@/lib/friendly-error";
 import { ProjectHeader } from "@/components/project-header";
 import { readSseJsonStream } from "@/lib/sse-client";
 import { ThinkingProgress } from "@/components/thinking-progress";
+
+function InlineAutoTextarea({
+  value,
+  onChange,
+  onBlur,
+  placeholder,
+  className,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  onBlur: () => void;
+  placeholder?: string;
+  className?: string;
+  ariaLabel?: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      aria-label={ariaLabel}
+      value={value}
+      placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onBlur}
+      className={className}
+    />
+  );
+}
 
 // shot type labels (label changed to i18n key, resolved per locale at render time)
 const shotTypeLabels: Record<Shot["type"], { labelKey: string; color: string }> = {
@@ -57,6 +92,7 @@ export default function ScriptPage() {
   const tc = useT("common");
   const locale = useLocale();
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const [selectedScript, setSelectedScript] = useState(0);
   const [scripts, setScripts] = useState<
     { id: string; title: string; styleType: string; totalDuration: number; shots: Shot[] }[]
@@ -82,15 +118,6 @@ export default function ScriptPage() {
   // beginner/director split: simple mode keeps a clean storyboard preview + Next step to Assets
   const uiMode = useSettingsStore((st) => st.uiMode);
   const setUiMode = useSettingsStore((st) => st.setUiMode);
-  // judge panel: four narrow judges tear the lines apart before generation money is spent
-  const [judging, setJudging] = useState(false);
-  const [judgeThinking, setJudgeThinking] = useState("");
-  const [judgeStage, setJudgeStage] = useState("");
-  const [judgeChars, setJudgeChars] = useState(0);
-  const [judgeReport, setJudgeReport] = useState<JudgeReport | null>(null);
-  const [judgeError, setJudgeError] = useState("");
-  const [judgeApplying, setJudgeApplying] = useState(false);
-  const [judgeApplied, setJudgeApplied] = useState(false);
 
   // fetch real scripts by projectId (stored in the scripts table)
   const { refreshProjects } = useRecentProjects();
@@ -282,14 +309,81 @@ export default function ScriptPage() {
     setTimeout(() => setSavedTip(false), 3000);
   };
 
-  // ---- selection persistence: switching the active variant must be written to the DB, otherwise
-  // downstream steps (assets/video/export) read `selected` from the DB and use a different script ----
+  // ---- direct inline editing with serialized per-script debounced + onBlur save ----
+  const [saveState, setSaveState] = useState<"" | "saving" | "saved" | "failed">("");
+  const dirtyShotsRef = useRef(
+    new Map<string, { scriptId: string; shotId: number; voiceover: string; description: string; rev: number }>(),
+  );
+  const editRevRef = useRef(0);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flushChainRef = useRef<Promise<boolean>>(Promise.resolve(true));
+
+  const flushShotEdits = useCallback(async (): Promise<boolean> => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const run = async (): Promise<boolean> => {
+      if (dirtyShotsRef.current.size === 0) return true;
+      const byScript = new Map<
+        string,
+        Array<{ key: string; shotId: number; voiceover: string; description: string; rev: number }>
+      >();
+      for (const [key, item] of dirtyShotsRef.current.entries()) {
+        const list = byScript.get(item.scriptId) ?? [];
+        list.push({ key, shotId: item.shotId, voiceover: item.voiceover, description: item.description, rev: item.rev });
+        byScript.set(item.scriptId, list);
+      }
+      setSaveState("saving");
+      let allOk = true;
+      for (const [targetScriptId, batch] of byScript.entries()) {
+        try {
+          const res = await fetch(`/api/project/${id}/scripts`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              scriptId: targetScriptId,
+              shotTexts: batch.map((b) => ({
+                shotId: b.shotId,
+                voiceover: b.voiceover.trim(),
+                description: b.description.trim(),
+              })),
+            }),
+          });
+          if (!res.ok) throw new Error("save failed");
+          for (const b of batch) {
+            const cur = dirtyShotsRef.current.get(b.key);
+            if (cur && cur.rev === b.rev) dirtyShotsRef.current.delete(b.key);
+          }
+        } catch {
+          allOk = false;
+        }
+      }
+      if (!allOk) {
+        setSaveState("failed");
+        return false;
+      }
+      if (dirtyShotsRef.current.size > 0) {
+        return run();
+      }
+      setSaveState("saved");
+      setTimeout(() => setSaveState((cur) => (cur === "saved" ? "" : cur)), 1800);
+      return true;
+    };
+    const next = flushChainRef.current.then(run, run);
+    flushChainRef.current = next;
+    return next;
+  }, [id]);
+
+  // ---- selection persistence: flush unsaved edits first, then persist active variant to DB ----
   const [selectionTip, setSelectionTip] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [selectionFailed, setSelectionFailed] = useState(false);
   const persistSelection = async (index: number) => {
     const target = scripts[index];
     if (!target || switching || index === selectedScript) return;
+    const flushed = await flushShotEdits();
+    if (!flushed) return;
     setSwitching(true);
     setSelectionTip(false);
     setSelectionFailed(false);
@@ -312,136 +406,63 @@ export default function ScriptPage() {
     }
   };
 
-  // ---- per-shot inline editing: only voiceover/description text (structure/timing untouched) ----
-  const [editingShotId, setEditingShotId] = useState<number | null>(null);
-  const [editDraft, setEditDraft] = useState<{ voiceover: string; description: string }>({ voiceover: "", description: "" });
-  const [editStatus, setEditStatus] = useState<"" | "saving" | "saved" | "failed">("");
-  const startEditShot = (shot: Shot) => {
-    setEditingShotId(shot.shotId);
-    setEditDraft({ voiceover: shot.voiceover ?? "", description: shot.description ?? "" });
-    setEditStatus("");
-  };
-  const cancelEditShot = () => {
-    setEditingShotId(null);
-    setEditStatus("");
-  };
+  const navigateAfterFlush = useCallback(
+    async (href: string) => {
+      const ok = await flushShotEdits();
+      if (!ok) return;
+      router.push(href);
+    },
+    [flushShotEdits, router],
+  );
 
-  // switching scripts invalidates the report — it was ruled on another script's lines
-  useEffect(() => {
-    setJudgeReport(null);
-    setJudgeError("");
-    setJudgeApplied(false);
-  }, [selectedScript]);
+  useEffect(() => () => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+  }, []);
 
-  // run the judge panel on the current script's voiceover lines (one LLM call, four judges)
-  const runJudge = async () => {
-    if (!currentScript || judging) return;
-    setJudging(true);
-    setJudgeError("");
-    setJudgeReport(null);
-    setJudgeApplied(false);
-    setJudgeThinking("");
-    setJudgeStage(locale === "en" ? "Judge panel reviewing lines…" : "判官团正在逐镜审稿…");
-    setJudgeChars(0);
-    try {
-      const res = await fetch(`/api/project/${id}/script-judge`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scriptId: currentScript.id,
-          stream: true,
-          llmConfig: { baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model },
-        }),
-      });
-      const done = await readSseJsonStream<{ report?: JudgeReport } & Partial<JudgeReport>>(
-        res,
-        (evt) => {
-          if (evt.type === "status") {
-            const st = String(evt.stage || "");
-            if (st === "thinking") setJudgeStage(locale === "en" ? "Judges analyzing pacing & lines…" : "五位判官正在思考挑刺…");
-            else if (st === "writing") setJudgeStage(locale === "en" ? "Writing critiques & rewrites…" : "正在输出评审意见与重写稿…");
-            else if (st === "retrying") setJudgeStage(locale === "en" ? "Fixing report format…" : "正在校正报告格式…");
-          } else if (evt.type === "reasoning" && typeof evt.delta === "string") {
-            setJudgeThinking((prev) => prev + evt.delta);
-          } else if (evt.type === "progress" && typeof evt.chars === "number") {
-            setJudgeChars(evt.chars);
-          }
-        },
-        t("judgeFailed"),
-      );
-      setJudgeReport((done.report ?? done) as JudgeReport);
-    } catch (e) {
-      setJudgeError(e instanceof Error ? e.message : t("judgeFailed"));
-    } finally {
-      setJudging(false);
-    }
-  };
-
-  // apply the judges' rewrites through the existing shotTexts PATCH channel (+ optimistic update)
-  const applyJudgeRewrites = async () => {
-    if (!currentScript || !judgeReport || judgeApplying) return;
-    // tier gate applies to the button too: taste-tier rewrites stay suggestions in the list
-    const autoRewrites = autoApplicableRewrites(judgeReport);
-    const autoDescRewrites = autoApplicableDescriptionRewrites(judgeReport);
-    if (autoRewrites.length === 0 && autoDescRewrites.length === 0) return;
-    const patchByShot = new Map<number, { shotId: number; voiceover?: string; description?: string }>();
-    for (const r of autoRewrites) patchByShot.set(r.shotId, { shotId: r.shotId, voiceover: r.voiceover });
-    for (const r of autoDescRewrites) {
-      patchByShot.set(r.shotId, { ...(patchByShot.get(r.shotId) ?? { shotId: r.shotId }), description: r.description });
-    }
-    setJudgeApplying(true);
+  const updateShotField = (shotId: number, field: "voiceover" | "description", value: string) => {
+    if (!currentScript) return;
+    const targetScriptId = currentScript.id;
+    const key = `${targetScriptId}:${shotId}`;
+    let nextDraft: { voiceover: string; description: string } | null = null;
     setScripts((prev) =>
       prev.map((s) =>
-        s.id === currentScript.id
+        s.id === targetScriptId
           ? {
               ...s,
               shots: s.shots.map((sh) => {
-                const p = patchByShot.get(sh.shotId);
-                return p ? { ...sh, ...(p.voiceover && { voiceover: p.voiceover }), ...(p.description && { description: p.description }) } : sh;
+                if (sh.shotId !== shotId) return sh;
+                const updated = { ...sh, [field]: value };
+                nextDraft = { voiceover: updated.voiceover ?? "", description: updated.description ?? "" };
+                return updated;
               }),
             }
-          : s
-      )
+          : s,
+      ),
     );
-    try {
-      const res = await fetch(`/api/project/${id}/scripts`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scriptId: currentScript.id, shotTexts: Array.from(patchByShot.values()) }),
-      });
-      if (!res.ok) throw new Error("apply failed");
-      setJudgeApplied(true);
-    } catch {
-      setJudgeError(t("judgeApplyFailed"));
-    } finally {
-      setJudgeApplying(false);
-    }
+    const existing = currentScript.shots.find((sh) => sh.shotId === shotId);
+    const prevDirty = dirtyShotsRef.current.get(key);
+    const merged = nextDraft ?? {
+      voiceover: field === "voiceover" ? value : (prevDirty?.voiceover ?? existing?.voiceover ?? ""),
+      description: field === "description" ? value : (prevDirty?.description ?? existing?.description ?? ""),
+    };
+    dirtyShotsRef.current.set(key, {
+      scriptId: targetScriptId,
+      shotId,
+      voiceover: merged.voiceover,
+      description: merged.description,
+      rev: ++editRevRef.current,
+    });
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      void flushShotEdits();
+    }, 650);
   };
 
-  const saveEditShot = async (shotId: number) => {
-    if (!currentScript) return;
-    setEditStatus("saving");
-    // optimistic local update so the timeline reflects the edit immediately
-    setScripts((prev) =>
-      prev.map((s) =>
-        s.id === currentScript.id
-          ? { ...s, shots: s.shots.map((sh) => (sh.shotId === shotId ? { ...sh, voiceover: editDraft.voiceover.trim(), description: editDraft.description.trim() } : sh)) }
-          : s
-      )
-    );
-    try {
-      const res = await fetch(`/api/project/${id}/scripts`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scriptId: currentScript.id, shotTexts: [{ shotId, voiceover: editDraft.voiceover, description: editDraft.description }] }),
-      });
-      if (!res.ok) throw new Error("save failed");
-      setEditStatus("saved");
-      setEditingShotId(null);
-      setTimeout(() => setEditStatus(""), 1500);
-    } catch {
-      setEditStatus("failed");
-    }
+  const formatStyleLabel = (styleType: string) => {
+    if (styleLabelKeys[styleType]) return t(styleLabelKeys[styleType]);
+    if (styleType === "custom" || styleType === "topic") return locale === "en" ? "Topic script" : "主题脚本";
+    if (styleType === "auto") return locale === "en" ? "Auto" : "智能脚本";
+    return styleType;
   };
 
   // slim context strip (shared by loading, empty and normal states); global chrome lives in AppShell
@@ -547,23 +568,45 @@ export default function ScriptPage() {
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h2 className="text-2xl font-semibold tracking-tight">{currentScript?.title || t("simpleTitle")}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {locale === "zh"
-                    ? `共 ${currentScript?.shots.length ?? 0} 个分镜 · 约 ${currentScript?.totalDuration ?? 0} 秒${savedShots > 0 ? ` · 已完成 ${savedShots}/${currentScript?.shots.length ?? 0} 个素材` : " · 确认分镜后进入下一步生成素材"}`
-                    : `${currentScript?.shots.length ?? 0} shots · ~${currentScript?.totalDuration ?? 0}s${savedShots > 0 ? ` · ${savedShots}/${currentScript?.shots.length ?? 0} assets ready` : " · Review shots then generate assets"}`}
+                <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+                  <span>
+                    {locale === "zh"
+                      ? `共 ${currentScript?.shots.length ?? 0} 个分镜 · 约 ${currentScript?.totalDuration ?? 0} 秒${savedShots > 0 ? ` · 已完成 ${savedShots}/${currentScript?.shots.length ?? 0} 个素材` : " · 点击台词或画面即可直接修改"}`
+                      : `${currentScript?.shots.length ?? 0} shots · ~${currentScript?.totalDuration ?? 0}s${savedShots > 0 ? ` · ${savedShots}/${currentScript?.shots.length ?? 0} assets ready` : " · Click any line to edit directly"}`}
+                  </span>
+                  {saveState === "saving" && <span className="text-xs text-muted-foreground">{locale === "en" ? "· Saving…" : "· 自动保存中…"}</span>}
+                  {saveState === "saved" && <span className="text-xs text-emerald-700 dark:text-emerald-300">{locale === "en" ? "· Saved" : "· 已自动保存"}</span>}
+                  {saveState === "failed" && (
+                    <span role="alert" className="inline-flex items-center gap-1.5 text-xs text-destructive">
+                      {t("editSaveFailed")}
+                      <button type="button" onClick={() => void flushShotEdits()} className="underline font-medium">
+                        {locale === "en" ? "Retry" : "重新保存"}
+                      </button>
+                    </span>
+                  )}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Link className={buttonVariants({ size: "lg", className: "brand-gradient text-white" })} href={`/project/${id}/assets`}>
+                <Button
+                  size="lg"
+                  disabled={saveState === "saving"}
+                  className="brand-gradient text-white"
+                  onClick={() => void navigateAfterFlush(`/project/${id}/assets`)}
+                >
                   {savedShots > 0
                     ? (locale === "zh" ? "继续编辑素材" : "Continue to assets")
                     : t("nextStepAssets")}
                   <LuArrowRight className="ml-1.5 h-4 w-4" />
-                </Link>
+                </Button>
                 {savedShots > 0 && savedShots === currentScript?.shots.length && (
-                  <Link className={buttonVariants({ size: "lg", variant: "outline" })} href={`/project/${id}/video?scriptId=${encodeURIComponent(currentScript.id)}`}>
+                  <Button
+                    size="lg"
+                    variant="outline"
+                    disabled={saveState === "saving"}
+                    onClick={() => void navigateAfterFlush(`/project/${id}/video?scriptId=${encodeURIComponent(currentScript.id)}`)}
+                  >
                     {locale === "zh" ? "去合成视频" : "Compose video"}
-                  </Link>
+                  </Button>
                 )}
               </div>
             </div>
@@ -614,12 +657,25 @@ export default function ScriptPage() {
                           {shot.duration}s
                         </span>
                       </div>
-                      {shot.voiceover && (
-                        <p className="text-base font-medium leading-relaxed text-foreground">{shot.voiceover}</p>
-                      )}
-                      {shot.description && (
-                        <p className="text-sm leading-relaxed text-muted-foreground">{shot.description}</p>
-                      )}
+                      <div className="flex items-start gap-2 rounded-xl bg-secondary/50 px-3 py-2 focus-within:bg-card focus-within:ring-2 focus-within:ring-[var(--studio-accent)]/35 transition-all">
+                        <span className="text-xs shrink-0 mt-1">🎙</span>
+                        <InlineAutoTextarea
+                          ariaLabel={t("editVoiceoverLabel")}
+                          value={shot.voiceover ?? ""}
+                          placeholder={locale === "en" ? "Spoken line (click to edit)…" : "点击直接修改口播台词…"}
+                          onChange={(val) => updateShotField(shot.shotId, "voiceover", val)}
+                          onBlur={() => void flushShotEdits()}
+                          className="w-full resize-none overflow-hidden bg-transparent text-base font-medium leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60"
+                        />
+                      </div>
+                      <InlineAutoTextarea
+                        ariaLabel={t("editDescriptionLabel")}
+                        value={shot.description ?? ""}
+                        placeholder={locale === "en" ? "Visual description (click to edit)…" : "点击直接修改画面描述…"}
+                        onChange={(val) => updateShotField(shot.shotId, "description", val)}
+                        onBlur={() => void flushShotEdits()}
+                        className="w-full resize-none overflow-hidden rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-sm leading-relaxed text-muted-foreground outline-none transition-all hover:bg-secondary/35 focus:border-[var(--studio-accent)]/35 focus:bg-card focus:text-foreground focus:ring-2 focus:ring-[var(--studio-accent)]/25"
+                      />
                     </CardContent>
                   </Card>
                 );
@@ -636,429 +692,384 @@ export default function ScriptPage() {
                   {t("simpleGoPro")}
                 </Button>
               </div>
-              <Link className={buttonVariants({ size: "lg", className: "brand-gradient text-white" })} href={`/project/${id}/assets`}>
+              <Button
+                size="lg"
+                disabled={saveState === "saving"}
+                className="brand-gradient text-white"
+                onClick={() => void navigateAfterFlush(`/project/${id}/assets`)}
+              >
                 {savedShots > 0
                   ? (locale === "zh" ? "继续编辑素材" : "Continue to assets")
                   : t("nextStepAssets")}
                 <LuArrowRight className="ml-1.5 h-4 w-4" />
-              </Link>
+              </Button>
             </div>
           </div>
         ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* left panel: script option selection */}
-          <div className="lg:col-span-1">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <h2 className="text-base font-semibold">{t("scriptOptions")}</h2>
-              <div className="flex flex-wrap items-center gap-2">
-                {selectionFailed && <span role="alert" className="text-xs text-destructive">{locale === "zh" ? "切换失败，请重试" : "Switch failed. Try again."}</span>}
-                {switching && <LuLoaderCircle className="animate-spin" />}
-                {selectionTip && (
-                  <span className="text-xs text-emerald-700 dark:text-emerald-300 animate-in fade-in">{t("selectionSaved")}</span>
-                )}
-                {savedTip && (
-                  <span className="text-xs text-emerald-700 dark:text-emerald-300 animate-in fade-in">{t("savedAsTemplate")}</span>
-                )}
-                <Button variant="outline" size="sm" className="text-xs" onClick={handleSaveAsTemplate}>
-                  <LuBookmarkPlus className="w-3.5 h-3.5 mr-1" />
-                  {t("saveAsTemplate")}
-                </Button>
-                <Button variant="outline" size="sm" disabled={isGenerating} className="text-xs" onClick={() => setRegenConfirmOpen(true)}>
-                  <LuWand className="w-3.5 h-3.5 mr-1" />
-                  {t("regenerate")}
-                </Button>
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              {scripts.map((script, index) => (
-                <Card
-                  key={script.id}
-                  className={`cursor-pointer rounded-2xl border py-0 transition-[border-color,box-shadow,background-color] ${selectedScript === index ? "ring-2 ring-[var(--studio-accent)]/70 border-[var(--studio-accent)]/40 bg-[var(--studio-accent)]/5" : "border-border/70 ring-0 hover:border-foreground/20 hover:shadow-md"}`}
-                  onClick={() => persistSelection(index)}
-                >
-                  <CardContent className="p-4">
-                    <div className="flex items-start justify-between mb-2">
-                      <h3 className="min-w-0 text-base font-semibold [overflow-wrap:anywhere]">{script.title}</h3>
-                      <Badge variant="secondary" className="text-xs shrink-0 ml-2">
-                        {styleLabelKeys[script.styleType] ? t(styleLabelKeys[script.styleType]) : script.styleType}
+        <div className="mx-auto max-w-5xl space-y-5">
+          {/* Unified top script summary card — full-width editorial header without wasted side column */}
+          {currentScript && (
+            <Card className="rounded-2xl border border-[var(--studio-accent)]/30 bg-gradient-to-br from-[var(--studio-accent)]/[0.06] via-card to-card py-0 shadow-sm">
+              <CardContent className="p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere]">
+                        {currentScript.title}
+                      </h2>
+                      <Badge variant="secondary" className="rounded-full px-2.5 text-xs font-medium">
+                        {formatStyleLabel(currentScript.styleType)}
                       </Badge>
                     </div>
-                    <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                      <span>{t("shotCount", { n: script.shots.length })}</span>
-                      <span>{script.totalDuration}s</span>
-                    </div>
-                    {/* shot type preview bar */}
-                    <div className="mt-3 flex gap-0.5 h-1.5 rounded-full overflow-hidden">
-                      {script.shots.map((shot) => {
-                        const colors: Record<string, string> = {
-                          hook: "bg-rose-500", pain_point: "bg-orange-500",
-                          product_reveal: "bg-sky-500", demo: "bg-emerald-500",
-                          social_proof: "bg-violet-500", cta: "bg-amber-500",
-                        };
-                        return (
-                          <div
-                            key={shot.shotId}
-                            className={`${colors[shot.type]} opacity-70`}
-                            style={{ flex: shot.duration }}
-                          />
-                        );
-                      })}
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </div>
-
-          {/* right panel: shot detail editing */}
-          <div className="lg:col-span-2">
-            <Tabs defaultValue="timeline" className="w-full">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                <TabsList>
-                  <TabsTrigger value="timeline">{t("tabTimeline")}</TabsTrigger>
-                  <TabsTrigger value="text">{t("tabText")}</TabsTrigger>
-                </TabsList>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="outline"
-                    className="text-sm"
-                    disabled={judging}
-                    onClick={runJudge}
-                    title={t("judgeHint")}
-                  >
-                    {judging ? (
-                      <>
-                        <LuLoaderCircle className="w-4 h-4 mr-1 animate-spin" />
-                        {t("judging")}
-                      </>
-                    ) : (
-                      <>⚖️ {t("judgeButton")}</>
-                    )}
-                  </Button>
-                  <Link href={`/project/${id}/assets`}>
-                    <Button className="brand-gradient text-white text-sm">
-                      {t("nextStepAssets")}
-                      <LuArrowRight className="w-4 h-4 ml-1" />
-                    </Button>
-                  </Link>
-                </div>
-              </div>
-
-              {/* judge-panel progress & report: per-judge issues + before/after rewrites + one-click apply */}
-              <ThinkingProgress
-                active={judging}
-                keepAfterDone={Boolean(judgeReport)}
-                locale={locale}
-                stageLabel={judgeStage}
-                thinkingText={judgeThinking}
-                writtenChars={judgeChars}
-                className="mb-4"
-              />
-              <ThinkingProgress
-                active={isGenerating}
-                locale={locale}
-                stageLabel={genStage}
-                thinkingText={genThinking}
-                writtenChars={genChars}
-                className="mb-4"
-              />
-              {judgeError && (
-                <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/5 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">{judgeError}</div>
-              )}
-              {judgeReport && (
-                <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm mb-4">
-                  <CardContent className="p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold">⚖️ {t("judgeReportTitle")}</span>
-                      <div className="flex items-center gap-2">
-                        {judgeApplied ? (
-                          <span className="text-xs text-emerald-700 dark:text-emerald-300">{t("judgeAppliedTip")}</span>
-                        ) : autoApplicableRewrites(judgeReport).length + autoApplicableDescriptionRewrites(judgeReport).length > 0 ? (
-                          <Button size="sm" className="h-7 text-xs brand-gradient text-white" disabled={judgeApplying} onClick={applyJudgeRewrites}>
-                            {judgeApplying ? t("judgeApplying") : t("judgeApply", { n: autoApplicableRewrites(judgeReport).length + autoApplicableDescriptionRewrites(judgeReport).length })}
-                          </Button>
-                        ) : (
-                          <span className="text-xs text-emerald-700 dark:text-emerald-300">{t("judgeAllPass")}</span>
-                        )}
-                        <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setJudgeReport(null)}>{tc("cancel")}</Button>
-                      </div>
-                    </div>
-                    {judgeReport.summary && <p className="text-xs text-muted-foreground">{judgeReport.summary}</p>}
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {judgeReport.verdicts.map((v) => (
-                        <div key={v.judge} className="rounded-lg border border-border/60 p-2.5">
-                          <div className="text-xs font-medium mb-1">
-                            {locale === "zh" ? JUDGE_META[v.judge].zh : JUDGE_META[v.judge].en}
-                            {v.issues.length === 0 && <span className="ml-2 text-emerald-700 dark:text-emerald-300">✓</span>}
-                          </div>
-                          {v.issues.length > 0 && (
-                            <ul className="space-y-1 text-xs text-muted-foreground">
-                              {v.issues.map((iss, i) => (
-                                <li key={i}>
-                                  {typeof iss.shotId === "number" && <span className="text-primary mr-1">#{iss.shotId}</span>}
-                                  <span className={`mr-1 rounded px-1 text-xs ${iss.tier === "invariant" ? "bg-red-500/15 text-rose-700 dark:text-rose-300" : iss.tier === "default" ? "bg-amber-500/15 text-amber-500" : "bg-muted text-muted-foreground"}`}>
-                                    {t(`judgeTier_${iss.tier}`)}
-                                  </span>
-                                  {iss.issue}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                    {(judgeReport.rewrites.length > 0 || judgeReport.descriptionRewrites.length > 0) && !judgeApplied && (
-                      <div className="space-y-2">
-                        <div className="text-xs font-medium">{t("judgeRewrites")}</div>
-                        {judgeReport.rewrites.map((rw) => {
-                          const orig = currentScript?.shots.find((s) => s.shotId === rw.shotId)?.voiceover ?? "";
-                          return (
-                            <div key={rw.shotId} className="rounded-lg border border-border/60 p-2.5 text-xs space-y-1">
-                              <div className="text-muted-foreground line-through decoration-red-400/60">#{rw.shotId} {orig}</div>
-                              <div>
-                                #{rw.shotId} {rw.voiceover}
-                                {rw.tier === "taste" && <span className="ml-1 rounded bg-muted px-1 text-xs text-muted-foreground">{t("judgeTasteOnly")}</span>}
-                              </div>
-                            </div>
-                          );
-                        })}
-                        {judgeReport.descriptionRewrites.map((rw) => {
-                          const orig = currentScript?.shots.find((s) => s.shotId === rw.shotId)?.description ?? "";
-                          return (
-                            <div key={`d${rw.shotId}`} className="rounded-lg border border-border/60 p-2.5 text-xs space-y-1">
-                              <div className="text-xs text-muted-foreground">{t("judgeDescRewrite")}</div>
-                              <div className="text-muted-foreground line-through decoration-red-400/60">#{rw.shotId} {orig}</div>
-                              <div>
-                                #{rw.shotId} {rw.description}
-                                {rw.tier === "taste" && <span className="ml-1 rounded bg-muted px-1 text-xs text-muted-foreground">{t("judgeTasteOnly")}</span>}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              )}
-
-              {/* regenerate errors (e.g. missing LLM key) used to fail silently in this view —
-                  render them here with a direct jump to Settings */}
-              {genError && (
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/40 bg-red-500/5 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">
-                  <span>{genError}</span>
-                  <Link href="/settings?tab=llm" className="shrink-0 text-primary underline underline-offset-2 hover:text-primary/80">
-                    {t("goToSettings")}
-                  </Link>
-                </div>
-              )}
-              <TabsContent value="timeline" className="mt-0">
-                <div className="space-y-3">
-                  {readiness && (
-                    <Card
-                      className={
-                        readiness.overall === "ready"
-                          ? "border-emerald-500/40 bg-emerald-500/5"
-                          : readiness.overall === "needsWork"
-                          ? "border-red-500/40 bg-red-500/5"
-                          : "border-amber-500/40 bg-amber-500/5"
-                      }
-                    >
-                      <CardContent className="p-4">
-                        <div className="flex items-center gap-2 mb-2.5">
-                          <span className="text-sm font-semibold">{t("readinessTitle")}</span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                              readiness.overall === "ready"
-                                ? "bg-emerald-500/15 text-emerald-500"
-                                : readiness.overall === "needsWork"
-                                ? "bg-red-500/15 text-red-500"
-                                : "bg-amber-500/15 text-amber-500"
-                            }`}
-                          >
-                            {t(
-                              readiness.overall === "ready"
-                                ? "readinessReady"
-                                : readiness.overall === "needsWork"
-                                ? "readinessNeedsWork"
-                                : "readinessRisky"
-                            )}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                      <span>{t("shotCount", { n: currentScript.shots.length })}</span>
+                      <span>·</span>
+                      <span>{currentScript.totalDuration}s</span>
+                      <span>·</span>
+                      <span>
+                        {t("statsChars", { n: currentScript.shots.reduce((sum, s) => sum + (s.voiceover?.length || 0), 0) })}
+                      </span>
+                      {savedShots > 0 && (
+                        <>
+                          <span>·</span>
+                          <span className="text-emerald-700 dark:text-emerald-300 font-medium">
+                            {locale === "zh" ? `已生成 ${savedShots}/${currentScript.shots.length} 镜素材` : `${savedShots}/${currentScript.shots.length} assets ready`}
                           </span>
-                        </div>
-                        <ul className="space-y-1.5">
-                          {readiness.items.map((it) => (
-                            <li key={it.key} className="flex items-start gap-2 text-xs">
-                              {it.status === "pass" ? (
-                                <LuCircleCheck className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" />
-                              ) : it.status === "fail" ? (
-                                <LuCircleX className="w-3.5 h-3.5 text-red-500 mt-0.5 shrink-0" />
-                              ) : (
-                                <LuTriangleAlert className="w-3.5 h-3.5 text-amber-500 mt-0.5 shrink-0" />
-                              )}
-                              <span
-                                className={
-                                  it.status === "pass"
-                                    ? "text-muted-foreground"
-                                    : it.status === "fail"
-                                    ? "text-rose-700 dark:text-rose-300"
-                                    : "text-amber-400"
-                                }
-                              >
-                                {it.message}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </CardContent>
-                    </Card>
-                  )}
-                  {adViolations.length > 0 && (
-                    <Card className="border-amber-500/40 bg-amber-500/5">
-                      <CardContent className="p-4">
-                        <div className="flex items-center gap-2 mb-1">
-                          <LuTriangleAlert className="w-4 h-4 text-amber-500" />
-                          <span className="text-sm font-semibold">{t("adComplianceTitle", { n: adViolations.length })}</span>
-                        </div>
-                        <p className="text-xs text-muted-foreground mb-2.5">{t("adComplianceHint")}</p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {adViolations.map((v) => (
-                            <span
-                              key={v.term}
-                              title={v.suggestion}
-                              className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs cursor-help"
-                            >
-                              「{v.term}」· {v.category}
-                            </span>
-                          ))}
-                        </div>
-                      </CardContent>
-                    </Card>
-                  )}
-                  {currentScript?.shots.map((shot, index) => {
-                    const typeInfo = shotTypeLabels[shot.type];
-                    return (
-                      <Card key={shot.shotId} className="rounded-2xl bg-card py-0 border-border/80 shadow-sm transition-[border-color,box-shadow] duration-200 hover:shadow-md">
-                        <CardContent className="p-0">
-                          <div className="flex flex-col sm:flex-row">
-                            {/* left-side index and type */}
-                            <div className="flex flex-wrap items-center gap-2 bg-secondary/50 px-4 py-3 sm:flex-col sm:justify-center sm:w-32 sm:px-1 sm:py-5 sm:border-r border-border/60 shrink-0">
-                              <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-card shadow-sm text-sm font-semibold tabular-nums text-foreground">{String(index + 1).padStart(2, "0")}</span>
-                              <Badge className={`${typeInfo.color} h-6 rounded-full border-0 px-2.5 transition-colors text-xs mt-1`}>{t(typeInfo.labelKey)}</Badge>
-                              <span className="text-xs text-muted-foreground mt-1">{shot.duration}s</span>
-                            </div>
-                            {/* right-side content */}
-                            <div className="min-w-0 flex-1 p-4 sm:p-5 [overflow-wrap:anywhere]">
-                              <div className="flex items-start justify-between gap-4">
-                                <div className="flex-1">
-                                  <p className="text-sm leading-relaxed mb-2">{shot.description}</p>
-                                  <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-                                    <span className="flex items-center gap-1">
-                                      <LuClock className="w-3 h-3" />
-                                      {shot.camera}
-                                    </span>
-                                    <span className="flex items-center gap-1">
-                                      {shot.visualSource === "product_image" ? t("visualProductImage") : shot.visualSource === "ai_generate" ? t("visualAiGenerate") : t("visualUserUpload")}
-                                    </span>
-                                    {editingShotId !== shot.shotId && (
-                                      <button
-                                        type="button"
-                                        className="flex items-center gap-1 text-primary hover:underline"
-                                        onClick={() => startEditShot(shot)}
-                                      >
-                                        <LuPencil className="w-3 h-3" />
-                                        {t("editShot")}
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                                {/* visual preview: product image shots rotate through uploaded product photos; AI shots have no image yet at this stage */}
-                                <div className="w-16 sm:w-24 aspect-video bg-secondary rounded-xl shrink-0 overflow-hidden flex items-center justify-center relative">
-                                  {shot.visualSource === "product_image" && projectMeta?.productImages?.length ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img
-                                      src={
-                                        projectMeta.productImages[
-                                          currentScript.shots
-                                            .slice(0, index)
-                                            .filter((s) => s.visualSource === "product_image").length %
-                                            projectMeta.productImages.length
-                                        ]
-                                      }
-                                      alt=""
-                                      className="absolute inset-0 w-full h-full object-cover"
-                                    />
-                                  ) : shot.visualSource === "product_image" ? (
-                                    <span className="text-xs text-muted-foreground">{t("productImageShort")}</span>
-                                  ) : (
-                                    <LuImage className="w-4 h-4 text-muted-foreground/40" />
-                                  )}
-                                </div>
-                              </div>
-                              {/* voiceover copy — inline editable */}
-                              {editingShotId === shot.shotId ? (
-                                <div className="mt-3 space-y-2 rounded-md border border-primary/30 bg-primary/5 p-2.5">
-                                  <div>
-                                    <label className="text-xs text-muted-foreground">{t("editVoiceoverLabel")}</label>
-                                    <Textarea
-                                      className="mt-1 min-h-[64px] bg-background/50 text-xs leading-relaxed"
-                                      value={editDraft.voiceover}
-                                      onChange={(e) => setEditDraft((d) => ({ ...d, voiceover: e.target.value }))}
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="text-xs text-muted-foreground">{t("editDescriptionLabel")}</label>
-                                    <Textarea
-                                      className="mt-1 min-h-[48px] bg-background/50 text-xs leading-relaxed"
-                                      value={editDraft.description}
-                                      onChange={(e) => setEditDraft((d) => ({ ...d, description: e.target.value }))}
-                                    />
-                                  </div>
-                                  <div className="flex items-center justify-end gap-2">
-                                    {editStatus === "failed" && <span className="text-xs text-rose-700 dark:text-rose-300 mr-auto">{t("editSaveFailed")}</span>}
-                                    <Button variant="outline" size="sm" className="h-7 text-xs" onClick={cancelEditShot}>{tc("cancel")}</Button>
-                                    <Button size="sm" className="h-7 text-xs brand-gradient text-white" disabled={editStatus === "saving"} onClick={() => saveEditShot(shot.shotId)}>{tc("save")}</Button>
-                                  </div>
-                                </div>
-                              ) : (
-                                shot.voiceover && (
-                                  <div className="mt-4 p-3 bg-secondary/60 rounded-xl">
-                                    <p className="text-xs text-muted-foreground leading-relaxed">
-                                      🎙 {shot.voiceover}
-                                    </p>
-                                  </div>
-                                )
-                              )}
-                            </div>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    );
-                  })}
+                        </>
+                      )}
+                      {saveState === "saving" && <span className="text-muted-foreground">{locale === "en" ? "Saving…" : "自动保存中…"}</span>}
+                      {saveState === "saved" && <span className="text-emerald-700 dark:text-emerald-300 animate-in fade-in">{locale === "en" ? "Saved" : "已自动保存"}</span>}
+                      {saveState === "failed" && (
+                        <span role="alert" className="inline-flex items-center gap-1.5 text-destructive">
+                          {t("editSaveFailed")}
+                          <button type="button" onClick={() => void flushShotEdits()} className="underline font-medium">
+                            {locale === "en" ? "Retry" : "重新保存"}
+                          </button>
+                        </span>
+                      )}
+                      {selectionFailed && <span role="alert" className="text-destructive">{locale === "zh" ? "切换失败，请重试" : "Switch failed. Try again."}</span>}
+                      {switching && <LuLoaderCircle className="h-3.5 w-3.5 animate-spin" />}
+                      {selectionTip && <span className="text-emerald-700 dark:text-emerald-300 animate-in fade-in">{t("selectionSaved")}</span>}
+                      {savedTip && <span className="text-emerald-700 dark:text-emerald-300 animate-in fade-in">{t("savedAsTemplate")}</span>}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Button variant="outline" size="sm" className="h-9 text-xs" onClick={handleSaveAsTemplate}>
+                      <LuBookmarkPlus className="w-3.5 h-3.5 mr-1.5" />
+                      {t("saveAsTemplate")}
+                    </Button>
+                    <Button variant="outline" size="sm" disabled={isGenerating} className="h-9 text-xs" onClick={() => setRegenConfirmOpen(true)}>
+                      <LuWand className="w-3.5 h-3.5 mr-1.5" />
+                      {t("regenerate")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={saveState === "saving"}
+                      onClick={() => void navigateAfterFlush(`/project/${id}/assets`)}
+                      className="h-9 brand-gradient text-white text-xs px-4 shadow-sm"
+                    >
+                      {t("nextStepAssets")}
+                      <LuArrowRight className="w-3.5 h-3.5 ml-1.5" />
+                    </Button>
+                  </div>
                 </div>
-              </TabsContent>
 
-              <TabsContent value="text" className="mt-0">
-                <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm">
-                  <CardContent className="p-6 space-y-4">
-                    <h3 className="font-medium text-sm mb-2">{t("fullVoiceover")}</h3>
-                    {/* read-only preview: per-shot editing happens in the timeline tab (avoids the old
-                        silent-discard where typing here was never saved) */}
-                    <Textarea
-                      readOnly
-                      className="min-h-[300px] bg-background/50 text-sm leading-relaxed cursor-default"
-                      value={currentScript?.shots.map((s) => s.voiceover).filter(Boolean).join("\n\n") ?? ""}
-                    />
-                    <p className="text-xs text-muted-foreground">{t("textReadOnlyHint")}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {t("statsChars", { n: currentScript?.shots.reduce((sum, s) => sum + (s.voiceover?.length || 0), 0) ?? 0 })} ·
-                      {t("statsDuration", { n: currentScript?.totalDuration ?? 0 })} ·
-                      {t("statsSpeed", { n: Math.round((currentScript?.shots.reduce((sum, s) => sum + (s.voiceover?.length || 0), 0) || 0) / (currentScript?.totalDuration || 1) * 10) / 10 })}
-                    </p>
-                  </CardContent>
-                </Card>
-              </TabsContent>
-            </Tabs>
-          </div>
+                {/* Legacy multi-script switcher pills (shown only if a project has >1 script) */}
+                {scripts.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="text-xs font-medium text-muted-foreground">{t("scriptOptions")}</span>
+                    {scripts.map((s, idx) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        disabled={switching}
+                        onClick={() => void persistSelection(idx)}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                          selectedScript === idx
+                            ? "bg-card text-foreground ring-2 ring-[var(--studio-accent)]/70 border-[var(--studio-accent)]/40"
+                            : "border-border/70 bg-card text-muted-foreground hover:border-foreground/30 hover:text-foreground"
+                        }`}
+                      >
+                        <span>{s.title}</span>
+                        <span className="opacity-70">{s.shots.length}{locale === "zh" ? "镜" : " shots"} · {s.totalDuration}s</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Full-width storyboard rhythm bar + compact segment legend */}
+                <div className="space-y-2 pt-1">
+                  <div className="flex gap-1 h-2 rounded-full overflow-hidden bg-secondary/70">
+                    {currentScript.shots.map((shot, idx) => {
+                      const colors: Record<string, string> = {
+                        hook: "bg-rose-500", pain_point: "bg-orange-500",
+                        product_reveal: "bg-sky-500", demo: "bg-emerald-500",
+                        social_proof: "bg-violet-500", cta: "bg-amber-500",
+                      };
+                      const info = shotTypeLabels[shot.type] ?? { labelKey: "shotTypeDemo", color: "" };
+                      return (
+                        <div
+                          key={shot.shotId}
+                          title={`${String(idx + 1).padStart(2, "0")} ${t(info.labelKey)} · ${shot.duration}s`}
+                          className={`${colors[shot.type] ?? "bg-primary"} opacity-80 first:rounded-l-full last:rounded-r-full transition-opacity hover:opacity-100`}
+                          style={{ flex: Math.max(1, shot.duration) }}
+                        />
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground tabular-nums">
+                    {currentScript.shots.map((shot, idx) => {
+                      const info = shotTypeLabels[shot.type] ?? { labelKey: "shotTypeDemo", color: "" };
+                      const dotColors: Record<string, string> = {
+                        hook: "bg-rose-500", pain_point: "bg-orange-500",
+                        product_reveal: "bg-sky-500", demo: "bg-emerald-500",
+                        social_proof: "bg-violet-500", cta: "bg-amber-500",
+                      };
+                      return (
+                        <span key={shot.shotId} className="inline-flex items-center gap-1">
+                          <span className={`h-1.5 w-1.5 rounded-full ${dotColors[shot.type] ?? "bg-primary"}`} />
+                          <span>{String(idx + 1).padStart(2, "0")} {t(info.labelKey)}</span>
+                          <span className="opacity-70">{shot.duration}s</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          <Tabs defaultValue="timeline" className="w-full space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <TabsList>
+                <TabsTrigger value="timeline">{t("tabTimeline")}</TabsTrigger>
+                <TabsTrigger value="text">{t("tabText")}</TabsTrigger>
+              </TabsList>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {t("statsSpeed", {
+                  n: Math.round(
+                    ((currentScript?.shots.reduce((sum, s) => sum + (s.voiceover?.length || 0), 0) || 0) /
+                      (currentScript?.totalDuration || 1)) *
+                      10,
+                  ) / 10,
+                })}
+              </span>
+            </div>
+
+            {/* script-generation streaming progress */}
+            <ThinkingProgress
+              active={isGenerating}
+              locale={locale}
+              stageLabel={genStage}
+              thinkingText={genThinking}
+              writtenChars={genChars}
+            />
+
+            {genError && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-500/40 bg-red-500/5 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+                <span>{genError}</span>
+                <Link href="/settings?tab=llm" className="shrink-0 text-primary underline underline-offset-2 hover:text-primary/80">
+                  {t("goToSettings")}
+                </Link>
+              </div>
+            )}
+
+            <TabsContent value="timeline" className="mt-0 space-y-3">
+              {/* Compact horizontal pre-publish readiness bar */}
+              {readiness && (() => {
+                const passedItems = readiness.items.filter((it) => it.status === "pass");
+                const issueItems = readiness.items.filter((it) => it.status !== "pass");
+                return (
+                  <div
+                    className={`rounded-2xl border px-4 py-3 ${
+                      readiness.overall === "ready"
+                        ? "border-emerald-500/30 bg-emerald-500/[0.04]"
+                        : readiness.overall === "needsWork"
+                          ? "border-red-500/35 bg-red-500/[0.04]"
+                          : "border-amber-500/35 bg-amber-500/[0.04]"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-semibold text-foreground">{t("readinessTitle")}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            readiness.overall === "ready"
+                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              : readiness.overall === "needsWork"
+                                ? "bg-red-500/15 text-rose-700 dark:text-rose-300"
+                                : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                          }`}
+                        >
+                          {t(
+                            readiness.overall === "ready"
+                              ? "readinessReady"
+                              : readiness.overall === "needsWork"
+                                ? "readinessNeedsWork"
+                                : "readinessRisky",
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-muted-foreground">
+                        {passedItems.map((it) => (
+                          <span key={it.key} className="inline-flex items-center gap-1">
+                            <LuCircleCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                            <span>{it.message}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    {issueItems.length > 0 && (
+                      <ul className="mt-2.5 space-y-1 border-t border-border/50 pt-2">
+                        {issueItems.map((it) => (
+                          <li key={it.key} className="flex items-start gap-2 text-xs">
+                            {it.status === "fail" ? (
+                              <LuCircleX className="w-3.5 h-3.5 text-red-500 mt-0.5 shrink-0" />
+                            ) : (
+                              <LuTriangleAlert className="w-3.5 h-3.5 text-amber-500 mt-0.5 shrink-0" />
+                            )}
+                            <span className={it.status === "fail" ? "text-rose-700 dark:text-rose-300" : "text-amber-700 dark:text-amber-300"}>
+                              {it.message}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {adViolations.length > 0 && (
+                <div className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.04] px-4 py-3">
+                  <div className="flex items-center gap-2 mb-1">
+                    <LuTriangleAlert className="w-4 h-4 text-amber-500" />
+                    <span className="text-xs font-semibold">{t("adComplianceTitle", { n: adViolations.length })}</span>
+                    <span className="text-xs text-muted-foreground">· {t("adComplianceHint")}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {adViolations.map((v) => (
+                      <span
+                        key={v.term}
+                        title={v.suggestion}
+                        className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs cursor-help"
+                      >
+                        「{v.term}」· {v.category}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Full-width balanced shot cards */}
+              {currentScript?.shots.map((shot, index) => {
+                const typeInfo = shotTypeLabels[shot.type] ?? { labelKey: "shotTypeDemo", color: "bg-muted text-muted-foreground" };
+                const showProductThumb = shot.visualSource === "product_image" && Boolean(projectMeta?.productImages?.length);
+                return (
+                  <Card key={shot.shotId} className="rounded-2xl bg-card py-0 border-border/80 shadow-sm transition-[border-color,box-shadow] duration-200 hover:shadow-md">
+                    <CardContent className="p-0">
+                      <div className="flex flex-col sm:flex-row">
+                        {/* compact left-side index, type badge & duration */}
+                        <div className="flex flex-wrap items-center gap-2 bg-secondary/45 px-4 py-3 sm:flex-col sm:justify-center sm:w-24 sm:px-2 sm:py-4 sm:border-r border-border/60 shrink-0">
+                          <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-card shadow-sm text-sm font-semibold tabular-nums text-foreground">
+                            {String(index + 1).padStart(2, "0")}
+                          </span>
+                          <Badge className={`${typeInfo.color} h-5 rounded-full border-0 px-2.5 text-[11px]`}>{t(typeInfo.labelKey)}</Badge>
+                          <span className="text-xs text-muted-foreground tabular-nums">{shot.duration}s</span>
+                        </div>
+
+                        {/* spacious main content column — directly editable with auto-save */}
+                        <div className="min-w-0 flex-1 p-4 sm:p-5 [overflow-wrap:anywhere]">
+                          <div className="flex items-start justify-between gap-4">
+                            <div className="min-w-0 flex-1 space-y-2">
+                              <div className="flex items-start gap-2 rounded-xl bg-secondary/55 px-3.5 py-2.5 transition-all hover:bg-secondary/75 focus-within:bg-card focus-within:ring-2 focus-within:ring-[var(--studio-accent)]/35">
+                                <span className="text-xs shrink-0 mt-0.5">🎙</span>
+                                <InlineAutoTextarea
+                                  ariaLabel={t("editVoiceoverLabel")}
+                                  value={shot.voiceover ?? ""}
+                                  placeholder={locale === "en" ? "Click to edit spoken line…" : "点击直接修改口播台词…"}
+                                  onChange={(val) => updateShotField(shot.shotId, "voiceover", val)}
+                                  onBlur={() => void flushShotEdits()}
+                                  className="w-full resize-none overflow-hidden bg-transparent text-sm font-medium leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60"
+                                />
+                              </div>
+                              <InlineAutoTextarea
+                                ariaLabel={t("editDescriptionLabel")}
+                                value={shot.description ?? ""}
+                                placeholder={locale === "en" ? "Click to edit visual description…" : "点击直接修改画面描述…"}
+                                onChange={(val) => updateShotField(shot.shotId, "description", val)}
+                                onBlur={() => void flushShotEdits()}
+                                className="w-full resize-none overflow-hidden rounded-xl border border-transparent bg-transparent px-2.5 py-1.5 text-sm leading-relaxed text-muted-foreground outline-none transition-all hover:bg-secondary/40 focus:border-[var(--studio-accent)]/35 focus:bg-card focus:text-foreground focus:ring-2 focus:ring-[var(--studio-accent)]/25"
+                              />
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 text-xs text-muted-foreground">
+                                {shot.camera && (
+                                  <span className="flex items-center gap-1">
+                                    <LuClock className="w-3 h-3 shrink-0" />
+                                    {shot.camera}
+                                  </span>
+                                )}
+                                <span className="flex items-center gap-1">
+                                  {shot.visualSource === "product_image" ? t("visualProductImage") : shot.visualSource === "ai_generate" ? t("visualAiGenerate") : t("visualUserUpload")}
+                                </span>
+                              </div>
+                            </div>
+
+                            {showProductThumb && projectMeta?.productImages && (
+                              <div className="w-20 sm:w-24 aspect-square bg-secondary rounded-xl shrink-0 overflow-hidden border border-border/60 relative">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={
+                                    projectMeta.productImages[
+                                      currentScript.shots
+                                        .slice(0, index)
+                                        .filter((s) => s.visualSource === "product_image").length %
+                                        projectMeta.productImages.length
+                                    ]
+                                  }
+                                  alt=""
+                                  className="absolute inset-0 w-full h-full object-cover"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+
+              {/* Bottom action strip so users don't need to scroll back to the top */}
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <Button
+                  disabled={saveState === "saving"}
+                  onClick={() => void navigateAfterFlush(`/project/${id}/assets`)}
+                  className="brand-gradient text-white text-sm px-5 shadow-sm"
+                >
+                  {t("nextStepAssets")}
+                  <LuArrowRight className="w-4 h-4 ml-1.5" />
+                </Button>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="text" className="mt-0">
+              <Card className="rounded-2xl bg-card py-0 border-border/80 shadow-sm">
+                <CardContent className="p-6 space-y-4">
+                  <h3 className="font-medium text-sm mb-2">{t("fullVoiceover")}</h3>
+                  <Textarea
+                    readOnly
+                    className="min-h-[300px] bg-background/50 text-sm leading-relaxed cursor-default"
+                    value={currentScript?.shots.map((s) => s.voiceover).filter(Boolean).join("\n\n") ?? ""}
+                  />
+                  <p className="text-xs text-muted-foreground">{t("textReadOnlyHint")}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {t("statsChars", { n: currentScript?.shots.reduce((sum, s) => sum + (s.voiceover?.length || 0), 0) ?? 0 })} ·
+                    {t("statsDuration", { n: currentScript?.totalDuration ?? 0 })} ·
+                    {t("statsSpeed", { n: Math.round((currentScript?.shots.reduce((sum, s) => sum + (s.voiceover?.length || 0), 0) || 0) / (currentScript?.totalDuration || 1) * 10) / 10 })}
+                  </p>
+                </CardContent>
+              </Card>
+            </TabsContent>
+          </Tabs>
         </div>
         )}
       </main>

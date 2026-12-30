@@ -212,10 +212,10 @@ export default function BatchPage() {
     );
   };
 
-  const reportItem = (ctx: BatchCtx, productId: string, patch: Record<string, unknown>) => {
+  const reportItem = async (ctx: BatchCtx, productId: string, patch: Record<string, unknown>) => {
     const itemId = ctx.itemIdByProduct.get(productId);
     if (!itemId) return;
-    void fetch("/api/batch", {
+    await fetch("/api/batch", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ itemId, patch }),
@@ -278,7 +278,7 @@ export default function BatchPage() {
       throw new Error(err.error || t("errorComposeFailed"));
     }
     const composeData = await composeRes.json().catch(() => ({}));
-    if (composeData?.compositionId) reportItem(ctx, product.id, { compositionId: composeData.compositionId });
+    if (composeData?.compositionId) await reportItem(ctx, product.id, { compositionId: composeData.compositionId });
     const composed = await pollCompose(product.id, projectId, composeData?.compositionId);
     if (!composed && !abortRef.current) throw new Error(t("errorComposeFailed"));
   };
@@ -301,8 +301,9 @@ export default function BatchPage() {
     reportItem(ctx, product.id, { status: "generating" });
 
     try {
-      // Resume shortcut when composition was already submitted
-      if (resume?.projectId && resume.compositionId && ctx.autoCompose) {
+      // Resume shortcut when composition was already submitted (or item was already in composing state):
+      // check/discover existing composition first instead of re-generating script or double-submitting FFmpeg.
+      if (resume?.projectId && ctx.autoCompose && (resume.compositionId || resume.status === "composing")) {
         patchTask(product.id, {
           status: "composing",
           step: "compose",
@@ -310,13 +311,19 @@ export default function BatchPage() {
           projectId: resume.projectId,
           stageText: zh ? "正在恢复之前的合成任务…" : "Resuming composition…",
         });
-        const c = await fetch(
-          `/api/project/${resume.projectId}/compose?compositionId=${encodeURIComponent(resume.compositionId)}`,
-        )
-          .then((x) => x.json())
-          .catch(() => ({}));
-        if (c?.composition?.status !== "done") {
-          reportItem(ctx, product.id, { status: "composing" });
+        const query = resume.compositionId ? `?compositionId=${encodeURIComponent(resume.compositionId)}` : "";
+        const checkRes = await fetch(`/api/project/${resume.projectId}/compose${query}`).catch(() => null);
+        const c = checkRes?.ok ? await checkRes.json().catch(() => null) : null;
+        const discoveredId = (c?.composition?.id as string | undefined) || resume.compositionId || undefined;
+        const existingStatus = c?.composition?.status as string | undefined;
+        if (existingStatus === "done") {
+          // already finished
+        } else if (existingStatus === "composing" || existingStatus === "pending" || (!checkRes?.ok && discoveredId)) {
+          await reportItem(ctx, product.id, { status: "composing", ...(discoveredId ? { compositionId: discoveredId } : {}) });
+          const composed = await pollCompose(product.id, resume.projectId, discoveredId);
+          if (!composed && !abortRef.current) throw new Error(t("errorComposeFailed"));
+        } else {
+          await reportItem(ctx, product.id, { status: "composing" });
           await composeSubChain(ctx, product, resume.projectId, slot);
         }
         if (abortRef.current) return;
@@ -350,7 +357,7 @@ export default function BatchPage() {
         });
         if (!projRes.ok) throw new Error(t("errorProjectCreate"));
         projectId = (await projRes.json()).id as string;
-        reportItem(ctx, product.id, { projectId });
+        await reportItem(ctx, product.id, { projectId });
       }
 
       if (abortRef.current) return;
@@ -530,7 +537,7 @@ export default function BatchPage() {
       status: "pending",
       step: "queued",
       percent: 0,
-      stageText: zh ? "排队等待开始…" : "Waiting in queue…",
+      stageText: zh ? "准备生成…" : "Ready to start…",
       writtenChars: 0,
       thinkingText: "",
       ...(plan[i] ? { variation: formatVariationClean(plan[i], zh) } : {}),
@@ -618,7 +625,7 @@ export default function BatchPage() {
         status: it.status === "done" ? "done" : "pending",
         step: it.status === "done" ? "done" : "queued",
         percent: it.status === "done" ? 100 : 0,
-        stageText: it.status === "done" ? (zh ? "已完成" : "Done") : (zh ? "排队等待恢复…" : "Waiting to resume…"),
+        stageText: it.status === "done" ? (zh ? "已完成" : "Done") : (zh ? "准备恢复…" : "Ready to resume…"),
         writtenChars: 0,
         thinkingText: "",
         ...(it.projectId ? { projectId: it.projectId } : {}),

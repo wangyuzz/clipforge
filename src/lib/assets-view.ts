@@ -159,15 +159,16 @@ export function nextChainKeyframe(rows: AssetItem[], shotId: number): string | u
 }
 
 /**
- * Shot types whose PATH is the content: the demonstration's own ending is the payload, so
- * chaining (which replaces the clip's ending with a transition into the next scene) eats
- * exactly the frames that sell. These types skip keyframe chaining by default; an explicit
- * lastFrame override still wins (transition-driven shots keep chaining).
+ * Shot types whose PATH is the content: in commerce scripts, a product demonstration's ending
+ * (e.g. liquid fully absorbed, texture reveal) IS the payload, so pinning the next shot's frame
+ * can morph away before the proof finishes. Topic scripts label every middle narrative beat as
+ * "demo", so they chain by default when `contentType === "topic"`.
  */
 const CHAIN_SKIP_TYPES = new Set(["demo"]);
 
 /** Whether a shot type participates in keyframe chaining when no explicit choice was made. */
-export function chainByDefault(shotType: string | undefined): boolean {
+export function chainByDefault(shotType: string | undefined, contentType?: string): boolean {
+  if (contentType === "topic") return true;
   return !CHAIN_SKIP_TYPES.has(String(shotType ?? ""));
 }
 

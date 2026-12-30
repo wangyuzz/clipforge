@@ -1,10 +1,11 @@
-import { authorize } from "@/lib/randian-session";
+import { authorize, session } from "@/lib/randian-session";
 import { writableShot, ShotConflict } from "@/lib/shot-ownership";
 import { pollReplica, recoverReplica, replicaForProject, submitReplica, submitReplicaAsync } from "@/lib/replicate-job";
 import { NextRequest, NextResponse } from "next/server";
 import { createProvider } from "@/lib/providers";
+import type { VideoOptions } from "@/lib/providers/types";
 import { ProviderError } from "@/lib/providers/base";
-import { toRemoteUsableImage, resolveUploadFilePath } from "@/lib/remote-image";
+import { toRemoteUsableImage, resolveLocalMediaPath } from "@/lib/remote-image";
 import { apiError, errText } from "@/lib/api-error";
 import { recordAiTask, updateAiTask } from "@/lib/ai-tasks";
 import { sanitizeGenerationControlSummary } from "@/lib/video-repair-plan";
@@ -72,8 +73,13 @@ export async function POST(req: NextRequest) {
     const lastFrameUrl = lastImageUrl ? await toRemoteUsableImage(lastImageUrl) : undefined;
 
     // Reference-to-video inputs (viral replication): reference IMAGES may travel as Base64
-    // like first frames, but reference VIDEOS must be real URLs — local /api/files paths
-    // are uploaded to the provider's temporary hosting first (Atlas /model/uploadMedia)
+    // like first frames, but reference VIDEOS must be real URLs — local /api/files or bundled
+    // template paths are uploaded to the provider's hosting first.
+    // `referenceVideoPolicy: "optional"` (used for built-in template previews) allows degrading
+    // cleanly to images+prompt while stripping video-reference wording; user-uploaded replication
+    // videos default to `"required"` so upload failure never bills for an unintended mode.
+    const refVideoOptional = body.referenceVideoPolicy === "optional";
+    let refVideoDegraded = false;
     let refVideos: string[] | undefined;
     let refImages: string[] | undefined;
     let refAudios: string[] | undefined;
@@ -85,12 +91,27 @@ export async function POST(req: NextRequest) {
           refVideos.push(ref);
           continue;
         }
-        const localPath = resolveUploadFilePath(ref);
+        const localPath = resolveLocalMediaPath(ref);
         if (!localPath || !provider.uploadLocalMedia) {
+          if (refVideoOptional) {
+            console.warn("[ai/video] Skipping unavailable optional reference video:", ref);
+            refVideoDegraded = true;
+            continue;
+          }
           return apiError(req, "参考视频不可用：需要可访问的视频地址", "Reference video unavailable: a reachable video URL is required");
         }
-        refVideos.push(await provider.uploadLocalMedia(localPath));
+        try {
+          refVideos.push(await provider.uploadLocalMedia(localPath));
+        } catch (uploadErr) {
+          if (refVideoOptional) {
+            console.warn("[ai/video] Optional reference video upload failed, degrading cleanly:", uploadErr);
+            refVideoDegraded = true;
+            continue;
+          }
+          throw uploadErr;
+        }
       }
+      if (refVideos.length === 0) refVideos = undefined;
     }
     if (Array.isArray(referenceImageUrls) && referenceImageUrls.length > 0) {
       const imageRefs = (referenceImageUrls as unknown[]).filter((ref): ref is string => typeof ref === "string" && Boolean(ref)).slice(0, 9);
@@ -106,7 +127,7 @@ export async function POST(req: NextRequest) {
           refAudios.push(ref);
           continue;
         }
-        const localPath = resolveUploadFilePath(ref);
+        const localPath = resolveLocalMediaPath(ref);
         if (!localPath || !provider.uploadLocalMedia) {
           return apiError(req, "参考音频不可用：需要可访问的音频地址", "Reference audio unavailable: a reachable audio URL is required");
         }
@@ -114,16 +135,51 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const videoOptions = {
+    const effectivePrompt =
+      refVideoDegraded && !refVideos?.length
+        ? String(prompt || "").replace(/^参考\s*视频1[^。]*。?\s*/u, "").trim()
+        : String(prompt || "");
+    const effectiveMode =
+      refVideoDegraded && !refVideos?.length && mode === "video-to-video"
+        ? firstFrameUrl || refImages?.length
+          ? "image-to-video"
+          : "text-to-video"
+        : mode || (imageUrl ? "image-to-video" : "text-to-video");
+
+    const safeExtraOptions: Record<string, unknown> = {};
+    if (options && typeof options === "object") {
+      const allowedKeys = [
+        "duration",
+        "width",
+        "height",
+        "resolution",
+        "fps",
+        "seed",
+        "motionStrength",
+        "audioEnabled",
+        "negativePrompt",
+        "openaiSize",
+        "allowCustomPassthrough",
+      ] as const;
+      for (const key of allowedKeys) {
+        if (key in options && (options as Record<string, unknown>)[key] !== undefined) {
+          safeExtraOptions[key] = (options as Record<string, unknown>)[key];
+        }
+      }
+    }
+    const liveVideoSpec = providerName === "randian" ? session(req)?.account.videoSpecs?.[model] : undefined;
+
+    const videoOptions: VideoOptions = {
+      ...(safeExtraOptions as Partial<VideoOptions>),
+      ...(liveVideoSpec ? { videoSpec: liveVideoSpec } : {}),
       modelId: model,
-      mode: mode || (imageUrl ? "image-to-video" : "text-to-video"),
-      prompt: prompt || "",
+      mode: effectiveMode,
+      prompt: effectivePrompt,
       firstFrameUrl,
       ...(lastFrameUrl && { lastFrameUrl }),
       ...(refVideos?.length && { referenceVideoUrls: refVideos }),
       ...(refImages?.length && { referenceImageUrls: refImages }),
       ...(refAudios?.length && { referenceAudioUrls: refAudios }),
-      ...options,
     };
 
     if (body.purpose === "replicate") {

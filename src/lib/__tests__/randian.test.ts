@@ -442,6 +442,51 @@ it("pins media to Randian, uploads local references to OSS, and submits JSON vid
     "https://oss.example.org/ref-1.png",
     "https://oss.example.org/ref-2.png",
   ]);
+
+  // Single-frame i2v must use explicit start_frame (never role-less images[0]) so Doubao/AIMX/Wan lock frame 0.
+  await provider.submitVideoTask({
+    modelId: "doubao-seedance-2-0-mini",
+    prompt: "single first frame",
+    mode: "image-to-video",
+    width: 720,
+    height: 960,
+    duration: 5,
+    firstFrameUrl: tinyPng,
+  });
+  const singleFrameBody = JSON.parse(String(mock.mock.lastCall?.[1]?.body || "{}"));
+  expect(singleFrameBody.start_frame).toEqual(["https://oss.example.org/ref-3.png"]);
+  expect(singleFrameBody.end_frame).toBeUndefined();
+  expect(singleFrameBody.images).toBeUndefined();
+  expect(singleFrameBody.ratio).toBe("3:4");
+
+  // First+last frame chaining keeps start_frame + end_frame clean without mixing reference videos/images.
+  await provider.submitVideoTask({
+    modelId: "doubao-seedance-2-5",
+    prompt: "chained seam",
+    mode: "image-to-video",
+    width: 720,
+    height: 1280,
+    duration: 5,
+    firstFrameUrl: tinyPng,
+    lastFrameUrl: tinyPng,
+    referenceImageUrls: [tinyPng],
+    referenceVideoUrls: ["https://example.org/ref.mp4"],
+  });
+  const chainedBody = JSON.parse(String(mock.mock.lastCall?.[1]?.body || "{}"));
+  expect(chainedBody.start_frame).toEqual(["https://oss.example.org/ref-4.png"]);
+  expect(chainedBody.end_frame).toEqual(["https://oss.example.org/ref-5.png"]);
+  expect(chainedBody.images).toBeUndefined();
+  expect(chainedBody.reference_videos).toBeUndefined();
+
+  // Reject end frame without first frame instead of silently dropping end_frame.
+  await expect(
+    provider.submitVideoTask({
+      modelId: "doubao-seedance-2-5",
+      prompt: "invalid end only",
+      mode: "image-to-video",
+      lastFrameUrl: tinyPng,
+    }),
+  ).rejects.toThrow("首帧");
 });
 
 it("prefers Randian model capabilities over name guesses", () => {

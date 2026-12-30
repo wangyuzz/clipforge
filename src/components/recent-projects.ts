@@ -20,15 +20,15 @@ export interface ProjectFolderItem {
   createdAt: string;
 }
 
-// navigate to the appropriate step based on project status & source type
-export const stepFor = (status: string, sourceType?: string | null) =>
-  sourceType === "clone" || status === "done" || status === "generating" || status === "failed"
-    ? "export"
-    : status === "composing" || status === "video"
-      ? "video"
-      : status === "assets"
-        ? "assets"
-        : "script";
+// navigate to the appropriate step based on project status, source type & whether a script exists
+export const stepFor = (status: string, sourceType?: string | null, totalShots?: number | null) => {
+  const isDirectClone = sourceType === "clone" && !(typeof totalShots === "number" && totalShots > 0);
+  if (status === "done" || isDirectClone) return "export";
+  if (status === "generating") return "assets";
+  if (status === "composing" || status === "video") return "video";
+  if (status === "assets") return "assets";
+  return "script";
+};
 
 // map project status to the short stage-label i18n key shown on recent-project cards
 export const stageKeyFor = (status: string) =>

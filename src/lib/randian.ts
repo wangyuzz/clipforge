@@ -369,6 +369,22 @@ export function inferFallbackVideoSpec(modelId: string): VideoModelSpec {
       defaultDuration: 5,
     };
   }
+  if (/^kling-4\.0-flash(?:[-_]|$)/.test(id)) {
+    return {
+      resolutions: ["720p"],
+      defaultResolution: "720p",
+      durations: expandDurationRange(5, 10),
+      defaultDuration: 5,
+    };
+  }
+  if (/^kling-4\.5-preview(?:[-_]|$)/.test(id)) {
+    return {
+      resolutions: ["480p", "1080p"],
+      defaultResolution: "1080p",
+      durations: expandDurationRange(5, 10),
+      defaultDuration: 5,
+    };
+  }
   if (/kling|happyhorse|pixverse|kimi-.*video/.test(id)) {
     return {
       resolutions: ["720p", "1080p"],

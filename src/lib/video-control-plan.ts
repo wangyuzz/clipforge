@@ -24,6 +24,8 @@ export interface VideoReferenceInput {
   required: boolean;
 }
 
+export type VideoSeamMode = "pin-next" | "tail-prev" | "independent";
+
 export interface VideoControlSummary {
   version: 1;
   strategy: "keyframe" | "reference-pack";
@@ -33,6 +35,14 @@ export interface VideoControlSummary {
   audioMode: "native" | "post" | "none";
   voiceoverBound: boolean;
   warnings: VideoControlWarning[];
+  /** Explicit seam contract persisted so compose verifies real continuity instead of guessing from reference roles. */
+  seamMode?: VideoSeamMode;
+  /** Shot ID whose static keyframe was pinned as this clip's hard end frame (only when seamMode === "pin-next"). */
+  targetShotId?: number;
+  /** Local `/api/files/...` keyframe path pinned as this clip's hard end frame (invalidates if next shot is regenerated). */
+  targetKeyframeUrl?: string;
+  /** Preceding shot ID whose extracted tail frame drove this clip's hard first frame (only when seamMode === "tail-prev"). */
+  sourceTailOfShotId?: number;
 }
 
 export interface VideoControlPlan extends VideoControlSummary {
@@ -121,11 +131,18 @@ export function buildVideoControlPlan(input: {
   // Identity/product fidelity wins over a hard end-frame on Atlas: reference mode can still
   // carry that end frame as a target anchor, while plain continuity-only requests retain the
   // provider's stronger native start/end-frame contract.
+  // On Randian (Doubao/Seedance/Wan/MiniMax/Kling), per-shot i2v MUST preserve the hard
+  // first_frame (and optional last_frame) contract — mixing extra reference images into `images`
+  // demotes the first frame to a weak reference_image on Doubao/AIToken/BaiduSD25/Kling/Wan
+  // and causes opening-frame drift across seams.
   const isAtlasReferenceMode = input.provider === "atlas-cloud" && hasVisualPack && canUseVisualPack && (!input.lastFrameUrl || hasIdentityPack);
   const canAttachAlongsideFrames = input.provider === "volcengine" && hasVisualPack && canUseVisualPack;
 
   if (hasVisualPack && !canUseVisualPack) warnings.push("reference-pack-unsupported");
   if (hasVisualPack && input.provider === "atlas-cloud" && canUseVisualPack && input.lastFrameUrl && !isAtlasReferenceMode) {
+    warnings.push("reference-pack-deferred-for-end-frame");
+  }
+  if (input.provider === "randian" && hasVisualPack && canUseVisualPack && isNonEmpty(input.firstFrameUrl)) {
     warnings.push("reference-pack-deferred-for-end-frame");
   }
   if (input.audioReferenceUrl && !canUseAudioReference) warnings.push("reference-audio-unsupported");
@@ -201,6 +218,22 @@ export function sanitizeVideoControlSummary(value: unknown): VideoControlSummary
   const warnings = Array.isArray(raw.warnings)
     ? unique(raw.warnings.filter((warning): warning is VideoControlWarning => typeof warning === "string" && allowedWarnings.includes(warning as VideoControlWarning))).slice(0, allowedWarnings.length)
     : [];
+  const seamMode: VideoSeamMode | undefined =
+    raw.seamMode === "pin-next" || raw.seamMode === "tail-prev" || raw.seamMode === "independent"
+      ? raw.seamMode
+      : undefined;
+  const targetShotId =
+    typeof raw.targetShotId === "number" && Number.isInteger(raw.targetShotId) && raw.targetShotId > 0
+      ? raw.targetShotId
+      : undefined;
+  const targetKeyframeUrl =
+    typeof raw.targetKeyframeUrl === "string" && raw.targetKeyframeUrl.startsWith("/api/files/")
+      ? raw.targetKeyframeUrl.slice(0, 512)
+      : undefined;
+  const sourceTailOfShotId =
+    typeof raw.sourceTailOfShotId === "number" && Number.isInteger(raw.sourceTailOfShotId) && raw.sourceTailOfShotId > 0
+      ? raw.sourceTailOfShotId
+      : undefined;
   return {
     version: 1,
     strategy,
@@ -210,5 +243,9 @@ export function sanitizeVideoControlSummary(value: unknown): VideoControlSummary
     audioMode,
     voiceoverBound: raw.voiceoverBound === true,
     warnings,
+    ...(seamMode && { seamMode }),
+    ...(targetShotId !== undefined && { targetShotId }),
+    ...(targetKeyframeUrl && { targetKeyframeUrl }),
+    ...(sourceTailOfShotId !== undefined && { sourceTailOfShotId }),
   };
 }

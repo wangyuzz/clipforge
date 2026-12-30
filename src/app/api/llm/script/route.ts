@@ -222,6 +222,8 @@ export async function POST(req: NextRequest) {
     let seenWriting = false;
     let contentBuf = "";
 
+    const count =
+      typeof body.count === "number" && body.count >= 1 && body.count <= 5 ? Math.round(body.count) : 1;
     const scripts = await generateScript(
       {
         productName,
@@ -243,6 +245,7 @@ export async function POST(req: NextRequest) {
             ? body.preferredHookId
             : undefined,
         webContext,
+        count,
         llmConfig,
       },
       emit

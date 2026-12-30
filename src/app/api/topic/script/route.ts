@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
     : "knowledge";
   const targetDuration =
     typeof body.targetDuration === "number" && body.targetDuration > 0 ? body.targetDuration : 25;
-  const count = typeof body.count === "number" && body.count >= 1 && body.count <= 5 ? body.count : 3;
+  const count = typeof body.count === "number" && body.count >= 1 && body.count <= 5 ? body.count : 1;
   const platforms = typeof body.platforms === "string" ? body.platforms : undefined;
 
   const db = getDb();

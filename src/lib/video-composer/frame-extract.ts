@@ -68,13 +68,24 @@ export async function extractFirstFrame(videoPath: string, outPath?: string): Pr
 }
 
 /**
- * Extract the clip's last frame as a JPEG next to the video (`<video>.last.jpg`
- * by default). `-sseof -0.1` seeks 100ms before EOF so the grab never lands on
- * a zero-length tail packet. Returns the frame path, or undefined on any
- * failure (missing binary, unreadable input, zero-byte output).
+ * Extract the clip's TRUE last frame as a JPEG next to the video (`<video>.last.jpg`
+ * by default). Decodes the trailing 250ms to EOF with `-update 1` so the final decoded
+ * frame wins (instead of grabbing the frame 100ms before EOF, which causes a visible
+ * jump-back on fast motion). Falls back to `-sseof -0.1 -frames:v 1` if needed.
  */
 export async function extractLastFrame(videoPath: string, outPath?: string): Promise<string | undefined> {
   const target = outPath ?? `${videoPath}${LAST_FRAME_SUFFIX}`;
+  try {
+    await execFileAsync(
+      ffmpegBin(),
+      ["-nostdin", "-v", "error", "-y", "-sseof", "-0.25", "-i", videoPath, "-update", "1", "-q:v", "2", target],
+      { timeout: 60_000 }
+    );
+    const st = await stat(target);
+    if (st.size > 0) return target;
+  } catch {
+    // fallback below for short clips or older ffmpeg builds
+  }
   try {
     await execFileAsync(
       ffmpegBin(),

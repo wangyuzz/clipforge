@@ -76,6 +76,13 @@ function getCurrentTimestampMs(): number {
   return Date.now();
 }
 
+class TerminalRemixError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TerminalRemixError";
+  }
+}
+
 async function pollRemixVideoTask(params: {
   provider: string;
   apiKey: string;
@@ -107,7 +114,7 @@ async function pollRemixVideoTask(params: {
       const pollData = await pollRes.json().catch(() => ({}));
       if (!pollRes.ok) {
         if ((pollRes.status >= 400 && pollRes.status < 500) || pollData.recoverable === false) {
-          throw new Error(pollData.error || params.fallbackError);
+          throw new TerminalRemixError(pollData.error || params.fallbackError);
         }
         transientErrors++;
         if (transientErrors >= 8) {
@@ -117,7 +124,7 @@ async function pollRemixVideoTask(params: {
       }
       transientErrors = 0;
       if (pollData.status === "failed" || pollData.status === "cancelled") {
-        throw new Error(pollData.error || params.fallbackError);
+        throw new TerminalRemixError(pollData.error || params.fallbackError);
       }
       if (pollData.status === "completed") {
         params.onSaving();
@@ -127,9 +134,7 @@ async function pollRemixVideoTask(params: {
         params.onProgress(Math.min(99, Math.max(0, Math.round(pollData.progress))));
       }
     } catch (pollErr) {
-      if (pollErr instanceof Error && pollErr.message && transientErrors === 0) {
-        throw pollErr;
-      }
+      if (pollErr instanceof TerminalRemixError) throw pollErr;
       transientErrors++;
       if (transientErrors >= 8) throw pollErr;
     }
@@ -318,8 +323,18 @@ export function TemplateRemixStudio({
         window.dispatchEvent(new Event("randian:refresh-quota"));
       } catch (err) {
         if (!mountedRef.current) return;
-        setError(err instanceof Error ? err.message : t("generateFailed"));
-        patchRemixDraft(template.id, { activeJob: null });
+        const msg = err instanceof Error ? err.message : t("generateFailed");
+        if (err instanceof TerminalRemixError) {
+          setError(msg);
+          patchRemixDraft(template.id, { activeJob: null });
+        } else {
+          // Transient network/timeout error: preserve activeJob so paid cloud task is never lost!
+          setError(
+            locale === "zh"
+              ? `暂时无法获取云端进度（${msg}），已保留任务记录，稍后重进本页或前往「最近项目」自动继续取回，请勿重复提交。`
+              : `Temporarily unable to poll cloud status (${msg}). Your paid task is preserved; reopen this page or Recent Projects to retrieve it.`,
+          );
+        }
         refreshProjects();
       } finally {
         resumingTaskRef.current = null;
@@ -329,7 +344,7 @@ export function TemplateRemixStudio({
         }
       }
     })();
-  }, [persistedJob, providers.randian?.apiKey, providers.randian?.baseUrl, template.id, patchRemixDraft, refreshProjects, t]);
+  }, [persistedJob, providers.randian?.apiKey, providers.randian?.baseUrl, template.id, patchRemixDraft, refreshProjects, locale, t]);
   const [uploadingRefVideo, setUploadingRefVideo] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; label: string } | null>(null);
 
@@ -350,9 +365,10 @@ export function TemplateRemixStudio({
   );
   const effectiveResolution = pickSupportedResolution(resolution, modelSpec) as TemplateResolution;
   const effectiveDuration = pickSupportedDuration(durationSec, modelSpec);
+  const trimmedRefVideo = customRefVideoUrl.trim();
   const canAttachRefVideo =
     Boolean(activeModel && /^doubao-seedance/i.test(activeModel.model)) &&
-    /^https?:\/\//i.test(customRefVideoUrl.trim());
+    /^(?:https?:\/\/|\/(?:api\/files|templates|examples)\/)/i.test(trimmedRefVideo);
   const chooseModel = () => {
     if (!modelOptions.length) setAccessOpen(true);
     else {
@@ -375,8 +391,9 @@ export function TemplateRemixStudio({
       customPrompt,
       referenceVideoUrl: customRefVideoUrl,
       includeReferenceVideo: canAttachRefVideo,
+      targetDurationSec: effectiveDuration,
     });
-  }, [template, slotStates, productName, sellingPoints, customPrompt, customRefVideoUrl, canAttachRefVideo]);
+  }, [template, slotStates, productName, sellingPoints, customPrompt, customRefVideoUrl, canAttachRefVideo, effectiveDuration]);
 
   const missingRequiredSlots = useMemo(
     () =>
@@ -620,6 +637,7 @@ export function TemplateRemixStudio({
         customPrompt,
         referenceVideoUrl: customRefVideoUrl,
         includeReferenceVideo: canAttachRefVideo,
+        targetDurationSec: effectiveDuration,
       });
 
       if (finalCompiled.referenceImageUrls.length > 0) {
@@ -632,6 +650,9 @@ export function TemplateRemixStudio({
 
       setGenProgress({ stage: "submitting", startedAt });
       const dims = resolutionDimensions(effectiveResolution, template.aspectRatio);
+      const isUserUploadedRefVideo =
+        Boolean(customRefVideoUrl.trim()) &&
+        customRefVideoUrl.trim() !== (template.previewVideoUrl ?? "").trim();
       const genRes = await fetch("/api/ai/video", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -651,6 +672,7 @@ export function TemplateRemixStudio({
           prompt: finalCompiled.prompt,
           ...(finalCompiled.referenceVideoUrls.length > 0 && {
             referenceVideoUrls: finalCompiled.referenceVideoUrls,
+            referenceVideoPolicy: isUserUploadedRefVideo ? "required" : "optional",
           }),
           ...(finalCompiled.referenceImageUrls.length > 0 && {
             referenceImageUrls: finalCompiled.referenceImageUrls,
@@ -673,7 +695,7 @@ export function TemplateRemixStudio({
           createdProjectId = null;
           refreshProjects();
         }
-        throw new Error(genData.error || t("generateFailed"));
+        throw new TerminalRemixError(genData.error || t("generateFailed"));
       }
 
       let finalUrl: string | undefined = genData.url || genData.videoUrls?.[0];
@@ -724,8 +746,17 @@ export function TemplateRemixStudio({
       window.dispatchEvent(new Event("randian:refresh-quota"));
     } catch (err) {
       if (mountedRef.current) {
-        setError(err instanceof Error ? err.message : t("generateFailed"));
-        patchRemixDraft(template.id, { activeJob: null });
+        const msg = err instanceof Error ? err.message : t("generateFailed");
+        if (err instanceof TerminalRemixError || !resumingTaskRef.current) {
+          setError(msg);
+          patchRemixDraft(template.id, { activeJob: null });
+        } else {
+          setError(
+            locale === "zh"
+              ? `暂时无法获取云端进度（${msg}），已保留任务记录，稍后重进本页或前往「最近项目」自动继续取回，请勿重复提交。`
+              : `Temporarily unable to poll cloud status (${msg}). Your paid task is preserved; reopen this page or Recent Projects to retrieve it.`,
+          );
+        }
         refreshProjects();
       }
     } finally {

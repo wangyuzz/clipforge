@@ -15,7 +15,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+      - name: 校验 Git Tag 与 package.json 版本严格一致
+        run: |
+          set -euo pipefail
+          pkg_ver=$(node -p "require('./package.json').version")
+          expected="v${pkg_ver}"
+          if [ "${{ github.ref_name }}" != "$expected" ]; then
+            echo "ERROR: Git tag (${{ github.ref_name }}) != package.json version ($expected)"
+            exit 1
+          fi
+          echo "✓ Tag matches package.json: $expected"
+
   build:
+    needs: [verify]
     strategy:
       fail-fast: false
       matrix:
@@ -102,7 +120,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist-out
-          (cd skills && zip -r ../dist-out/clipforge-skill.zip clipforge-video && zip -r ../dist-out/clipforge-script-judges.zip script-judges)
+          (cd skills && zip -r ../dist-out/clipforge-skill.zip clipforge-video)
           (cd mcp && npm pack --ignore-scripts --pack-destination ../dist-out)
 
       - name: 上传 Skill 与 MCP 产物
@@ -113,16 +131,53 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build, skill-bundle]
-    if: always() && (needs.build.result == 'success' || needs.build.result == 'failure')
+    needs: [verify, build, skill-bundle]
+    if: needs.verify.result == 'success' && needs.build.result == 'success' && needs.skill-bundle.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: 检出代码（读取发布脚本）
+        uses: actions/checkout@v4
+
       - name: 下载全部平台产物
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: 核验全平台产物完整
+        run: |
+          set -euo pipefail
+          for pattern in "pianxiaoer-Setup-*.exe" "pianxiaoer-Windows-*.zip" "pianxiaoer-macOS-*-arm64.dmg" "pianxiaoer-Linux-*.AppImage"; do
+            if ! compgen -G "release-assets/${pattern}" > /dev/null; then
+              echo "ERROR: Missing required release asset matching ${pattern}"
+              exit 1
+            fi
+          done
+          ls -lh release-assets
+
+      - name: 生成在线更新清单 desktop-update.json（阿里云 OSS 优先 + GitHub 兜底）
+        env:
+          ALIYUN_OSS_ACCESS_KEY_ID: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
+          ALIYUN_OSS_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
+        run: |
+          set -euo pipefail
+          NOTES="片小二 ${{ github.ref_name }} 正式版：短剧级连贯整片+高清中文字幕、后台持久化断点恢复、脚本直接编辑自动保存、整片后期包装、本地FFmpeg免费成片质检、应用内在线更新。"
+          if [ -n "${ALIYUN_OSS_ACCESS_KEY_ID:-}" ] && [ -n "${ALIYUN_OSS_ACCESS_KEY_SECRET:-}" ]; then
+            node scripts/publish-desktop-oss.mjs \
+              --assets-dir release-assets \
+              --version "${{ github.ref_name }}" \
+              --notes "$NOTES" \
+              --output release-assets/desktop-update.json
+          else
+            echo "未配置 ALIYUN_OSS_ACCESS_KEY_ID / ALIYUN_OSS_ACCESS_KEY_SECRET，仅生成 GitHub Release 更新清单"
+            node scripts/publish-desktop-oss.mjs \
+              --assets-dir release-assets \
+              --version "${{ github.ref_name }}" \
+              --notes "$NOTES" \
+              --dry-run \
+              --output release-assets/desktop-update.json
+          fi
 
       - name: 生成 SHA256 校验文件
         working-directory: release-assets
@@ -153,10 +208,11 @@ jobs:
             - **Linux (x64)**：下载 `pianxiaoer-Linux-${{ github.ref_name }}-x64.AppImage`，执行 `chmod +x` 后运行。
 
             ### 本次核心更新
-            - **全新品牌与 Studio UI 2.0 视觉重构**：全面升级为「片小二」，采用沉浸式桌面侧边栏与浮动主工作台设计，适配浅色/深色主题。
-            - **带货灵感模板广场与「做同款」精准还原**：本地参考图自动上传至燃点 OSS 并通过 JSON `/v1/video/generations` 精准透传，解决参考商品/人物丢失问题；支持异步实时进度条、页面切换/重启自动断点恢复与小红书图文卡片直出。
-            - **模型动态能力与高效分镜生产**：按所选视频模型自动展示真实支持的清晰度（480P/720P/768P/1080P/2K/4K）与完整逐秒时长范围；支持多镜并发转动态与「一键全部转动态」实时进度条。
-            - **更完整的电商工作流**：新增目标时长选择、自定义商品卡三图贴片、项目文件夹管理、燃点账号实时余额刷新与应用内新建令牌、默认联网搜索与全流程思考过程展示。
+            - **AI 短剧级连贯整片 + 自动烧录中文字幕**：先出九宫格统一画风，再按 15–30s 连续场次尾帧接力直出（最长 60s），并自动用高清中文字体按实测时长精准烧录同步字幕，彻底解决碎片跳戏与无字幕痛点。
+            - **后台持久化运行与零重复扣费断点恢复**：切换页面、关闭软件重启后自动续接已提交云端场次；点击「停止生成」即时中止并保留断点；新增并发防双提交锁与原子检查点保护。
+            - **脚本页直改自动保存 & 整片后期包装模式**：脚本分镜点击即改并防丢自动保存；合成页自动识别连贯整片并锁定原片作为包装源，叠加配乐/商品卡/片尾 CTA 不再退化为静态图或重复叠层；全面放大视频预览区并补全全屏观看。
+            - **免费本地 FFmpeg 成片硬质检**：一键检测黑帧、尾帧冻结、静音/爆音削波、音画流完整性与四大平台 HUD 安全区，支持本地裁剪尾冻与响度归一化。
+            - **应用内在线自动更新**：支持阿里云 OSS（`mamamafeng.oss-cn-shanghai.aliyuncs.com/pianxiaoer`）优先 + GitHub Release 兜底、断点续传与强制 SHA-256 校验，升级完整保留本地项目与设置。
 
             ---
 

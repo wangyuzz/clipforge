@@ -347,8 +347,12 @@ export default function TranscriptPage() {
     return data;
   }
 
+  const activeTranscribeSourceIdRef = useRef<string | null>(null);
+
   async function startTranscription() {
     if (!selected) return;
+    const sourceId = selected.id;
+    activeTranscribeSourceIdRef.current = sourceId;
     let taskStarted = false;
     cancelRequestedRef.current = false;
     deviceRef.current = null;
@@ -359,7 +363,7 @@ export default function TranscriptPage() {
     progressRef.current = 0;
     setBusy("decode");
     try {
-      const started = await updateTranscriptState(selected.id, { action: "start", model, language, resume: true }) as { resumeCheckpoint?: TranscriptCheckpoint | null };
+      const started = await updateTranscriptState(sourceId, { action: "start", model, language, resume: true }) as { resumeCheckpoint?: TranscriptCheckpoint | null };
       taskStarted = true;
       let checkpoint = started.resumeCheckpoint ?? null;
       const sourceDuration = selected.duration / 1000;
@@ -367,7 +371,7 @@ export default function TranscriptPage() {
       const totalChunks = Math.max(1, Math.ceil(sourceDuration / ASR_CHUNK_SECONDS));
       progressRef.current = Math.min(99, Math.round(processedSeconds / sourceDuration * 100));
       setProgress(progressRef.current);
-      patchSource(selected.id, { status: "transcribing", progress: progressRef.current, error: null });
+      patchSource(sourceId, { status: "transcribing", progress: progressRef.current, error: null });
       if (checkpoint) {
         deviceRef.current = checkpoint.device;
         setDevice(checkpoint.device);
@@ -377,7 +381,7 @@ export default function TranscriptPage() {
       const worker = new Worker(new URL("../../../../workers/asr.worker.ts", import.meta.url), { type: "module" });
       workerRef.current = worker;
       heartbeatRef.current = setInterval(() => {
-        void updateTranscriptState(selected.id, { action: "heartbeat", progress: progressRef.current }).catch(() => {});
+        void updateTranscriptState(sourceId, { action: "heartbeat", progress: progressRef.current }).catch(() => {});
       }, 15_000);
 
       while (processedSeconds < sourceDuration - 0.05) {
@@ -390,7 +394,7 @@ export default function TranscriptPage() {
         setPhase(null);
         const controller = new AbortController();
         abortRef.current = controller;
-        const audioResponse = await fetch(`/api/project/${id}/media/${selected.id}/audio?start=${startSeconds.toFixed(3)}&duration=${durationSeconds.toFixed(3)}`, { signal: controller.signal, headers: { "Accept-Language": locale } });
+        const audioResponse = await fetch(`/api/project/${id}/media/${sourceId}/audio?start=${startSeconds.toFixed(3)}&duration=${durationSeconds.toFixed(3)}`, { signal: controller.signal, headers: { "Accept-Language": locale } });
         if (!audioResponse.ok) {
           const data = await audioResponse.json().catch(() => ({})) as { error?: string };
           throw new Error(data.error || t("audioChunkFailed"));
@@ -407,7 +411,7 @@ export default function TranscriptPage() {
         });
         const nextProcessed = Math.min(sourceDuration, startSeconds + durationSeconds);
         checkpoint = appendTranscriptChunk({ checkpoint, chunk, sourceDuration, processedSeconds: nextProcessed, model, language });
-        const saved = await updateTranscriptState(selected.id, { action: "checkpoint", chunk, processedSeconds: nextProcessed }) as { progress?: number };
+        const saved = await updateTranscriptState(sourceId, { action: "checkpoint", chunk, processedSeconds: nextProcessed }) as { progress?: number };
         processedSeconds = nextProcessed;
         progressRef.current = Math.max(progressRef.current, saved.progress ?? Math.min(99, Math.round(processedSeconds / sourceDuration * 100)));
         setProgress(progressRef.current);
@@ -415,7 +419,7 @@ export default function TranscriptPage() {
 
       if (cancelRequestedRef.current) return;
       if (!checkpoint) throw new Error(t("emptyTranscript"));
-      await updateTranscriptState(selected.id, { action: "complete", transcript: transcriptFromCheckpoint(checkpoint) });
+      await updateTranscriptState(sourceId, { action: "complete", transcript: transcriptFromCheckpoint(checkpoint) });
       await loadSources(true);
       setProgress(100);
       setNotice(t("transcriptionComplete"));
@@ -424,7 +428,7 @@ export default function TranscriptPage() {
       if (cancelRequestedRef.current || (cause instanceof DOMException && cause.name === "AbortError")) return;
       const message = cause instanceof Error ? cause.message : t("transcriptionFailed");
       setError(message);
-      if (taskStarted) await updateTranscriptState(selected.id, { action: "fail", error: message }).catch(() => {});
+      if (taskStarted) await updateTranscriptState(sourceId, { action: "fail", error: message }).catch(() => {});
       finishWorker();
     }
   }
@@ -470,17 +474,19 @@ export default function TranscriptPage() {
   }
 
   async function cancelTranscription() {
-    if (!selected || (busy !== "decode" && busy !== "transcribe")) return;
+    const targetId = activeTranscribeSourceIdRef.current || selected?.id;
+    if (!targetId || (busy !== "decode" && busy !== "transcribe")) return;
     cancelRequestedRef.current = true;
     abortRef.current?.abort();
     workerRef.current?.terminate();
-    await updateTranscriptState(selected.id, { action: "cancel" }).catch(() => {});
+    await updateTranscriptState(targetId, { action: "cancel" }).catch(() => {});
     finishWorker();
     await loadSources(true);
     setNotice(t("cancelledResume"));
   }
 
   function finishWorker() {
+    activeTranscribeSourceIdRef.current = null;
     abortRef.current = null;
     workerRef.current?.terminate();
     workerRef.current = null;
@@ -764,7 +770,7 @@ export default function TranscriptPage() {
             <span className="rounded-lg bg-primary/10 p-2 text-primary"><LuUpload /></span>
           </div>
           <input ref={inputRef} className="hidden" type="file" accept=".mp4,.mov,.webm,.mkv,.m4v,video/mp4,video/quicktime,video/webm" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file); }} />
-          <Button className="h-10 w-full" disabled={busy === "upload"} onClick={() => inputRef.current?.click()}>
+          <Button className="h-10 w-full" disabled={busy === "upload" || busy === "decode" || busy === "transcribe"} onClick={() => inputRef.current?.click()}>
             {busy === "upload" ? <LuLoaderCircle className="animate-spin motion-reduce:animate-none" /> : <LuFileVideo />}
             {busy === "upload" ? t("uploading") : t("chooseVideo")}
           </Button>
@@ -772,7 +778,7 @@ export default function TranscriptPage() {
           <h3 className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("sources")}</h3>
           {loading ? <div className="flex items-center gap-2 py-5 text-sm text-muted-foreground"><LuLoaderCircle className="animate-spin motion-reduce:animate-none" />{t("loading")}</div> : sources.length ? (
             <div className="space-y-2">
-              {sources.map((source) => <button key={source.id} type="button" onClick={() => setSelectedId(source.id)} className={`w-full rounded-xl border p-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary ${source.id === selectedId ? "border-primary/40 bg-primary/8" : "border-border/50 bg-background/30 hover:border-border"}`}>
+              {sources.map((source) => <button key={source.id} type="button" disabled={busy === "decode" || busy === "transcribe"} onClick={() => setSelectedId(source.id)} className={`w-full rounded-xl border p-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60 disabled:cursor-not-allowed ${source.id === selectedId ? "border-primary/40 bg-primary/8" : "border-border/50 bg-background/30 hover:border-border"}`}>
                 <span className="block truncate text-sm font-medium">{source.originalName}</span>
                 <span className="mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                   <span>{t("sourceMeta", { duration: formatDuration(source.duration / 1000), size: formatBytes(source.sizeBytes) })}</span>
@@ -937,7 +943,7 @@ export default function TranscriptPage() {
               {(edit.status === "failed" || edit.status === "cancelled") && <Button variant="outline" className="mt-2 min-h-11 w-full" disabled={busy === "render"} onClick={() => void controlRender(edit.id, "retry")}>{t("renderRetry")}</Button>}
               {edit.summary && <p className="mt-2 text-xs text-muted-foreground">{t("reviewSummary", { words: edit.summary.removedWordCount, ranges: edit.summary.removedRangeCount, duration: formatDuration(edit.summary.removedDuration) })}</p>}
               {edit.error && <p className="mt-2 text-xs text-destructive">{edit.error === "RENDER_INTERRUPTED" ? t("renderInterrupted") : edit.error}</p>}
-              {edit.composition?.status === "done" && edit.composition.outputUrl && <><video controls preload="metadata" src={edit.composition.outputUrl} className="mt-3 aspect-video w-full rounded-lg bg-black object-contain" /><div className="mt-2 flex flex-wrap gap-2"><a href={edit.composition.downloadUrl || edit.composition.outputUrl} className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted"><LuDownload />{t("download")}</a><Link href={`/project/${id}/export`} className="inline-flex min-h-9 items-center rounded-lg px-2.5 text-xs font-medium text-primary hover:bg-primary/10">{t("openExport")}</Link></div></>}
+              {edit.composition?.status === "done" && edit.composition.outputUrl && <><video controls preload="metadata" src={edit.composition.outputUrl} className="mt-3 aspect-video w-full rounded-lg bg-black object-contain" /><div className="mt-2 flex flex-wrap gap-2"><a href={edit.composition.downloadUrl || edit.composition.outputUrl} className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted"><LuDownload />{t("download")}</a><Link href={edit.composition.id ? `/project/${id}/export?compositionId=${encodeURIComponent(edit.composition.id)}` : `/project/${id}/export`} className="inline-flex min-h-9 items-center rounded-lg px-2.5 text-xs font-medium text-primary hover:bg-primary/10">{t("openExport")}</Link></div></>}
               <Button variant="ghost" size="sm" className="mt-2 h-10 w-full text-xs" onClick={() => loadEditAsDraft(edit)}><LuRotateCcw />{t("loadDraft")}</Button>
             </div>)}</div> : <p className="text-sm text-muted-foreground">{t("noVersions")}</p>}
           </div>

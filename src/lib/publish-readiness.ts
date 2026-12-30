@@ -60,6 +60,21 @@ const CTA_SIGNAL = /小黄车|下方|点击|购买|带走|链接|加购|抢|下�
 
 const cjkLen = (s: string) => Array.from((s || "").replace(/\s+/g, "")).length;
 
+const PRODUCT_PREFIX_RE = /^(?:新鲜|鲜活|现摘|正宗|精选|优选|新款|全新|正品|官方|旗舰|爆款|热卖|特惠|家用|便携|高端|超值|大果|小果|甜|红|青|黄|黑|白)+/;
+
+function extractProductKeywords(productName: string): string[] {
+  const full = productName.trim();
+  if (!full) return [];
+  const out = new Set<string>([full]);
+  const parts = full.split(/[（()）【】[\]/\\、,，·|丨\s+-]+/).map((s) => s.trim()).filter(Boolean);
+  for (const part of parts) {
+    if (part.length >= 2) out.add(part);
+    const stripped = part.replace(PRODUCT_PREFIX_RE, "").trim();
+    if (stripped.length >= 2 && stripped !== part) out.add(stripped);
+  }
+  return Array.from(out);
+}
+
 export function checkPublishReadiness(
   shots: Shot[],
   totalDuration: number,
@@ -84,8 +99,8 @@ export function checkPublishReadiness(
     );
   }
 
-  // 2) Opening hook
-  const hook = shots.find((s) => s.type === "hook") ?? shots[0];
+  // 2) Opening hook — always inspect shot 1 (a hook buried in shot 4 cannot stop the scroll)
+  const hook = shots[0];
   if (!hook || !(hook.voiceover || "").trim()) {
     push("hook", "fail", en ? "Missing opening hook (shot 1 should be a hook with voiceover)" : "缺开场钩子（第 1 镜应是 hook，且要有口播）");
   } else if (hook.duration > HOOK_MAX_SEC) {
@@ -152,13 +167,18 @@ export function checkPublishReadiness(
 
   // 7) Product visible in the first 3s (commerce hard rule; only when the caller passes productName)
   if (opts.productName?.trim()) {
-    const name = opts.productName.trim();
+    const keywords = extractProductKeywords(opts.productName);
+    const mentionsProduct = (text: string | undefined) => {
+      if (!text) return false;
+      const lower = text.toLowerCase();
+      return keywords.some((kw) => lower.includes(kw.toLowerCase()));
+    };
     const showsProduct = (s: Shot) =>
       s.visualSource === "product_image" ||
       PRODUCT_SHOT_TYPES.has(s.type ?? "") ||
-      (s.voiceover ?? "").includes(name) ||
-      (s.description ?? "").includes(name) ||
-      (s.textOverlay?.text ?? "").includes(name);
+      mentionsProduct(s.voiceover) ||
+      mentionsProduct(s.description) ||
+      mentionsProduct(s.textOverlay?.text);
     let elapsed = 0;
     let firstAt: number | null = null;
     for (const s of shots) {

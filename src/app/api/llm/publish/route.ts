@@ -25,13 +25,14 @@ export async function POST(req: NextRequest) {
     }
 
     const client = createLLMClient(llmConfig);
-    const en = locale === "en";
-    const prompt = buildPublishPrompt({ productName, category, productDescription, platform }, en ? "en" : "zh");
+    // Product rule: publish copy (titles, hashtags, caption, comment kit) is always natural Simplified Chinese.
+    void locale;
+    const prompt = buildPublishPrompt({ productName, category, productDescription, platform }, "zh");
 
     const reqParams = {
       model: llmConfig.model,
       messages: [
-        { role: "system" as const, content: en ? "You only output JSON, no explanation." : "你只输出 JSON，不输出任何解释。" },
+        { role: "system" as const, content: "你只输出自然简体中文 JSON，不输出任何额外解释或 Markdown 标记。" },
         { role: "user" as const, content: prompt },
       ],
       temperature: 0.9,
@@ -42,16 +43,17 @@ export async function POST(req: NextRequest) {
     const parsePayload = (content: string) => {
       if (!content) throw new Error("LLM 未返回内容");
       const parsed = JSON.parse(extractJSON(content)) as {
-        titles?: string[];
-        hashtags?: string[];
-        caption?: string;
-        commentKit?: { pinned?: string; objections?: { q?: string; a?: string }[] };
+        titles?: unknown;
+        hashtags?: unknown;
+        caption?: unknown;
+        commentKit?: { pinned?: unknown; objections?: { q?: unknown; a?: unknown }[] };
       };
-      const fallback = buildCommentKit({ productName, category, sellingPoints: productDescription, locale: en ? "en" : "zh" });
+      const fallback = buildCommentKit({ productName, category, sellingPoints: productDescription, locale: "zh" });
       const rawKit = parsed.commentKit;
       const objections = Array.isArray(rawKit?.objections)
         ? rawKit.objections
             .filter((o): o is { q: string; a: string } => typeof o?.q === "string" && !!o.q.trim() && typeof o?.a === "string" && !!o.a.trim())
+            .map((o) => ({ q: o.q.trim(), a: o.a.trim() }))
             .slice(0, 3)
         : [];
       const commentKit: CommentKit = {
@@ -59,10 +61,26 @@ export async function POST(req: NextRequest) {
         objections: objections.length > 0 ? objections : fallback.objections,
         notice: fallback.notice,
       };
+      const titles = Array.isArray(parsed.titles)
+        ? Array.from(new Set(parsed.titles.filter((x): x is string => typeof x === "string" && Boolean(x.trim())).map((x) => x.trim()))).slice(0, 3)
+        : [];
+      const hashtags = Array.isArray(parsed.hashtags)
+        ? Array.from(
+            new Set(
+              parsed.hashtags
+                .filter((x): x is string => typeof x === "string" && Boolean(x.trim()))
+                .map((x) => (x.trim().startsWith("#") ? x.trim() : `#${x.trim()}`)),
+            ),
+          ).slice(0, 8)
+        : [];
+      const caption = typeof parsed.caption === "string" ? parsed.caption.trim() : "";
+      if (titles.length === 0 && !caption) {
+        throw new Error("模型未返回有效中文发布文案，请重试");
+      }
       return {
-        titles: Array.isArray(parsed.titles) ? parsed.titles.slice(0, 3) : [],
-        hashtags: Array.isArray(parsed.hashtags) ? parsed.hashtags : [],
-        caption: parsed.caption ?? "",
+        titles,
+        hashtags,
+        caption,
         commentKit,
       };
     };

@@ -82,10 +82,17 @@ async function deliver(job: Job, resultUrl: string) {
     } finally { await rm(tmp, { force: true }); }
   }
   const meta = await probeMedia(target);
+  const ratioVal = meta.height > 0 ? meta.width / meta.height : 9 / 16;
+  const aspectRatio: "1:1" | "16:9" | "9:16" =
+    Math.abs(ratioVal - 1) < 0.04
+      ? "1:1"
+      : meta.width > meta.height
+        ? "16:9"
+        : "9:16";
   const db = getDb();
   db.transaction(tx => {
     tx.insert(compositions).values({ id: job.id, projectId: job.projectId!, outputPath: target,
-      duration: Math.round(meta.duration * 1000), aspectRatio: meta.height >= meta.width ? "9:16" : "16:9",
+      duration: Math.round(meta.duration * 1000), aspectRatio,
       status: "done", aigcBadge: false }).onConflictDoNothing({ target: compositions.id }).run();
     tx.update(aiTasks).set({ compositionId: job.id, status: "completed", error: null, updatedAt: new Date() }).where(eq(aiTasks.id, job.id)).run();
     tx.update(projects).set({ status: "done", updatedAt: new Date() }).where(eq(projects.id, job.projectId!)).run();

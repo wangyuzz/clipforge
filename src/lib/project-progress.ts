@@ -1,6 +1,7 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { aiTasks, projects, scripts, assets } from "@/lib/db/schema";
+import { isFilmJobActive } from "@/lib/storyboard-film-job";
 
 // A project's stored stage can predate the delivered takes. Resolve progress
 // on read, including for old desktop databases, without rewriting their data.
@@ -46,6 +47,9 @@ export function projectsWithProgress(id?: string) {
       } else if (replicateStatus === "failed") {
         status = "failed";
       }
+    }
+    if (activeScriptId && isFilmJobActive(project.id, activeScriptId)) {
+      status = "generating";
     }
     return {
       ...project,

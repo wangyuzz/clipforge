@@ -85,18 +85,70 @@ function referenceSibling(modelId: string): string | undefined {
   return undefined;
 }
 
+function isRandianMultimodalVideoModel(modelId: string): boolean {
+  const id = modelId.toLowerCase();
+  if (/^kling-4\.5-preview(?:[-_]|$)/.test(id)) return false;
+  return (
+    /^doubao-seedance-2[-.][056]/.test(id) ||
+    /^wan3\.0/.test(id) ||
+    /^happywan/.test(id) ||
+    /^minimax-h3/.test(id) ||
+    /^kling-4\./.test(id) ||
+    /^happyhorse.*r2v/.test(id)
+  );
+}
+
+function randianMaxReferenceImages(modelId: string): number | undefined {
+  const id = modelId.toLowerCase();
+  if (/^doubao-seedance-2[-.]0/.test(id)) return 9;
+  if (/^doubao-seedance-2[-.][56].*flash/.test(id)) return 10;
+  if (/^doubao-seedance-2[-.][56]/.test(id)) return 30;
+  if (/^wan3\.0/.test(id)) return 10;
+  if (/^kling-4\.0/.test(id)) return 4;
+  return undefined;
+}
+
+function randianSupportsNativeAudio(modelId: string): boolean {
+  const id = modelId.toLowerCase();
+  if (/^kling-4\.5-preview(?:[-_]|$)/.test(id)) return false;
+  return (
+    /^doubao-seedance-2[-.][056]/.test(id) ||
+    /^minimax-h3/.test(id) ||
+    /^wan3\.0/.test(id) ||
+    /^happywan/.test(id) ||
+    /^kling-4\./.test(id) ||
+    /^happyhorse/.test(id)
+  );
+}
+
 function referenceCapabilities(modelId: string, provider?: string): Pick<VideoModelCapabilities, "referenceImages" | "referenceVideo" | "referenceAudio" | "maxReferenceImages"> {
   const sibling = referenceSibling(modelId);
   const spec = sibling ? getVideoParamSpec(sibling) : undefined;
+  const id = modelId.toLowerCase();
+  const isKling45Preview = /^kling-4\.5-preview(?:[-_]|$)/.test(id);
   const arkMultimodal = provider === "volcengine" && /seedance|doubao/i.test(modelId);
-  const referenceKnown = Boolean(sibling || spec?.referenceShape || arkMultimodal);
-  const referenceAudio = arkMultimodal || /(?:minimax\/h3|bytedance\/seedance-2\.(?:0|5))/.test(sibling ?? modelId);
+  const randianMultimodal = provider === "randian" && isRandianMultimodalVideoModel(modelId);
+  const referenceKnown = Boolean(sibling || spec?.referenceShape || arkMultimodal || randianMultimodal);
+  const referenceAudio =
+    arkMultimodal ||
+    (randianMultimodal && /seedance|minimax-h3/i.test(modelId)) ||
+    /(?:minimax\/h3|bytedance\/seedance-2\.(?:0|5))/.test(sibling ?? modelId);
   const explicitReferenceMode = inferredModes(modelId).referenceVideo;
+  const randianMaxRefs = randianMultimodal ? randianMaxReferenceImages(modelId) : undefined;
+  if (isKling45Preview) {
+    return {
+      referenceImages: false,
+      referenceVideo: false,
+      referenceAudio: false,
+    };
+  }
   return {
     referenceImages: referenceKnown ? true : explicitReferenceMode !== null ? false : null,
     referenceVideo: referenceKnown ? true : explicitReferenceMode !== null ? false : null,
     referenceAudio: referenceKnown ? referenceAudio : explicitReferenceMode !== null ? false : null,
-    ...(spec?.maxReferenceImages != null && { maxReferenceImages: spec.maxReferenceImages }),
+    ...((spec?.maxReferenceImages ?? randianMaxRefs) != null && {
+      maxReferenceImages: spec?.maxReferenceImages ?? randianMaxRefs,
+    }),
   };
 }
 
@@ -125,13 +177,26 @@ export function getVideoModelCapabilities(modelId: string, supportsAudio?: boole
   if (!spec) {
     const hasInference = Object.values(modes).some((value) => value !== null);
     const advanced = advancedCapabilities(modelId, references.referenceVideo, references.referenceImages, provider);
+    const inferredNativeAudio =
+      supportsAudio ?? (provider === "randian" && randianSupportsNativeAudio(modelId) ? true : null);
+    const isKling40Flash = /^kling-4\.0-flash(?:[-_]|$)/i.test(modelId);
+    const inferredLastFrame = isKling40Flash
+      ? false
+      : modelId && modelSupportsLastFrame(modelId)
+        ? true
+        : null;
     return {
-      confidence: hasInference || supportsAudio !== undefined ? "inferred" : "unknown",
+      confidence:
+        hasInference ||
+        supportsAudio !== undefined ||
+        (provider === "randian" && (inferredLastFrame !== null || inferredNativeAudio === true || references.referenceImages !== null))
+          ? "inferred"
+          : "unknown",
       ...modes,
       ...references,
       // An allowlist hit proves support; a miss on an unknown/custom model proves nothing.
-      lastFrame: modelId && modelSupportsLastFrame(modelId) ? true : null,
-      nativeAudio: supportsAudio ?? null,
+      lastFrame: inferredLastFrame,
+      nativeAudio: inferredNativeAudio,
       ...advanced,
     };
   }
@@ -176,9 +241,15 @@ export function preflightVideoGeneration(input: {
 
   if (!spec) {
     if (capabilities.confidence === "unknown") warnings.push("capabilities-unknown");
+    if (input.chainMode === "pin" && capabilities.lastFrame === false) {
+      adjustments.push({ field: "chainMode", requested: input.chainMode, effective: "off", code: "unsupported-last-frame" });
+    }
     if (input.audioEnabled && capabilities.nativeAudio === false) warnings.push("native-audio-unavailable");
     if ((input.referenceImageCount ?? 0) > 0 && capabilities.referenceImages === false) warnings.push("reference-conditioning-unavailable");
     if ((input.referenceAudioCount ?? 0) > 0 && capabilities.referenceAudio === false) warnings.push("reference-audio-unavailable");
+    if (capabilities.maxReferenceImages != null && (input.referenceImageCount ?? 0) > capabilities.maxReferenceImages) {
+      warnings.push("reference-images-trimmed");
+    }
     return { capabilities, adjustments, warnings };
   }
 

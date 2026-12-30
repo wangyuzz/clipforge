@@ -3,7 +3,7 @@
 //  - Data is written to app.getPath('userData')/data (writable), injected into the server via APP_DATA_DIR (standalone cwd is read-only)
 //  - ffmpeg/ffprobe use bundled binaries, injected via FFMPEG_PATH/FFPROBE_PATH (no ffmpeg install required on the user's machine)
 //  - Acquire a free port (not hardcoded to 3000), poll HTTP until ready before loadURL, kill child process on exit
-const { app, BrowserWindow, dialog, ipcMain, Menu } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require("electron");
 const { fork } = require("child_process");
 const http = require("http");
 const net = require("net");
@@ -22,6 +22,9 @@ let childExitInfo = "";
 let logFilePath = "";
 let serverUrl = "";
 const { createSettingsStorage } = require("./settings-storage.cjs");
+const { createDesktopUpdater } = require("./updater.cjs");
+let updater = null;
+let updateCheckTimer = null;
 
 // Multiple desktop instances must not race migrations or overwrite the same settings files.
 const hasInstanceLock = app.requestSingleInstanceLock();
@@ -114,12 +117,25 @@ function waitReady(port, tries = 120) {
   return new Promise((resolve, reject) => {
     const attempt = (n) => {
       if (childExited) return reject(new Error("本地服务进程已退出：" + childExitInfo));
-      const req = http.get({ host: "127.0.0.1", port, path: "/" }, (res) => {
-        res.resume();
-        if (res.statusCode && res.statusCode < 500) return resolve();
+      let settled = false;
+      const failOnce = () => {
+        if (settled) return;
+        settled = true;
         retry(n);
+      };
+      const req = http.get({ host: "127.0.0.1", port, path: "/api/health", timeout: 3000 }, (res) => {
+        res.resume();
+        if (!settled && res.statusCode && res.statusCode >= 200 && res.statusCode < 400) {
+          settled = true;
+          return resolve();
+        }
+        failOnce();
       });
-      req.on("error", () => retry(n));
+      req.on("timeout", () => {
+        req.destroy();
+        failOnce();
+      });
+      req.on("error", failOnce);
     };
     const retry = (n) => (n <= 0 ? reject(new Error("本地服务未就绪（超时）")) : setTimeout(() => attempt(n - 1), 250));
     attempt(tries);
@@ -210,6 +226,41 @@ if (hasInstanceLock) app.whenReady().then(async () => {
     }
   });
   initLog();
+  updater = createDesktopUpdater({
+    app,
+    shell,
+    killServer,
+    log,
+    onState: (nextState) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("clipforge:updater:state", nextState);
+      }
+    },
+  });
+  const isTrustedFrame = (event) =>
+    Boolean(
+      mainWindow &&
+      event.sender === mainWindow.webContents &&
+      event.senderFrame === mainWindow.webContents.mainFrame &&
+      serverUrl &&
+      new URL(event.senderFrame.url).origin === serverUrl,
+    );
+  ipcMain.handle("clipforge:updater:getState", (event) => {
+    if (!isTrustedFrame(event)) throw new Error("Untrusted updater request");
+    return updater.getState();
+  });
+  ipcMain.handle("clipforge:updater:check", (event) => {
+    if (!isTrustedFrame(event)) throw new Error("Untrusted updater request");
+    return updater.checkForUpdates({ silent: false });
+  });
+  ipcMain.handle("clipforge:updater:download", (event) => {
+    if (!isTrustedFrame(event)) throw new Error("Untrusted updater request");
+    return updater.downloadUpdate();
+  });
+  ipcMain.handle("clipforge:updater:install", (event) => {
+    if (!isTrustedFrame(event)) throw new Error("Untrusted updater request");
+    return updater.installUpdate();
+  });
   let url;
   try {
     url = await startServer();
@@ -251,6 +302,15 @@ if (hasInstanceLock) app.whenReady().then(async () => {
   }
 
   createWindow(url);
+  // Silent background check 10s after launch + hourly while running (packaged desktop builds only).
+  if (app.isPackaged && updater) {
+    setTimeout(() => {
+      void updater.checkForUpdates({ silent: true });
+    }, 10_000);
+    updateCheckTimer = setInterval(() => {
+      void updater.checkForUpdates({ silent: true });
+    }, 60 * 60 * 1000);
+  }
 });
 
 function createWindow(url) {
@@ -303,4 +363,7 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("before-quit", killServer);
+app.on("before-quit", () => {
+  if (updateCheckTimer) clearInterval(updateCheckTimer);
+  killServer();
+});

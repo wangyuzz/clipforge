@@ -85,6 +85,12 @@ export interface MotionPromptInput {
    * Defaults to "auto" so every hands-off chain gets the quality layers without wiring.
    */
   realism?: MotionRealismTier;
+  /** Short scene summary of the preceding shot so motion continues smoothly from the prior cut */
+  previousShotHint?: string;
+  /** Short scene summary of the following shot so the clip's ending leads naturally into it */
+  nextShotHint?: string;
+  /** True when native model speech carries this shot's voiceover (omits the legacy "no speech" line) */
+  nativeSpeech?: boolean;
 }
 
 /** Realism-layer tier for buildMotionPrompt (a user-facing single-select). */
@@ -220,6 +226,40 @@ const PHYSICAL_ACTION_LEXICON: Record<ProductCategory, { zh: string; en: string 
   ],
 };
 
+/** Keyword-matched physical interactions so we never inject mismatched props (e.g. earbud case onto a phone). */
+const PHYSICAL_ACTION_MATCHERS: Record<ProductCategory, Array<{ match?: RegExp; zh: string; en: string }>> = {
+  beauty: [
+    { match: /(膏|霜|乳|面霜|精华|防晒|cream|serum|lotion)/i, zh: "指腹蘸取膏体缓缓推开，质地在皮肤上自然延展服帖", en: "a fingertip spreads the cream slowly, the texture gliding open and settling onto the skin" },
+    { match: /(泵|按压|液|油|喷雾|pump|bottle|liquid)/i, zh: "按压泵头挤出一滴，液体落在手背缓缓铺开", en: "one pump releases a drop that lands and spreads slowly on the back of the hand" },
+    { zh: "轻转瓶身或打开盖子，表面质感细腻泛着柔光", en: "the container turns gently with a clean soft sheen across the surface" },
+  ],
+  food: [
+    { match: /(饼|脆|糕|面包|零食|坚果|酥|cookie|chip|crisp|snack)/i, zh: "掰开的瞬间外层酥脆掉渣，断面组织分明", en: "it snaps open with crisp flakes falling, the cross-section clearly layered" },
+    { match: /(汤|面|热|酱|锅|肉|hot|soup|sauce|noodle)/i, zh: "热气从表面缓缓升起，酱汁沿边缘慢慢流下", en: "steam rises gently from the surface while sauce runs slowly down the edge" },
+    { zh: "拿起展示时果肉/质地饱满自然，表面光泽柔和", en: "lifted gently showing plump natural texture and soft surface sheen" },
+  ],
+  home: [
+    { match: /(水|洗|冲|防油|防水|杯|壶|water|wash|clean)/i, zh: "水流轻滑过表面，水珠顺着纹理自然滚落", en: "water glides across the surface, beading naturally along the texture" },
+    { zh: "手部自然拿取或轻压表面，材质反馈干脆真实", en: "hands handle or press the surface naturally with realistic material feedback" },
+  ],
+  fashion: [
+    { match: /(裙|衣|外套|衬衫|卫衣|dress|coat|shirt|jacket)/i, zh: "转身时衣摆自然摆动后垂落回位", en: "the hem swings out on the turn, then settles back naturally" },
+    { zh: "手指轻捏面料再松开，褶皱缓缓回弹展开", en: "fingers pinch and release the fabric, the crease easing back open slowly" },
+  ],
+  tech: [
+    { match: /(耳机|earbud|airpod|headphone)/i, zh: "耳机放入充电仓，磁吸轻轻归位", en: "the earbud drops into the case, snapping gently into place magnetically" },
+    { match: /(手机|平板|电脑|屏幕|phone|iphone|ipad|screen|watch)/i, zh: "手指轻滑屏幕或微微转动机身，金属边框上一道高光缓缓扫过", en: "a gentle tilt sweeps a clean highlight along the metal frame and crisp display" },
+    { zh: "缓慢转动机身，表面工艺与金属边框高光柔和流转", en: "the device rotates slowly as clean highlights sweep across its finish" },
+  ],
+};
+
+function pickMatchedPhysicalAction(category: ProductCategory, contextText: string, seed: number): { zh: string; en: string } {
+  const entries = PHYSICAL_ACTION_MATCHERS[category];
+  const matched = entries.filter((e) => e.match && e.match.test(contextText));
+  if (matched.length > 0) return pickFrom(matched, seed);
+  // Fall back to the full deterministic category lexicon when no specific sub-product keyword matched.
+  return pickFrom(PHYSICAL_ACTION_LEXICON[category], seed);
+}
 /** Shot types that demonstrate the product physically (get a physical-interaction phrase). */
 const PHYSICAL_ACTION_TYPES = new Set(["demo", "product_reveal"]);
 
@@ -256,14 +296,14 @@ function normalizeCategory(category: string | undefined): ProductCategory | unde
 
 /** Universal stability/artifact tail — cheap, consistent win against flicker and morphing. */
 const QUALITY_TAIL = {
-  zh: "画面稳定流畅，光影自然过渡，无闪烁、无变形、不出现新物体",
-  en: "stable smooth footage, natural lighting transitions, no flicker, no morphing, no new objects appearing",
+  zh: "画面稳定流畅，主体外貌、穿搭、商品细节与环境光影全程保持统一，无闪烁、无变形、不突然切换场景或凭空出现新物体",
+  en: "stable smooth footage, subject appearance, wardrobe, product details and lighting remain consistent throughout, no flicker, no morphing, no sudden scene jump or new objects appearing",
 };
 
 /** Chained-clip guidance: direct the in-clip transition toward the pinned last frame. */
 const CHAIN_GUIDANCE = {
-  zh: "镜头在结尾自然运镜过渡到指定的尾帧画面，过渡连贯流畅、一气呵成，不跳切",
-  en: "the camera moves naturally into the specified last frame at the end, one continuous fluent transition, no jump cut",
+  zh: "全段运镜与主体动作一气呵成，在结尾自然平稳地推演并衔接至指定的尾帧画面，光影与空间状态顺滑过渡、不跳切、不生硬变形",
+  en: "camera movement and subject action flow continuously, transitioning smoothly into the specified last frame at the end with consistent lighting and space, no jump cut or abrupt morphing",
 };
 
 /**
@@ -342,12 +382,14 @@ export function buildMotionPrompt(input: MotionPromptInput): string {
   // demonstration shots with a known category get one "action + material reaction" phrase:
   // material feedback (spring-back, crumbs, ripple) is what separates footage from CG
   if (fullRealism && category && PHYSICAL_ACTION_TYPES.has(type)) {
-    action += `${lang === "zh" ? "；" : "; "}${pickFrom(PHYSICAL_ACTION_LEXICON[category], seed)[lang]}`;
+    action += `${lang === "zh" ? "；" : "; "}${pickMatchedPhysicalAction(category, input.description ?? "", seed)[lang]}`;
   }
   // non-talking person shots get one emotion process phrase (trigger → body-first →
   // restrained face); talking shots already carry their own behavior direction
   const emotion = fullRealism && !input.talking && input.personShot ? shotEmotion(type) : undefined;
   const anchor = (input.description ?? "").trim().slice(0, DESC_ANCHOR_MAX);
+  const prevHint = (input.previousShotHint ?? "").trim().slice(0, 40);
+  const nextHint = (input.nextShotHint ?? "").trim().slice(0, 40);
   const intensity = input.intensity && input.intensity !== "normal" ? INTENSITY_LINES[input.intensity][lang] : undefined;
   // one living-background element for shots where a frozen backdrop would betray the render
   const livingBg = fullRealism && (input.personShot || type === "demo") ? pickFrom(LIVING_BG, seed)[lang] : undefined;
@@ -363,6 +405,8 @@ export function buildMotionPrompt(input: MotionPromptInput): string {
     if (livingBg) parts.push(livingBg);
     if (fabricLag) parts.push(FABRIC_HAIR_LAG.zh);
     if (anchor) parts.push(`场景：${anchor}`);
+    if (prevHint) parts.push(`衔接上一镜状态：承接「${prevHint}」的光影色调、空间位置与动作节奏`);
+    if (nextHint) parts.push(`导向下一镜：镜头后半段动作与视线自然引向「${nextHint}」`);
     if (input.look) parts.push(`光线：${input.look.zh}`);
     // chained clip: CHAIN_GUIDANCE already demands one continuous move; SINGLE_SHOT's
     // "no scene changes" would contradict the transition into the next keyframe
@@ -370,7 +414,7 @@ export function buildMotionPrompt(input: MotionPromptInput): string {
     if (input.personShot) parts.push(REAL_FACE_CONSTRAINT.zh);
     if (input.productShot) parts.push(PRODUCT_CONSTRAINT.zh);
     if (input.productShot && category) parts.push(CATEGORY_CONSTRAINTS[category].zh);
-    parts.push(SOUND_DIRECTION.zh);
+    if (!input.nativeSpeech) parts.push(SOUND_DIRECTION.zh);
     parts.push(QUALITY_TAIL.zh);
     return parts.join("。") + "。";
   }
@@ -382,12 +426,14 @@ export function buildMotionPrompt(input: MotionPromptInput): string {
   if (livingBg) parts.push(livingBg);
   if (fabricLag) parts.push(FABRIC_HAIR_LAG.en);
   if (anchor) parts.push(`Scene: ${anchor}`);
+  if (prevHint) parts.push(`Continuity from previous shot: maintain lighting, color tone and momentum from "${prevHint}"`);
+  if (nextHint) parts.push(`Lead into next shot: flow naturally toward "${nextHint}" near the end`);
   if (input.look) parts.push(`Lighting: ${input.look.en}`);
   parts.push(input.chainToNext ? CHAIN_GUIDANCE.en : SINGLE_SHOT.en);
   if (input.personShot) parts.push(REAL_FACE_CONSTRAINT.en);
   if (input.productShot) parts.push(PRODUCT_CONSTRAINT.en);
   if (input.productShot && category) parts.push(CATEGORY_CONSTRAINTS[category].en);
-  parts.push(SOUND_DIRECTION.en);
+  if (!input.nativeSpeech) parts.push(SOUND_DIRECTION.en);
   parts.push(QUALITY_TAIL.en);
   return parts.join(". ") + ".";
 }

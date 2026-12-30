@@ -37,6 +37,8 @@ export interface LLMConfig {
 export interface ScriptInput extends ScriptGenerationInput {
   /** LLM configuration */
   llmConfig: LLMConfig;
+  /** Number of script variants to generate, defaults to 1 */
+  count?: number;
 }
 
 /** Generated script result */
@@ -214,9 +216,10 @@ function validateShot(shot: Partial<Shot>, index: number): Shot {
     : undefined;
 
   return {
-    shotId: shot.shotId || index + 1,
+    // Always enforce contiguous 1..N shot IDs so malformed/duplicate LLM shotId values can never corrupt downstream assets.
+    shotId: index + 1,
     type: validTypes.includes(shot.type as Shot["type"]) ? (shot.type as Shot["type"]) : "demo",
-    duration: typeof shot.duration === "number" && shot.duration > 0 ? shot.duration : 3,
+    duration: typeof shot.duration === "number" && Number.isFinite(shot.duration) && shot.duration > 0 ? Math.min(30, Math.max(2, Math.round(shot.duration))) : 4,
     description: shot.description || "",
     camera: shot.camera || "固定镜头",
     visualSource: validSources.includes(shot.visualSource as Shot["visualSource"]) ? (shot.visualSource as Shot["visualSource"]) : "ai_generate",
@@ -269,9 +272,7 @@ function validateScript(raw: Record<string, unknown>, fallbackStyleType: string)
     ? (raw.shots as Partial<Shot>[]).map((s, i) => validateShot(s, i))
     : [];
 
-  const totalDuration = typeof raw.totalDuration === "number"
-    ? raw.totalDuration
-    : shots.reduce((sum, s) => sum + s.duration, 0);
+  const totalDuration = shots.reduce((sum, s) => sum + s.duration, 0);
 
   const characters = validateCharacters(raw.characters);
 
@@ -453,7 +454,7 @@ export async function generateScript(
   progress?: ScriptStreamProgress,
 ): Promise<GeneratedScript[]> {
   const client = createClient(input.llmConfig);
-  const userPrompt = buildBatchPrompt(input, batchCountFor(input.llmConfig.baseUrl));
+  const userPrompt = buildBatchPrompt(input, batchCountFor(input.llmConfig.baseUrl, input.count ?? 1));
 
   // Transient free-endpoint failures retry inside the client; unparseable replies retry once with
   // the parse error echoed back. json_object mode is safe here: the batch prompt's top level is
@@ -494,7 +495,7 @@ export async function generateTopicScript(
   progress?: ScriptStreamProgress,
 ): Promise<GeneratedScript[]> {
   const client = createClient(input.llmConfig);
-  const userPrompt = buildTopicBatchPrompt(input, batchCountFor(input.llmConfig.baseUrl, input.count ?? 3));
+  const userPrompt = buildTopicBatchPrompt(input, batchCountFor(input.llmConfig.baseUrl, input.count ?? 1));
 
   // Topic-based videos have no e-commerce style concept; fall back uniformly to "custom"
   return completeWithJsonRetry(

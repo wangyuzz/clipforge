@@ -12,6 +12,7 @@ if (process.platform === "win32") {
 }
 
 const nextConfig: NextConfig = {
+  ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   // Corner badges overlap the phone navigation and preview actions.
   devIndicators: false,
   // standalone output: next build additionally emits .next/standalone (minimal server.js + nft-traced dependency subset),
@@ -32,7 +33,7 @@ const nextConfig: NextConfig = {
   // .next/standalone, which then shipped inside every desktop installer (issue: 330MB dmg).
   // data/ is a runtime-created directory (Electron uses userData anyway), never a build input.
   outputFileTracingExcludes: {
-    "/**": ["./.git/**", "./.github/**", "./data/**", "./docs/**", "./tasks/**", "./release/**", "./integrations/**", "./e2e/**", "./remotion/**"],
+    "/**": ["./.git/**", "./.github/**", "./data/**", "./docs/**", "./tasks/**", "./release/**", "./release-*/**", "./integrations/**", "./e2e/**", "./remotion/**"],
   },
 };
 

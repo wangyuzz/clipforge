@@ -14,14 +14,19 @@
 import type { Shot, ScriptCharacter } from "@/lib/db/schema";
 import { stripPauseMarks } from "@/lib/voice-markup";
 import { getVideoParamSpec } from "@/lib/providers/atlas-video-params";
+import { getVideoModelCapabilities } from "@/lib/model-capabilities";
 import { getVideoModelSpec, pickSupportedDuration, type VideoModelSpec } from "@/lib/randian";
 
 const RANDIAN_VIDEO_MODEL_RE =
   /^(?:doubao-seedance|kling-|minimax-h\d|wan\d|happywan|happyhorse|magi-|pixverse-|kimi-k3-video)/i;
 
-/** Seedance 2.5 duration bounds (schema: integer 4-30 seconds) */
+/** Seedance 2.5 single-call duration bounds (schema: integer 4-30 seconds) */
 export const FILM_MIN_SECONDS = 4;
 export const FILM_MAX_SECONDS = 30;
+/** Multi-segment drama-grade film ceiling (e.g. 45s auto-split into 3 x 15s tail-chained scenes) */
+export const FILM_SEGMENTED_MAX_SECONDS = 60;
+/** Max shots accepted by multi-segment film mode (beyond 9-cell grid, per-shot keyframes still work) */
+export const FILM_MAX_SHOTS = 12;
 
 /** Shot-type labels for segment lines, zh/en */
 const SHOT_TYPE_LABELS: Record<string, { zh: string; en: string }> = {
@@ -385,8 +390,14 @@ export interface ReferenceQuotaCheck {
  * (never block on a guess); the classic overflow is 9 grid keyframes + 1 presenter
  * sheet = 10 refs against Seedance's 9-image cap.
  */
-export function referenceQuotaCheck(referenceImageCount: number, modelId: string): ReferenceQuotaCheck {
-  const limit = getVideoParamSpec(modelId)?.maxReferenceImages;
+export function referenceQuotaCheck(
+  referenceImageCount: number,
+  modelId: string,
+  provider?: string,
+): ReferenceQuotaCheck {
+  const limit =
+    getVideoParamSpec(modelId)?.maxReferenceImages ??
+    getVideoModelCapabilities(modelId, undefined, provider).maxReferenceImages;
   if (limit === undefined) return { ok: true, count: referenceImageCount };
   return { ok: referenceImageCount <= limit, count: referenceImageCount, limit };
 }
@@ -403,7 +414,7 @@ export function referenceQuotaCheck(referenceImageCount: number, modelId: string
 export function buildStoryboardFilmPrompt(
   shots: Shot[],
   characters?: ScriptCharacter[] | null,
-  refs?: { characterSheet?: boolean },
+  refs?: { characterSheet?: boolean; productImage?: boolean; previousTail?: boolean },
   opts?: {
     /**
      * Raw phone-shot texture block (default on — the film chain is UGC by design).
@@ -421,7 +432,11 @@ export function buildStoryboardFilmPrompt(
       ? Math.round(opts.targetSeconds)
       : filmRequestSeconds(shots);
   const cast = (characters ?? []).filter((c) => (c.name ?? "").trim());
-  // single named character → attribute dialogue to them; otherwise a generic on-camera creator
+  const hasVisiblePresenter =
+    cast.length > 0 ||
+    Boolean(refs?.characterSheet) ||
+    shots.some((s) => Boolean(s.characterId) || /(人物|女孩|男生|博主|主播|老板|女生|女人|男人|妈妈|爸爸|阿姨|微笑|对着镜头|开口|露脸|presenter|woman|man|face|talking)/i.test(`${s.description ?? ""} ${s.prompt ?? ""}`));
+  // single named character → attribute dialogue to them; product-only scripts use natural off-camera voiceover
   const soloName = cast.length === 1 ? (cast[0].name ?? "").trim() : "";
   const speaker = soloName || (zh ? "出镜人物" : "the on-camera creator");
   const multiCast = cast.length > 1;
@@ -431,8 +446,12 @@ export function buildStoryboardFilmPrompt(
   const charById = new Map(cast.map((c) => [c.id, c]));
   const shortAnchor = (c: ScriptCharacter): string =>
     (c.appearance ?? "").split(/[，、；,;]/)[0].trim().slice(0, 14);
-  // shot keyframes start at @Image1, or @Image2 when the character sheet leads the array
-  const offset = refs?.characterSheet ? 1 : 0;
+  // shot keyframes start after optional [characterSheet?, productImage?, previousTail?]
+  let cursorIdx = 0;
+  const sheetIdx = refs?.characterSheet ? ++cursorIdx : 0;
+  const productIdx = refs?.productImage ? ++cursorIdx : 0;
+  const tailIdx = refs?.previousTail ? ++cursorIdx : 0;
+  const offset = cursorIdx;
 
   // timecode boundaries follow the script's own durations, proportionally scaled
   // onto the requested total so segments always tile the full film exactly
@@ -463,26 +482,41 @@ export function buildStoryboardFilmPrompt(
     const whoEn = speakerOfLine
       ? ` by ${speakerOfLine.name}${shortAnchor(speakerOfLine) ? ` (${shortAnchor(speakerOfLine)})` : ""}`
       : "";
+    const continuationPrefixZh =
+      i === 0 && tailIdx
+        ? `从 @图片${tailIdx} 的尾帧状态顺滑接续开场，自然运镜推进到 @图片${imgN} 展开画面：`
+        : "";
+    const continuationPrefixEn =
+      i === 0 && tailIdx
+        ? `Open seamlessly from @Image${tailIdx}'s ending state and flow smoothly into @Image${imgN}: `
+        : "";
     if (zh) {
       const dialogue = line ? `台词（逐字说出${whoZh}）：{${line}}` : "（无台词，只保留环境音与动作声）";
       const camPart = cam ? `运镜：${cam}。` : "";
-      return `[${fmtSec(start)}-${fmtSec(cursor)}秒] 镜头${i + 1}（${label}，画面以 @图片${imgN} 为基准）：${s.description ?? ""}。${camPart}${dialogue}`;
+      return `[${fmtSec(start)}-${fmtSec(cursor)}秒] 镜头${i + 1}（${label}，画面以 @图片${imgN} 为基准）：${continuationPrefixZh}${s.description ?? ""}。${camPart}${dialogue}`;
     }
     const dialogue = line ? `Dialogue (spoken verbatim${whoEn}): {${line}}` : "(no dialogue — ambient and action sounds only)";
     const camPart = cam ? `Camera: ${cam}. ` : "";
-    return `[${fmtSec(start)}-${fmtSec(cursor)}s] Shot ${i + 1} (${label}, framing follows @Image${imgN}): ${s.description ?? ""}. ${camPart}${dialogue}`;
+    return `[${fmtSec(start)}-${fmtSec(cursor)}s] Shot ${i + 1} (${label}, framing follows @Image${imgN}): ${continuationPrefixEn}${s.description ?? ""}. ${camPart}${dialogue}`;
   });
 
   // material-binding statement (official rule: state the upload-order → role mapping up front —
   // it is the #1 stability factor once the reference count grows past a handful) doubling as the
   // official keyframe-order declaration for strict shot alignment
+  const firstShotImg = 1 + offset;
   const lastImg = shots.length + offset;
-  const bindingZh = refs?.characterSheet
-    ? `素材对应：@图片1 是出镜人物定妆照（仅作身份参考）；@图片2 至 @图片${lastImg} 依次为镜头1至镜头${shots.length}的关键帧，以此顺序作为各镜头的画面基准。`
-    : `素材对应：@图片1 至 @图片${lastImg} 依次为镜头1至镜头${shots.length}的关键帧，以此顺序作为各镜头的画面基准。`;
-  const bindingEn = refs?.characterSheet
-    ? `Reference mapping: @Image1 is the presenter's reference sheet (identity only); @Image2 through @Image${lastImg} are the keyframes for shots 1-${shots.length} in order — use them as each shot's framing anchor in that order.`
-    : `Reference mapping: @Image1 through @Image${lastImg} are the keyframes for shots 1-${shots.length} in order — use them as each shot's framing anchor in that order.`;
+  const prefixBindingsZh = [
+    sheetIdx ? `@图片${sheetIdx} 是出镜人物定妆照（仅作身份参考）` : "",
+    productIdx ? `@图片${productIdx} 是核心商品实拍原图（所有出现商品的镜头必须严格锁定其外观、配色、包装与原有印字）` : "",
+    tailIdx ? `@图片${tailIdx} 是上一场成片的真实尾帧（本场 0 秒开场必须直接延续其光影、色调、人物姿态与空间环境）` : "",
+  ].filter(Boolean);
+  const prefixBindingsEn = [
+    sheetIdx ? `@Image${sheetIdx} is the presenter's reference sheet (identity only)` : "",
+    productIdx ? `@Image${productIdx} is the hero product reference photo (keep its exact shape, color, packaging and print across every shot)` : "",
+    tailIdx ? `@Image${tailIdx} is the previous scene's final frame (open frame 0 seamlessly continuing its lighting, tone, posture and space)` : "",
+  ].filter(Boolean);
+  const bindingZh = `素材对应：${prefixBindingsZh.length ? `${prefixBindingsZh.join("；")}；` : ""}@图片${firstShotImg} 至 @图片${lastImg} 依次为镜头1至镜头${shots.length}的关键帧，以此顺序作为各镜头的画面基准。`;
+  const bindingEn = `Reference mapping: ${prefixBindingsEn.length ? `${prefixBindingsEn.join("; ")}; ` : ""}@Image${firstShotImg} through @Image${lastImg} are the keyframes for shots 1-${shots.length} in order — use them as each shot's framing anchor in that order.`;
 
   // raw phone-shot texture block, all positive wording (the official guide: Seedance's negative
   // channel only covers captions/audio — visual negatives are placebos, so "ungraded" is stated
@@ -507,16 +541,21 @@ export function buildStoryboardFilmPrompt(
 
   if (zh) {
     return [
-      `竖屏 9:16 UGC 手机实拍感带货短视频，总时长约 ${total} 秒，共 ${shots.length} 个镜头，严格按下面的时间段硬切，一次生成整片。`,
+      `竖屏 9:16 电影级短剧感连续实拍短视频，总时长约 ${total} 秒，共 ${shots.length} 个镜头；在同一时空与统一光影下通过自然运镜、动作承接与流畅切镜按下面时间段推进，一次生成完整连贯成片。`,
       bindingZh,
       castZh,
-      `全局一致性：所有镜头是同一支视频——同一人物、同一发型与同一身衣服、同一场景与光线方向；商品外观在所有镜头中保持完全一致。`,
+      `全局一致性：所有镜头是同一支连贯短片——同一人物、同一发型与同一身衣服、同一主场景与光线方向、一致的色温色调；商品外观在所有镜头中保持完全一致，镜头间动作与视线顺滑承接，绝不突然跳换画风或无关场景。`,
       refs?.characterSheet
-        ? `@图片1 是${soloName || "出镜人物"}的四视图定妆照——全片人物的脸型、发型、体型与服装必须与其完全一致（定妆照只作人物参考，不作为任何分镜画面）。${sheetStripZh}`
+        ? `@图片${sheetIdx} 是${soloName || "出镜人物"}的四视图定妆照——全片人物的脸型、发型、体型与服装必须与其完全一致（定妆照只作人物参考，不作为任何分镜画面）。${sheetStripZh}`
+        : "",
+      productIdx
+        ? `@图片${productIdx} 是商品实拍图——仅提取商品本体并保持其外观、颜色、包装与印字完全不变，去除参考图里可能存在的促销字条或水印，自然融入真实场景光影。`
         : "",
       multiCast
         ? `有台词的镜头：由该镜标注的角色自然说出台词，原声逐字说出，口型与语速对齐，语气像日常聊天而不是播音腔；无台词的镜头不要出现说话声。`
-        : `有台词的镜头：${speaker}对着镜头自然说话，原声逐字说出该镜台词，口型与语速对齐，语气像日常聊天而不是播音腔；无台词的镜头不要出现说话声。`,
+        : hasVisiblePresenter
+          ? `有台词的镜头：${speaker}对着镜头自然说话，原声逐字说出该镜台词，口型与语速对齐，语气像日常聊天而不是播音腔；无台词的镜头不要出现说话声。`
+          : `有台词的镜头：保持纯商品/手部演示实拍画面（不要凭空生出无关人脸），由自然亲切的画外旁白逐字说出该镜台词，语气像真实博主分享而不是播音腔；无台词的镜头不要出现说话声。`,
       realism ? realismZh : "",
       // caption ban (positive frame line) + the official negative channel, which covers exactly
       // captions and audio: on-screen text is AI video's #1 tell, and bgm belongs to the
@@ -530,12 +569,15 @@ export function buildStoryboardFilmPrompt(
       .join("\n");
   }
   return [
-    `Vertical 9:16 UGC phone-shot style short video, about ${total} seconds total, ${shots.length} shots with hard cuts exactly at the timecodes below, generated as one continuous film.`,
+    `Vertical 9:16 continuous drama-style short video, about ${total} seconds total, ${shots.length} shots flowing smoothly across the timecodes below with natural camera transitions and matched action, generated as one cohesive continuous film.`,
     bindingEn,
     castEn,
-    `Global consistency: every shot belongs to the same video — same person, same hair and outfit, same location and light direction; the product looks identical in every shot.`,
+    `Global consistency: every shot belongs to the same continuous film — same person, same hair and outfit, same primary location, light direction and color grading; the product looks identical in every shot with seamless visual continuity.`,
     refs?.characterSheet
-      ? `@Image1 is the four-view reference sheet of ${soloName || "the presenter"} — the person's face, hair, build and outfit must match it exactly throughout (identity reference only, never a shot frame). ${sheetStripEn}`
+      ? `@Image${sheetIdx} is the four-view reference sheet of ${soloName || "the presenter"} — the person's face, hair, build and outfit must match it exactly throughout (identity reference only, never a shot frame). ${sheetStripEn}`
+      : "",
+    productIdx
+      ? `@Image${productIdx} is the hero product photo — preserve its exact shape, colors, packaging and printed text in every shot, naturally integrated into the real scene lighting without any promo stickers or watermarks.`
       : "",
     // non-Chinese dialogue needs an explicit language declaration (official 2.5 guidance)
     shots.some((s) => (s.voiceover ?? "").trim()) ? `Dialogue language: English.` : "",

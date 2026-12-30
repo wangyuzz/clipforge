@@ -5,7 +5,7 @@
 // on any OS reproduces it faithfully — unlike the pnpm symlink layout, which robocopy flattened and broke on Windows (issue #10).
 const path = require("path");
 const fs = require("fs");
-const { execSync } = require("child_process");
+const { execSync, spawnSync } = require("child_process");
 const { createRequire } = require("module");
 const { Arch } = require("builder-util");
 const { prepareBundledMediaTools } = require("./media-tools.cjs");
@@ -19,7 +19,8 @@ exports.default = async function afterPack(context) {
       ? path.join(appOutDir, `${productName}.app`, "Contents", "Resources")
       : path.join(appOutDir, "resources");
 
-  const src = path.join(process.cwd(), ".next", "standalone");
+  const distDir = process.env.NEXT_DIST_DIR || ".next";
+  const src = path.join(process.cwd(), distDir, "standalone");
   const dest = path.join(resourcesDir, "standalone");
 
   if (!fs.existsSync(src)) {
@@ -30,7 +31,12 @@ exports.default = async function afterPack(context) {
   fs.mkdirSync(dest, { recursive: true });
   // The tree is flat real files (no symlinks), so any recursive copy is safe: mac/linux cp -R, Windows robocopy /e.
   if (process.platform === "win32") {
-    execSync(`robocopy "${src}" "${dest}" /e /nfl /ndl /njh /njs >NUL || ver>NUL`, { shell: "cmd.exe" });
+    const res = spawnSync("robocopy", [src, dest, "/e", "/r:2", "/w:1", "/nfl", "/ndl", "/njh", "/njs"], { stdio: "ignore" });
+    if (res.error) throw res.error;
+    // robocopy exit codes 0-7 indicate success; >= 8 indicates failure.
+    if (typeof res.status === "number" && res.status >= 8) {
+      throw new Error(`[afterPack] robocopy 拷贝 standalone 失败（exit=${res.status}）`);
+    }
   } else {
     execSync(`cp -R "${src}/." "${dest}/"`);
   }

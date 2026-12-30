@@ -253,8 +253,13 @@ export default function ProductsPage() {
     }
   };
 
-  // Delete product
+  // Delete product with lightweight confirmation to prevent accidental data loss
   const handleDelete = (id: string) => {
+    const target = products.find((p) => p.id === id);
+    const label = target?.name ? `「${target.name}」` : "";
+    if (!window.confirm(locale === "zh" ? `确定从商品库删除${label}？此操作不可撤销。` : `Delete ${target?.name || "this product"} from your library?`)) {
+      return;
+    }
     removeProduct(id);
     // If the deleted product is currently being edited, close the form
     if (editingId === id) resetForm();

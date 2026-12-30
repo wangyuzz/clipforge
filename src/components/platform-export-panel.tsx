@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { LuDownload, LuLoaderCircle, LuSmartphone } from "react-icons/lu";
+import { LuDownload, LuLoaderCircle, LuMaximize2, LuSmartphone } from "react-icons/lu";
 import { useRouter } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -72,7 +72,7 @@ export function PlatformExportPanel({ projectId, compositions, compositionId, vi
     } finally { controller.current = null; setBusy(null); }
   };
   const [exportElapsed, setExportElapsed] = useState(0);
-  const [exportProgress, setExportProgress] = useState<{ done: number; total: number } | null>(null);
+  const [exportProgress, setExportProgress] = useState<{ processed: number; succeeded: number; failed: number; total: number } | null>(null);
   useEffect(() => {
     if (busy !== "export") return;
     const started = Date.now();
@@ -88,8 +88,10 @@ export function PlatformExportPanel({ projectId, compositions, compositionId, vi
     controller.current = active;
     setExportElapsed(0);
     setBusy("export"); setMessage(null);
-    setExportProgress({ done: 0, total: platforms.length });
-    let completed = 0;
+    setExportProgress({ processed: 0, succeeded: 0, failed: 0, total: platforms.length });
+    let processed = 0;
+    let succeeded = 0;
+    let failed = 0;
     try {
       for (const platform of platforms) {
         if (active.signal.aborted) break;
@@ -97,21 +99,29 @@ export function PlatformExportPanel({ projectId, compositions, compositionId, vi
         try {
           const data = await request(platform, active.signal);
           setResults((previous) => ({ ...previous, [platform]: { status: "done", url: data.url, report: data.report } }));
-          completed++;
+          succeeded++;
         } catch (error) {
           const detail = active.signal.aborted ? t("framingCancelled") : error instanceof Error ? error.message : t("exportFailed");
           setResults((previous) => ({ ...previous, [platform]: { status: "error", error: detail } }));
+          failed++;
         }
+        processed++;
         if (!active.signal.aborted) {
-          setExportProgress({ done: completed, total: platforms.length });
-          setMessage({ kind: "progress", done: completed, total: platforms.length });
+          setExportProgress({ processed, succeeded, failed, total: platforms.length });
+          setMessage({ kind: "progress", done: processed, total: platforms.length });
         }
       }
       if (active.signal.aborted) setMessage({ kind: "cancelled" });
     } finally { controller.current = null; setBusy(null); }
   };
 
-  const messageText = message?.kind === "progress" ? t("framingProgress", { done: message.done, total: message.total })
+  const failedPlatforms = platformKeys.filter((k) => results[k]?.status === "error");
+  const messageText = message?.kind === "progress"
+    ? (exportProgress && exportProgress.failed > 0
+        ? (zh
+            ? `已处理 ${exportProgress.processed}/${exportProgress.total} 个平台（成功 ${exportProgress.succeeded}，失败 ${exportProgress.failed}）`
+            : `Processed ${exportProgress.processed}/${exportProgress.total} (${exportProgress.succeeded} succeeded, ${exportProgress.failed} failed)`)
+        : t("framingProgress", { done: message.done, total: message.total }))
     : message?.kind === "cancelled" ? t("framingCancelled") : message?.kind === "error" ? message.text : "";
   return <Card className="glass-card mb-6">
     <CardContent className="p-5 space-y-4">
@@ -157,11 +167,28 @@ export function PlatformExportPanel({ projectId, compositions, compositionId, vi
         </label>}
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="min-w-0 space-y-2">
-            <p className="flex min-h-8 items-center text-sm font-medium">{t("framingOriginal")}</p>
+            <div className="flex min-h-8 items-center justify-between gap-2">
+              <p className="text-sm font-medium">{t("framingOriginal")}</p>
+              {source?.url && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = video.current;
+                    if (el && typeof el.requestFullscreen === "function") {
+                      void el.requestFullscreen().catch(() => {});
+                    }
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-border/70 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+                >
+                  <LuMaximize2 className="h-3 w-3" />
+                  {zh ? "全屏观看" : "Fullscreen"}
+                </button>
+              )}
+            </div>
             {source?.url && <video key={source.id} ref={video} src={source.url} controls playsInline preload="auto"
               onLoadedMetadata={({ currentTarget }) => setSourceRatio(currentTarget.videoWidth / currentTarget.videoHeight)}
               onPlay={() => setPreview(null)} onSeeking={() => setPreview(null)}
-              aria-label={t("framingOriginal")} className="h-80 w-full rounded-lg bg-black object-contain sm:h-96" />}
+              aria-label={t("framingOriginal")} className="h-96 w-full rounded-lg bg-black object-contain sm:h-[460px]" />}
             <p className="text-xs leading-5 text-muted-foreground">
               {zh ? "播放或拖动原片，平台画面同步更新。核对导出帧会暂停播放，使用本地导出引擎生成这一帧。" :
                 "Play or seek to update both views. Check exact frame pauses playback and renders a local still."}
@@ -172,7 +199,7 @@ export function PlatformExportPanel({ projectId, compositions, compositionId, vi
               <strong className="text-sm">{platformName} · {spec.ratio}</strong>
               <span className="text-xs tabular-nums text-muted-foreground">{spec.w} × {spec.h} · ≤ {spec.maxFps} fps · {spec.maxVideoKbps / 1000} Mbps</span>
             </div>
-            <div className="flex h-80 items-center justify-center overflow-hidden rounded-lg bg-zinc-900 [container-type:size] sm:h-96">
+            <div className="flex h-96 items-center justify-center overflow-hidden rounded-lg bg-zinc-900 [container-type:size] sm:h-[460px]">
               <PlatformPreview video={video} platform={previewPlatform} sourceId={compositionId} framing={framing}
                 guide={guide} still={preview?.image} label={platformName + " · " + t("framingPreviewAlt")} />
             </div>
@@ -209,6 +236,11 @@ export function PlatformExportPanel({ projectId, compositions, compositionId, vi
               : busy === "preview" ? t("framingPreviewLoading") : "")}
           </p>
           {busy && <Button variant="outline" size="sm" onClick={() => controller.current?.abort()}>{t("framingCancel")}</Button>}
+          {!busy && failedPlatforms.length > 0 && (
+            <Button variant="outline" size="sm" onClick={() => void exportPlatforms(failedPlatforms)}>
+              {zh ? `仅重试失败平台 (${failedPlatforms.length})` : `Retry failed (${failedPlatforms.length})`}
+            </Button>
+          )}
         </div>
         {busy === "export" && (
           <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
@@ -217,7 +249,7 @@ export function PlatformExportPanel({ projectId, compositions, compositionId, vi
               style={{
                 width: `${
                   exportProgress && exportProgress.total > 1
-                    ? Math.max(8, Math.round((exportProgress.done / exportProgress.total) * 100))
+                    ? Math.max(8, Math.round((exportProgress.processed / exportProgress.total) * 100))
                     : Math.min(92, 15 + exportElapsed * 8)
                 }%`,
               }}

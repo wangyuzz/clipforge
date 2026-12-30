@@ -11,3 +11,16 @@ contextBridge.exposeInMainWorld("clipforgeStorage", {
   setItem: (key, value) => storageCall("setItem", key, value),
   removeItem: (key) => storageCall("removeItem", key),
 });
+
+contextBridge.exposeInMainWorld("clipforgeUpdater", {
+  getState: () => ipcRenderer.invoke("clipforge:updater:getState"),
+  checkForUpdates: () => ipcRenderer.invoke("clipforge:updater:check"),
+  downloadUpdate: () => ipcRenderer.invoke("clipforge:updater:download"),
+  installUpdate: () => ipcRenderer.invoke("clipforge:updater:install"),
+  onStateChange: (listener) => {
+    if (typeof listener !== "function") return () => {};
+    const handler = (_event, state) => listener(state);
+    ipcRenderer.on("clipforge:updater:state", handler);
+    return () => ipcRenderer.removeListener("clipforge:updater:state", handler);
+  },
+});

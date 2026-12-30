@@ -132,12 +132,28 @@ export class RandianProvider extends OpenAIProvider {
   }
 
   async submitVideoTask(o: VideoOptions) {
-    const spec = getVideoModelSpec(o.modelId);
+    const spec = o.videoSpec
+      ? {
+          resolutions: o.videoSpec.resolutions,
+          durations: o.videoSpec.durations,
+          defaultDuration: o.videoSpec.defaultDuration ?? o.videoSpec.durations[0] ?? 5,
+        }
+      : getVideoModelSpec(o.modelId);
     const rawDuration = Math.round(o.duration || spec.defaultDuration || 5);
     const duration = pickSupportedDuration(rawDuration, spec);
     let width = Math.max(2, Math.round((o.width || 720) / 2) * 2);
     let height = Math.max(2, Math.round((o.height || 1280) / 2) * 2);
-    const ratio = width === height ? "1:1" : width > height ? "16:9" : "9:16";
+    const aspect = height > 0 ? width / height : 9 / 16;
+    const ratio =
+      Math.abs(aspect - 1) < 0.04
+        ? "1:1"
+        : Math.abs(aspect - 0.75) < 0.05
+          ? "3:4"
+          : Math.abs(aspect - 4 / 3) < 0.05
+            ? "4:3"
+            : width > height
+              ? "16:9"
+              : "9:16";
     const shortSide = Math.min(width, height);
     const requestedResolution =
       (typeof o.resolution === "string" && o.resolution.trim().toLowerCase()) ||
@@ -198,6 +214,10 @@ export class RandianProvider extends OpenAIProvider {
       if (uploaded) referenceAudioUrls.push(uploaded);
     }
 
+    if (lastFrameUrl && !firstFrameUrl) {
+      throw new Error("指定尾帧时必须同时提供首帧图片");
+    }
+
     const body: Record<string, unknown> = {
       model: o.modelId,
       prompt: o.prompt,
@@ -210,17 +230,31 @@ export class RandianProvider extends OpenAIProvider {
       ...(typeof o.audioEnabled === "boolean" && { generate_audio: o.audioEnabled }),
     };
 
-    if (firstFrameUrl && !lastFrameUrl && referenceImageUrls.length === 0) {
-      // Single-frame i2v: pass via images (normalized to image[0] by every new-api adaptor
-      // without duplicating first_frame + reference_image).
-      body.images = [firstFrameUrl];
+    if (firstFrameUrl && lastFrameUrl) {
+      // Dedicated first+last frame interpolation mode: keep start_frame + end_frame strictly clean
+      // without mixing reference images/videos/audios (Doubao/TongyiWan/WanOverseas reject mixed mode).
+      body.start_frame = [firstFrameUrl];
+      body.end_frame = [lastFrameUrl];
+    } else if (
+      firstFrameUrl &&
+      referenceImageUrls.length === 0 &&
+      referenceVideoUrls.length === 0 &&
+      referenceAudioUrls.length === 0
+    ) {
+      // Dedicated single-frame i2v: send explicit `start_frame` so Doubao/AIMX/TongyiWan lock
+      // frame 0 as `first_frame` instead of treating a role-less `images[0]` as a loose reference.
+      body.start_frame = [firstFrameUrl];
     } else {
-      if (firstFrameUrl) body.start_frame = [firstFrameUrl];
-      if (lastFrameUrl) body.end_frame = [lastFrameUrl];
-      if (referenceImageUrls.length > 0) body.images = referenceImageUrls;
+      if (firstFrameUrl && referenceImageUrls.length > 0) {
+        body.images = [firstFrameUrl, ...referenceImageUrls.filter((u) => u !== firstFrameUrl)];
+      } else if (firstFrameUrl) {
+        body.start_frame = [firstFrameUrl];
+      } else if (referenceImageUrls.length > 0) {
+        body.images = referenceImageUrls;
+      }
+      if (referenceVideoUrls.length > 0) body.reference_videos = referenceVideoUrls;
+      if (referenceAudioUrls.length > 0) body.reference_audios = referenceAudioUrls;
     }
-    if (referenceVideoUrls.length > 0) body.reference_videos = referenceVideoUrls;
-    if (referenceAudioUrls.length > 0) body.reference_audios = referenceAudioUrls;
 
     const response = await this.request<Job>("/video/generations", {
       method: "POST",

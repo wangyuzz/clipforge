@@ -1,3 +1,4 @@
+import { existsSync, statSync } from "fs";
 import { readFile } from "fs/promises";
 import { join, sep } from "path";
 import { getDataDir } from "@/lib/paths";
@@ -22,14 +23,39 @@ export function resolveUploadFilePath(ref: string): string | null {
 }
 
 /**
- * Convert a local `/api/files` path to a base64 data URI (remote providers cannot access localhost and require a data URI or public URL).
+ * Resolve a bundled read-only media path (`/templates/...` or `/examples/...`) to an absolute
+ * file under `public/` so reference videos/images can be uploaded to Randian OSS.
+ * Strictly whitelists the two subdirectories and rejects any path traversal.
+ */
+export function resolveBundledPublicMediaPath(ref: string): string | null {
+  const trimmed = ref.trim().split(/[?#]/)[0];
+  const m = trimmed.match(/^\/(templates|examples)\/(.+)$/);
+  if (!m) return null;
+  const allowedRoot = join(process.cwd(), "public", m[1]);
+  const filePath = join(allowedRoot, m[2]);
+  if (filePath !== allowedRoot && !filePath.startsWith(allowedRoot + sep)) return null;
+  if (!existsSync(filePath)) return null;
+  try {
+    return statSync(filePath).isFile() ? filePath : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Resolve either a user-uploaded `/api/files/...` file or a bundled `/templates/...` / `/examples/...` asset. */
+export function resolveLocalMediaPath(ref: string): string | null {
+  return resolveUploadFilePath(ref) ?? resolveBundledPublicMediaPath(ref);
+}
+
+/**
+ * Convert a local `/api/files`, `/templates`, or `/examples` path to a base64 data URI (remote providers cannot access localhost and require a data URI or public URL).
  * http(s) URLs and data URIs are passed through unchanged; non-local paths or path-traversal attempts return ref as-is (no disk read).
  */
 export async function toRemoteUsableImage(ref: string | undefined): Promise<string | undefined> {
   if (!ref) return undefined;
   if (ref.startsWith("http") || ref.startsWith("data:")) return ref;
-  const filePath = resolveUploadFilePath(ref);
-  if (!filePath) return ref; // not an /api/files path or path traversal — skip disk read, return as-is
+  const filePath = resolveLocalMediaPath(ref);
+  if (!filePath) return ref; // not a whitelisted local path or path traversal — skip disk read, return as-is
   try {
     const buf = await readFile(filePath);
     const ext = filePath.split(".").pop()?.toLowerCase() || "png";

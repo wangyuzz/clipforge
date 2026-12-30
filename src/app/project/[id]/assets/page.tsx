@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { useSettingsStore, isProviderReady } from "@/lib/stores/settings-store";
 import { formatResolutionLabel, getVideoModelSpec, pickSupportedDuration, pickSupportedResolution } from "@/lib/randian";
 import { mergeCustomModels, buildImageOptions, buildVideoOptions, filmVideoRequest, toEditVariant, type GenResolution } from "@/lib/gen-params";
-import type { FilmPreview } from "@/lib/storyboard-film";
+import { FILM_MAX_SHOTS, FILM_SEGMENTED_MAX_SECONDS, planFilmSegments, type FilmPreview } from "@/lib/storyboard-film";
 import { useCharacterStore } from "@/lib/stores/project-store";
 import type { Shot } from "@/lib/db/schema";
 import { buildAssetRows, shouldOfferStockFill, needsImageModelWarning, nextChainKeyframe, type AssetItem, chainByDefault } from "@/lib/assets-view";
@@ -35,6 +35,7 @@ import {
 import { LOOK_PRESETS, getLookPreset, lookImageSuffix } from "@/lib/look-presets";
 import { realFaceLine } from "@/lib/presenters";
 import { modelSupportsLastFrame } from "@/lib/video-composer/transitions";
+import { getVideoModelCapabilities } from "@/lib/model-capabilities";
 import {
   buildVideoControlPlan,
   sanitizeVideoControlSummary,
@@ -188,6 +189,7 @@ export default function AssetsPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isBatchGenerating, setIsBatchGenerating] = useState(false);
+  const [batchKind, setBatchKind] = useState<"generateAll" | "motionAll" | null>(null);
   const [batchProgress, setBatchProgress] = useState<{ phase: "image" | "motion"; done: number; total: number } | null>(null);
   const [batchStopping, setBatchStopping] = useState(false);
   const batchStopRef = useRef(false);
@@ -220,10 +222,11 @@ export default function AssetsPage() {
     () => getVideoModelSpec(defaultVideoModel || "", account?.videoSpecs),
     [defaultVideoModel, account?.videoSpecs],
   );
-  const shotDurationOptions = useMemo(
-    () => (videoModelSpec.durations.length > 0 ? videoModelSpec.durations : [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]),
-    [videoModelSpec.durations],
-  );
+  const shotDurationOptions = useMemo(() => {
+    const base = videoModelSpec.durations.length > 0 ? videoModelSpec.durations : [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    // Continuous drama mode packs multiple shots into a single 12-15s scene, so quick 2s/3s hooks & cuts are always valid.
+    return Array.from(new Set([2, 3, ...base])).sort((a, b) => a - b);
+  }, [videoModelSpec.durations]);
   const effectiveVideoResolution = pickSupportedResolution(videoParams.resolution, videoModelSpec) as GenResolution;
 
   const updateShotDurations = useCallback(
@@ -233,10 +236,11 @@ export default function AssetsPage() {
       const minAllowed = Math.max(2, Math.min(4, ...shotDurationOptions));
       const clamped = Math.min(maxAllowed, Math.max(minAllowed, Math.round(durationSec)));
       const idSet = new Set(shotIds);
+      const prevDurations = new Map(assets.map((a) => [a.shotId, a.duration]));
       setSavingDuration(true);
       setAssets((prev) => prev.map((a) => (idSet.has(a.shotId) ? { ...a, duration: clamped } : a)));
       try {
-        await fetch(`/api/project/${id}/scripts`, {
+        const res = await fetch(`/api/project/${id}/scripts`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -244,18 +248,65 @@ export default function AssetsPage() {
             shotTexts: shotIds.map((shotId) => ({ shotId, duration: clamped })),
           }),
         });
+        if (!res.ok) {
+          throw new Error((await res.json().catch(() => ({}))).error || (locale === "zh" ? "时长保存失败，已恢复原值" : "Failed to save duration"));
+        }
+      } catch (e) {
+        setAssets((prev) =>
+          prev.map((a) => (idSet.has(a.shotId) && prevDurations.has(a.shotId) ? { ...a, duration: prevDurations.get(a.shotId)! } : a)),
+        );
+        setTaskMsg(e instanceof Error ? e.message : (locale === "zh" ? "时长保存失败，已恢复原值" : "Failed to save duration"));
       } finally {
         setSavingDuration(false);
       }
     },
-    [id, scriptId, savingDuration, shotDurationOptions],
+    [id, scriptId, assets, savingDuration, shotDurationOptions, locale],
   );
   // storyboard grid: one generation renders all shots in a 3x3 grid → cells become keyframes
   const [isGridGenerating, setIsGridGenerating] = useState(false);
   const [gridNotice, setGridNotice] = useState<string | null>(null);
-  // grid→film: one reference-to-video call turns all keyframes into a full multi-shot film
+  // grid→film: one reference-to-video call (or tail-chained multi-scene pass) turns all keyframes into a full multi-shot drama-grade film
   const [isFilmGenerating, setIsFilmGenerating] = useState(false);
-  const [filmNotice, setFilmNotice] = useState<{ text: string; url?: string } | null>(null);
+  const [isFilmPreviewing, setIsFilmPreviewing] = useState(false);
+  const [filmBurnSubtitles, setFilmBurnSubtitles] = useState(true);
+  const [filmStopping, setFilmStopping] = useState(false);
+  const [filmJobMeta, setFilmJobMeta] = useState<{
+    status: "running" | "done" | "failed" | "interrupted" | "cancelled";
+    completedSegments: number;
+    segmentCount: number;
+    resumable: boolean;
+    activeTaskIds: string[];
+    error?: string;
+  } | null>(null);
+  const filmAutoResumedRef = useRef<string>("");
+  const [filmPollLost, setFilmPollLost] = useState(false);
+  const [filmPollNonce, setFilmPollNonce] = useState(0);
+  const [filmNotice, setFilmNotice] = useState<{ text: string; url?: string; compositionId?: string; warning?: string } | null>(null);
+  const [filmLightboxOpen, setFilmLightboxOpen] = useState(false);
+  const filmVideoRef = useRef<HTMLVideoElement | null>(null);
+  const filmLightboxVideoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (!filmLightboxOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFilmLightboxOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [filmLightboxOpen]);
+  const [filmProgress, setFilmProgress] = useState<{
+    stage: "grid" | "preparing" | "submitting" | "generating" | "extracting_tail" | "stitching";
+    segmentIndex: number;
+    segmentCount: number;
+    segmentDuration: number;
+    apiProgress?: number;
+    startedAt: number;
+  } | null>(null);
+  const [filmNowMs, setFilmNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (!isFilmGenerating && !isGridGenerating) return;
+    const timer = window.setInterval(() => setFilmNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [isFilmGenerating, isGridGenerating]);
   /** Priced dryRun awaiting confirmation — nothing has been billed while this is set */
   const [filmPlan, setFilmPlan] = useState<FilmPreview | null>(null);
   const [filmCapAck, setFilmCapAck] = useState(false);
@@ -291,15 +342,26 @@ export default function AssetsPage() {
   const doneCount = assets.filter((a) => a.status === "done").length;
   const isReference = Boolean(assets[0]?.referenceCut);
   const canCompose = assets.length > 0 && assets.every((a) => a.status === "done" || Boolean(a.referenceCut?.productImage));
-  const globalBusy = isBatchGenerating || isGridGenerating || isFilmGenerating || isFillingStock;
-  const busy = globalBusy || uploadingShot !== null || motionShots.size > 0 || assets.some(a => a.status === "generating");
+  const globalBusy = isBatchGenerating || isGridGenerating || isFilmGenerating || isFilmPreviewing || isFillingStock;
+  const busy = globalBusy || savingDuration || uploadingShot !== null || motionShots.size > 0 || assets.some(a => a.status === "generating");
   const staticImageShots = assets.filter(
     (a) => !a.referenceCut?.locked && a.status === "done" && Boolean(a.thumbnailUrl) && !a.isVideo && !motionShots.has(a.shotId)
   );
   const videoCount = assets.filter(a => a.status === "done" && a.isVideo).length;
-  const composeLink = canCompose && !busy && !loadError && !loading ? (
+  const composeLink = canCompose && !busy && !loadError && !loading && (videoCount > 0 || isReference) ? (
     <Link className={buttonVariants({ size: "lg" })} href={`/project/${id}/video?scriptId=${encodeURIComponent(scriptId)}`}>
       {t("nextCompose")} <LuArrowRight />
+    </Link>
+  ) : filmNotice?.url && !busy && !loadError && !loading ? (
+    <Link
+      className={buttonVariants({ size: "lg", variant: "outline" })}
+      href={
+        filmNotice.compositionId
+          ? `/project/${id}/export?compositionId=${encodeURIComponent(filmNotice.compositionId)}`
+          : `/project/${id}/export`
+      }
+    >
+      {locale === "zh" ? "前往导出成片" : "Open Export"} <LuArrowRight />
     </Link>
   ) : null;
   // The sidebar remains mounted when a shot is saved. Refresh after writes settle.
@@ -592,10 +654,13 @@ export default function AssetsPage() {
       if (saveRes.ok) {
         const saved = await saveRes.json();
         if (saved.filePath) savedUrl = saved.filePath;
-        // the server extracted this clip's REAL last frame — remember it for tail-chaining
-        if (typeof saved.lastFrameUrl === "string") {
+        // the server extracted this clip's REAL last frame — remember it for tail-chaining,
+        // or invalidate any stale cached tail frame when extraction fails on the new take
+        if (typeof saved.lastFrameUrl === "string" && saved.lastFrameUrl) {
           savedLastFrame = saved.lastFrameUrl;
           lastFrameByShot.current.set(shotId, saved.lastFrameUrl);
+        } else {
+          lastFrameByShot.current.delete(shotId);
         }
       }
       setAssets((prev) =>
@@ -608,7 +673,7 @@ export default function AssetsPage() {
                 thumbnailUrl: keyframeUrl ?? savedUrl,
                 isVideo: true,
                 keyframeUrl,
-                lastFrameUrl: savedLastFrame ?? a.lastFrameUrl,
+                lastFrameUrl: savedLastFrame,
                 generationPlan: generationPlan ?? a.generationPlan,
                 error: undefined,
               }
@@ -642,6 +707,50 @@ export default function AssetsPage() {
       setResumingTasks((prev) => new Set(prev).add(task.id));
       setTaskMsg(null);
       try {
+        const isOrphanedFilmTask =
+          task.shotId == null &&
+          task.purpose !== "replicate" &&
+          !(task.controlPlan && "kind" in task.controlPlan && task.controlPlan.kind === "repair");
+        if (isOrphanedFilmTask && (task.scriptId || scriptId)) {
+          const recRes = await fetch(`/api/project/${id}/storyboard-film`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              scriptId: task.scriptId || scriptId,
+              apiKey: prov.apiKey,
+              baseUrl: prov.baseUrl,
+              recoverTask: {
+                taskId,
+                provider: task.provider,
+                model: task.model,
+                aiTaskRowId: task.id,
+                burnSubtitles: false,
+              },
+            }),
+          });
+          const recData = await recRes.json().catch(() => ({}));
+          if (!recRes.ok) throw new Error(recData.error || t("taskResumeFailed"));
+          if (recData.status === "completed" && recData.url) {
+            setFilmNotice({
+              text: locale === "zh" ? "已找回云端生成的整片视频并保存到成片库" : "Recovered cloud film and saved to compositions",
+              url: recData.url,
+              compositionId: recData.compositionId,
+            });
+            setTaskMsg(locale === "zh" ? "已成功取回成片，请在上方直接预览或前往导出页下载。" : t("taskResumeDone"));
+            refreshProjects();
+          } else if (recData.status === "failed") {
+            setTaskMsg(`${t("taskResumeFailed")}${recData.error ? `: ${recData.error}` : ""}`);
+          } else {
+            const pctStr = typeof recData.progress === "number" ? ` (${Math.round(recData.progress)}%)` : "";
+            setTaskMsg(
+              locale === "zh"
+                ? `云端视频仍在生成中${pctStr}，请稍后再点击「恢复查询」，切勿重复提交。`
+                : `${t("taskResumeProcessing")}${pctStr}`,
+            );
+          }
+          await reloadPendingTasks();
+          return;
+        }
         const res = await fetch("/api/ai/video/task", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -692,7 +801,7 @@ export default function AssetsPage() {
         });
       }
     },
-    [providers, assets, scriptId, locale, saveVideoAsset, reloadAssets, reloadPendingTasks, id, t, router]
+    [providers, assets, scriptId, locale, saveVideoAsset, reloadAssets, reloadPendingTasks, refreshProjects, id, t, router]
   );
 
   // convert to motion shot: use the already-generated image for this shot as the first frame, call the image-to-video model, and save the result as the shot's asset (video).
@@ -712,32 +821,64 @@ export default function AssetsPage() {
         );
         return;
       }
-      // chain target: explicit override wins (null = explicitly no chain); otherwise the next shot's static keyframe
-      const chainFrame =
-        chainMode !== "pin" || lastFrameOverride === null || !modelSupportsLastFrame(videoModelTarget.model)
-          ? undefined
-          : lastFrameOverride ??
-            // demo-type shots skip auto-chaining (their ending IS the content); explicit override still chains
-            (chainByDefault(asset?.type) ? nextChainKeyframe(assets, shotId) : undefined);
-      // tail mode: the previous shot's REAL last frame (extracted server-side after its save)
-      // becomes this shot's first frame — pixel-continuous seam; falls back to own keyframe
-      let tailFirstFrame: string | undefined;
-      if (chainMode === "tail" && !firstFrameOverride) {
-        const idx = assets.findIndex((a) => a.shotId === shotId);
-        const prev = idx > 0 ? assets[idx - 1] : undefined;
-        if (prev) tailFirstFrame = prev.lastFrameUrl ?? lastFrameByShot.current.get(prev.shotId);
-      }
+      const assetIndex = assets.findIndex((item) => item.shotId === shotId);
+      const previousAsset = assetIndex > 0 ? assets[assetIndex - 1] : undefined;
+      const nextAsset = assetIndex >= 0 && assetIndex + 1 < assets.length ? assets[assetIndex + 1] : undefined;
+      const supportsLastFrame = modelSupportsLastFrame(videoModelTarget.model);
+      // Always prefer the mutable ref cache over stale React closure state for the latest extracted tail frame.
+      const previousTail = previousAsset
+        ? (lastFrameByShot.current.get(previousAsset.shotId) ?? previousAsset.lastFrameUrl)
+        : undefined;
+      // Distinguish this shot's own static keyframe from a previous clip's extracted tail frame.
+      const ownStaticFrame =
+        firstFrameOverride && firstFrameOverride !== previousTail
+          ? firstFrameOverride
+          : !asset?.isVideo && asset?.thumbnailUrl && asset.thumbnailUrl !== previousTail
+            ? asset.thumbnailUrl
+            : asset?.keyframeUrl && asset.keyframeUrl !== previousTail
+              ? asset.keyframeUrl
+              : undefined;
+      // tail mode: the previous shot's REAL last frame becomes this shot's first frame — even on
+      // single-shot retakes or post-image-gen auto-motion (where firstFrameOverride is ownStaticFrame).
+      const tailFirstFrame = chainMode === "tail" ? previousTail : undefined;
       const effectiveFirstFrame = tailFirstFrame ?? firstFrame;
+      const usingTailFirstFrame = Boolean(tailFirstFrame && effectiveFirstFrame === tailFirstFrame);
+      // chain target: explicit override wins (null = explicitly no chain);
+      // - pin mode: pin clip's last frame to the NEXT shot's static keyframe
+      // - tail mode: if starting from the previous shot's real tail frame and this shot has its own
+      //   distinct static keyframe, guide the ending toward this shot's own keyframe so the narrative stays on track
+      const chainFrame =
+        lastFrameOverride === null || !supportsLastFrame
+          ? undefined
+          : lastFrameOverride !== undefined
+            ? lastFrameOverride
+            : chainMode === "pin"
+              ? (chainByDefault(asset?.type, contentType) ? nextChainKeyframe(assets, shotId) : undefined)
+              : usingTailFirstFrame && ownStaticFrame && ownStaticFrame !== tailFirstFrame
+                ? ownStaticFrame
+                : undefined;
+      const seamMode: "pin-next" | "tail-prev" | "independent" =
+        usingTailFirstFrame
+          ? "tail-prev"
+          : chainMode === "pin" && Boolean(chainFrame) && Boolean(nextAsset)
+            ? "pin-next"
+            : "independent";
       const startedAt = Date.now();
       setMotionNowMs(startedAt);
       setMotionShots((prev) => new Set(prev).add(shotId));
       setMotionProgress((prev) => ({ ...prev, [shotId]: { stage: "submitting", startedAt } }));
+      const hasNativeAudioCap =
+        videoModelTarget.supportsAudio === true ||
+        (videoModelTarget.provider === "randian" &&
+          /^(?:doubao-seedance-2[-.][056]|minimax-h3|wan3\.0|happywan|kling-4\.0|happyhorse)/i.test(videoModelTarget.model));
       // Motion prompt, not the static image prompt: the first frame already fixes the
       // composition — the text's job is camera path + subject action + fidelity constraints
       const motionPrompt = buildMotionPrompt({
         shotType: asset?.type,
         camera: asset?.camera,
         description: asset?.description,
+        previousShotHint: chainMode === "off" ? undefined : previousAsset?.description,
+        nextShotHint: chainMode === "off" ? undefined : nextAsset?.description,
         productShot: isProductFeaturedShot(asset),
         chainToNext: !!chainFrame,
         intensity: motionIntensity,
@@ -745,7 +886,8 @@ export default function AssetsPage() {
         // a character WITH a line is a talking shot: mid-conversation direction + rotating
         // behavior beats (seeded by shot position so a batch never repeats the same gestures)
         talking: !!asset?.characterId && !!asset?.voiceover?.trim(),
-        beatSeed: assets.findIndex((a) => a.shotId === shotId),
+        nativeSpeech: hasNativeAudioCap && Boolean(asset?.voiceover?.trim()),
+        beatSeed: assetIndex >= 0 ? assetIndex : 0,
         // global look: short lighting anchor keeps the palette from drifting through the i2v pass;
         // "real"-family looks also prepend their camera-identity opener (front tokens weigh most)
         look: getLookPreset(visualLook)?.motion,
@@ -768,9 +910,6 @@ export default function AssetsPage() {
         finalPrompt = patched.prompt;
         setTaskMsg(t("retakeApplied", { change: locale === "zh" ? patched.change.zh : patched.change.en }));
       }
-      const assetIndex = assets.findIndex((item) => item.shotId === shotId);
-      const previousAsset = assetIndex > 0 ? assets[assetIndex - 1] : undefined;
-      const previousTail = previousAsset?.lastFrameUrl ?? (previousAsset ? lastFrameByShot.current.get(previousAsset.shotId) : undefined);
       const characterReference = asset?.characterId
         ? presenterLib.find((character) => character.id === asset.characterId)?.referenceImages?.[0] ?? presenterSheet
         : undefined;
@@ -785,7 +924,7 @@ export default function AssetsPage() {
         lastFrameUrl: chainFrame,
         characterReferenceUrl: characterReference,
         productReferenceUrl: productReference,
-        continuityReferenceUrl: previousTail,
+        continuityReferenceUrl: chainMode === "off" ? undefined : previousTail,
         voiceover: asset?.voiceover,
         speakerVisible: Boolean(asset?.characterId),
         description: asset?.description,
@@ -816,7 +955,13 @@ export default function AssetsPage() {
       const referenceImageUrls = controlPlan.referenceInputs.filter((item) => item.mediaType === "image").map((item) => item.url);
       const referenceVideoUrls = controlPlan.referenceInputs.filter((item) => item.mediaType === "video").map((item) => item.url);
       const referenceAudioUrls = controlPlan.referenceInputs.filter((item) => item.mediaType === "audio").map((item) => item.url);
-      const controlSummary = sanitizeVideoControlSummary(controlPlan);
+      const controlSummary = sanitizeVideoControlSummary({
+        ...controlPlan,
+        seamMode,
+        ...(seamMode === "pin-next" && nextAsset ? { targetShotId: nextAsset.shotId } : {}),
+        ...(seamMode === "pin-next" && chainFrame?.startsWith("/api/files/") ? { targetKeyframeUrl: chainFrame } : {}),
+        ...(seamMode === "tail-prev" && previousAsset ? { sourceTailOfShotId: previousAsset.shotId } : {}),
+      });
       try {
         const res = await fetch("/api/ai/video", {
           method: "POST",
@@ -966,7 +1111,7 @@ export default function AssetsPage() {
         });
       }
     },
-    [assets, videoModelTarget, id, scriptId, videoParams, effectiveVideoResolution, videoModelSpec, motionIntensity, motionRealism, chainMode, projectCategory, projectCreativeIntent, projectVisualBible, visualLook, productSafe, productImages, presenterLib, presenterSheet, saveVideoAsset, reloadPendingTasks, t, locale]
+    [assets, videoModelTarget, id, scriptId, videoParams, effectiveVideoResolution, videoModelSpec, motionIntensity, motionRealism, chainMode, contentType, projectCategory, projectCreativeIntent, projectVisualBible, visualLook, productSafe, productImages, presenterLib, presenterSheet, saveVideoAsset, reloadPendingTasks, t, locale]
   );
 
   // actually generate a single asset. Returns the saved static keyframe URL (undefined on failure) so
@@ -1038,13 +1183,20 @@ export default function AssetsPage() {
       // from drifting between styles (the LLM improvises style words per shot otherwise)
       const lookText = lookImageSuffix(visualLook, basePrompt);
       const lookSuffix = lookText ? `。${lookText}` : "";
+      // visual continuity anchor across shots: when generating shot 2+ independently, remind the
+      // image model to keep the same lighting, color grading and scene atmosphere as shot 1
+      const firstShot = assets[0];
+      const continuityHint =
+        !opts?.referenceFrame && firstShot && firstShot.shotId !== shotId && firstShot.description
+          ? `。全片视觉统一：与开场镜头「${firstShot.description.slice(0, 48)}」保持一致的场景氛围、光源方向、色温色调与实拍摄影质感，仅切换本镜景别与构图角度`
+          : "";
       // frame-position directive: a keyframe is the frozen instant JUST BEFORE the action,
       // holding visible potential energy — gives the i2v pass a beat to play out instead of
       // animating an already-completed pose
       const frameSuffix = `。${keyframeInstantLine(basePrompt)}`;
       const shotPrompt = useProductSafe
-        ? `${basePrompt}。仅提取参考图中的商品本体，严格保持商品的外观、包装、颜色、Logo 和产品原有印字完全不变；彻底去除参考图中的电商促销文字、价格标签、边框、店铺名称与水印，只按描述重绘全新的真实拍摄场景、角度、背景与光线。${castSuffix}${lookSuffix}${frameSuffix}`
-        : `${basePrompt}${castSuffix}${lookSuffix}${frameSuffix}`;
+        ? `${basePrompt}。仅提取参考图中的商品本体，严格保持商品的外观、包装、颜色、Logo 和产品原有印字完全不变；彻底去除参考图中的电商促销文字、价格标签、边框、店铺名称与水印，只按描述重绘全新的真实拍摄场景、角度、背景与光线。${castSuffix}${lookSuffix}${continuityHint}${frameSuffix}`
+        : `${basePrompt}${castSuffix}${lookSuffix}${continuityHint}${frameSuffix}`;
       const projectDirection = compileCreativePrompt({
         ...projectCreativeIntent,
         continuity: [...(projectCreativeIntent.continuity ?? []), ...projectVisualBible.characterAnchors, ...projectVisualBible.wardrobeAnchors, ...projectVisualBible.environmentAnchors, ...projectVisualBible.lightingAnchors],
@@ -1118,9 +1270,9 @@ export default function AssetsPage() {
 
   // storyboard grid: ONE image generation renders every shot as a 3x3 grid cell (person /
   // outfit / room / light physically identical), the server crops cells into per-shot
-  // keyframes — then the normal per-shot "animate" i2v pass takes over
-  const runStoryboardGrid = useCallback(async () => {
-    if (!modelTarget || !scriptId || isGridGenerating) return;
+  // keyframes — then either drama-grade one-click film or per-shot i2v takes over.
+  const runStoryboardGrid = useCallback(async (): Promise<boolean> => {
+    if (!modelTarget || !scriptId || isGridGenerating) return false;
     setIsGridGenerating(true);
     setGridNotice(null);
     try {
@@ -1128,6 +1280,10 @@ export default function AssetsPage() {
       // grid runs in edit mode (multi-reference) — field-proven to lock person AND product
       const productRef = productSafe ? productImages[0] : undefined;
       const hasRefs = !!presenterSheet || !!productRef;
+      const baseOptions = buildImageOptions(imageParams ? { ...imageParams, aspectRatio: "9:16", count: 1 } : undefined);
+      // Request 1024x1536 (the max standard vertical tier accepted by OpenAI/Seedream/Gemini edits
+      // without being silently downscaled to 864x1536).
+      const gridOptions = { ...baseOptions, width: 1024, height: 1536 };
       const res = await fetch(`/api/project/${id}/storyboard-grid`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1139,20 +1295,333 @@ export default function AssetsPage() {
           baseUrl: modelTarget.baseUrl,
           ...(presenterSheet && { characterSheetUrl: presenterSheet }),
           ...(productRef && { productImageUrl: productRef }),
-          // the grid itself is 9:16 so each of the 3x3 cells is exactly 9:16 too
-          options: buildImageOptions(imageParams ? { ...imageParams, aspectRatio: "9:16", count: 1 } : undefined),
+          options: gridOptions,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || t("gridFailed"));
       await reloadAssets();
+      window.dispatchEvent(new Event("randian:refresh-quota"));
       setGridNotice(t("gridDone").replace("{n}", String(data.count ?? "")));
+      return true;
     } catch (e) {
       setGridNotice(e instanceof Error ? e.message : t("gridFailed"));
+      return false;
     } finally {
       setIsGridGenerating(false);
     }
   }, [id, scriptId, modelTarget, imageParams, isGridGenerating, presenterSheet, productSafe, productImages, reloadAssets, t]);
+
+  const effectiveFilmVideoParams = useMemo(
+    () => ({ ...videoParams, resolution: effectiveVideoResolution }),
+    [videoParams, effectiveVideoResolution],
+  );
+
+  type PublicFilmJobPayload = {
+    jobId: string;
+    status: "running" | "done" | "failed" | "interrupted" | "cancelled";
+    stage: "preparing" | "submitting" | "generating" | "extracting_tail" | "stitching" | "done" | "failed" | "cancelled";
+    segmentIndex: number;
+    segmentCount: number;
+    segmentDuration: number;
+    totalSeconds: number;
+    progress?: number;
+    startedAt: number;
+    burnSubtitles?: boolean;
+    completedSegments: number;
+    activeTaskIds: string[];
+    cancelRequested?: boolean;
+    dismissed?: boolean;
+    resumable: boolean;
+    result?: {
+      url: string;
+      compositionId: string;
+      subtitlesBurned?: boolean;
+      subtitleWarning?: string;
+      seconds: number;
+      segmentCount: number;
+    };
+    error?: string;
+  };
+
+  const applyFilmJobSnapshot = useCallback(
+    (job: PublicFilmJobPayload | null, opts?: { notifyTerminal?: boolean }) => {
+      if (!job) {
+        setFilmJobMeta(null);
+        return;
+      }
+      setFilmJobMeta({
+        status: job.status,
+        completedSegments: job.completedSegments ?? 0,
+        segmentCount: job.segmentCount ?? 1,
+        resumable: Boolean(job.resumable),
+        activeTaskIds: Array.isArray(job.activeTaskIds) ? job.activeTaskIds : [],
+        error: job.error,
+      });
+      if (typeof job.burnSubtitles === "boolean") {
+        setFilmBurnSubtitles(job.burnSubtitles);
+      }
+      if (job.status === "running") {
+        setIsFilmGenerating(true);
+        const mappedStage: "preparing" | "submitting" | "generating" | "extracting_tail" | "stitching" =
+          job.stage === "submitting" || job.stage === "generating" || job.stage === "extracting_tail" || job.stage === "stitching"
+            ? job.stage
+            : "preparing";
+        setFilmProgress((prev) => ({
+          stage: mappedStage,
+          segmentIndex: job.segmentIndex || 1,
+          segmentCount: job.segmentCount || 1,
+          segmentDuration: job.segmentDuration || 15,
+          apiProgress:
+            typeof job.progress === "number"
+              ? Math.max(prev?.segmentIndex === job.segmentIndex ? (prev?.apiProgress ?? 0) : 0, job.progress)
+              : prev?.segmentIndex === job.segmentIndex
+                ? prev?.apiProgress
+                : undefined,
+          startedAt: job.startedAt || prev?.startedAt || Date.now(),
+        }));
+        return;
+      }
+      setIsFilmGenerating(false);
+      setFilmStopping(false);
+      setFilmProgress((prev) => (prev?.stage === "grid" ? prev : null));
+      if (job.status === "done" && job.result?.url) {
+        setFilmPlan(null);
+        setFilmPollLost(false);
+        const subTag = job.result.subtitlesBurned === true ? (locale === "zh" ? " · 已烧录字幕" : " · subtitled") : "";
+        setFilmNotice({
+          text:
+            locale === "zh"
+              ? `连贯整片已生成（${job.result.segmentCount > 1 ? `共 ${job.result.segmentCount} 场无缝衔接 · ` : ""}${job.result.seconds ?? ""}s${subTag}）`
+              : `${t("filmDone")}${subTag}`,
+          url: job.result.url,
+          compositionId: job.result.compositionId,
+          warning: job.result.subtitleWarning,
+        });
+        if (opts?.notifyTerminal) {
+          refreshProjects();
+          void reloadPendingTasks();
+          window.dispatchEvent(new Event("randian:refresh-quota"));
+        }
+      } else if (job.status === "failed" && job.error) {
+        setFilmNotice({ text: job.error });
+        if (opts?.notifyTerminal) {
+          refreshProjects();
+          void reloadPendingTasks();
+        }
+      } else if (job.status === "cancelled") {
+        if (opts?.notifyTerminal) {
+          if (job.dismissed) {
+            setFilmNotice((prev) => (prev?.url ? prev : null));
+          } else if (!job.resumable) {
+            setFilmNotice({ text: locale === "zh" ? "已停止连贯整片生成。" : "Stopped continuous film generation." });
+          }
+          refreshProjects();
+          void reloadPendingTasks();
+        }
+      }
+    },
+    [locale, t, refreshProjects, reloadPendingTasks],
+  );
+
+  // Resume an interrupted/partial continuous film job without re-submitting already-paid cloud tasks.
+  // Intentionally omits `burnSubtitles` so the checkpoint's original subtitle preference is preserved.
+  const resumePersistedFilmJob = useCallback(async () => {
+    if (!scriptId || !videoModelTarget?.apiKey) return;
+    setFilmNotice(null);
+    setFilmStopping(false);
+    setFilmPollLost(false);
+    const res = await fetch(`/api/project/${id}/storyboard-film`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scriptId,
+        resume: true,
+        apiKey: videoModelTarget.apiKey,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setFilmNotice({ text: data.error || t("filmFailed") });
+      return;
+    }
+    if (data.job) {
+      setFilmNowMs(Date.now());
+      applyFilmJobSnapshot(data.job as PublicFilmJobPayload, { notifyTerminal: true });
+      refreshProjects();
+    }
+  }, [id, scriptId, videoModelTarget, applyFilmJobSnapshot, refreshProjects, t]);
+
+  const stopStoryboardFilm = useCallback(
+    async (dismiss = false) => {
+      if (!scriptId || filmStopping) return;
+      setFilmStopping(true);
+      try {
+        const qs = `scriptId=${encodeURIComponent(scriptId)}${dismiss ? "&dismiss=1" : ""}`;
+        const res = await fetch(`/api/project/${id}/storyboard-film?${qs}`, {
+          method: "DELETE",
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          setFilmNotice({
+            text:
+              (data && typeof data.error === "string" ? data.error : "") ||
+              (locale === "zh" ? "停止请求失败，请重试（后台任务可能仍在运行）" : "Failed to stop generation. Please retry."),
+          });
+          setFilmPollNonce((n) => n + 1);
+          return;
+        }
+        if (data?.job) {
+          applyFilmJobSnapshot(data.job as PublicFilmJobPayload, { notifyTerminal: true });
+        } else {
+          setIsFilmGenerating(false);
+          setFilmProgress(null);
+          setFilmJobMeta(null);
+        }
+        refreshProjects();
+      } catch {
+        setFilmNotice({
+          text: locale === "zh" ? "网络异常导致停止请求失败，请重试" : "Network error while stopping generation. Please retry.",
+        });
+        setFilmPollNonce((n) => n + 1);
+      } finally {
+        setFilmStopping(false);
+      }
+    },
+    [id, scriptId, filmStopping, applyFilmJobSnapshot, refreshProjects, locale],
+  );
+
+  // Reconnect on mount / script change: immediately restore live progress if a continuous film
+  // is running in the background, or auto-resume an interrupted job after an app restart.
+  useEffect(() => {
+    if (!scriptId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/project/${id}/storyboard-film?scriptId=${encodeURIComponent(scriptId)}`);
+        if (!res.ok || cancelled) return;
+        const data = await res.json().catch(() => null);
+        const job = (data?.job ?? null) as PublicFilmJobPayload | null;
+        if (cancelled) return;
+        if (job) {
+          setFilmNowMs(Date.now());
+          applyFilmJobSnapshot(job, { notifyTerminal: false });
+          if (job.status === "interrupted" && videoModelTarget?.apiKey && filmAutoResumedRef.current !== job.jobId) {
+            filmAutoResumedRef.current = job.jobId;
+            void resumePersistedFilmJob();
+          }
+        }
+      } catch {
+        /* best-effort reconnect */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, scriptId, videoModelTarget?.apiKey, applyFilmJobSnapshot, resumePersistedFilmJob]);
+
+  // Serial recursive poll every 2s while running — prevents overlapping requests and surfaces disconnect warning.
+  useEffect(() => {
+    if (!isFilmGenerating || !scriptId || filmProgress?.stage === "grid") return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let consecutiveFailures = 0;
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/project/${id}/storyboard-film?scriptId=${encodeURIComponent(scriptId)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json().catch(() => null);
+        const job = (data?.job ?? null) as PublicFilmJobPayload | null;
+        if (cancelled) return;
+        consecutiveFailures = 0;
+        setFilmPollLost(false);
+        if (job) {
+          applyFilmJobSnapshot(job, { notifyTerminal: true });
+          if (job.status !== "running") return;
+        }
+      } catch {
+        consecutiveFailures += 1;
+        if (!cancelled && consecutiveFailures >= 3) {
+          setFilmPollLost(true);
+        }
+      }
+      if (!cancelled) {
+        timer = setTimeout(() => {
+          void poll();
+        }, consecutiveFailures >= 3 ? 4000 : 2000);
+      }
+    };
+    timer = setTimeout(() => {
+      void poll();
+    }, 2000);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [id, scriptId, isFilmGenerating, filmProgress?.stage, filmPollNonce, applyFilmJobSnapshot]);
+
+  // Launch a detached background drama-grade continuous film job (survives page navigation & app restarts).
+  const startBackgroundStoryboardFilm = useCallback(
+    async (opts?: { confirmedPreviewKey?: string; acknowledgeOverCap?: boolean }) => {
+      if (!videoModelTarget || !scriptId) return;
+      const startedAt = Date.now();
+      setFilmNowMs(startedAt);
+      setFilmStopping(false);
+      setIsFilmGenerating(true);
+      setFilmProgress({
+        stage: "preparing",
+        segmentIndex: 1,
+        segmentCount: 1,
+        segmentDuration: Math.round(assets.reduce((sum, a) => sum + (a.duration || 4), 0)),
+        startedAt,
+      });
+      const productRef = productSafe ? productImages[0] : undefined;
+      const res = await fetch(`/api/project/${id}/storyboard-film`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scriptId,
+          background: true,
+          ...filmVideoRequest(videoModelTarget, effectiveFilmVideoParams),
+          apiKey: videoModelTarget.apiKey,
+          spendCapCny,
+          ...(opts?.confirmedPreviewKey ? { confirmedPreviewKey: opts.confirmedPreviewKey } : {}),
+          ...(opts?.acknowledgeOverCap ? { acknowledgeOverCap: true } : {}),
+          ...(presenterSheet && { characterSheetUrl: presenterSheet }),
+          useProductReference: productSafe,
+          burnSubtitles: filmBurnSubtitles,
+          ...(productRef && { productImageUrl: productRef }),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data.code === "FILM_CHECKPOINT_EXISTS") {
+        setIsFilmGenerating(false);
+        setFilmProgress(null);
+        if (data.job) {
+          applyFilmJobSnapshot(data.job as PublicFilmJobPayload, { notifyTerminal: false });
+        }
+        throw new Error(data.error || (locale === "zh" ? "存在未完成的断点任务，请先从断点继续或点击忽略" : "Unfinished checkpoint exists. Resume or dismiss it first."));
+      }
+      if (res.status === 409 && data.code === "FILM_PREVIEW_CHANGED") {
+        setIsFilmGenerating(false);
+        setFilmProgress(null);
+        setFilmPlan(data.preview);
+        setFilmCapAck(false);
+        throw new Error(data.error || t("filmFailed"));
+      }
+      if (!res.ok) {
+        setIsFilmGenerating(false);
+        setFilmProgress(null);
+        throw new Error(data.error || t("filmFailed"));
+      }
+      setFilmPlan(null);
+      if (data.job) {
+        applyFilmJobSnapshot(data.job as PublicFilmJobPayload, { notifyTerminal: true });
+      }
+      refreshProjects();
+    },
+    [id, scriptId, assets, videoModelTarget, effectiveFilmVideoParams, spendCapCny, presenterSheet, productSafe, filmBurnSubtitles, productImages, applyFilmJobSnapshot, refreshProjects, locale, t],
+  );
 
   // grid→film (field-proven 2026-08): every shot keyframe rides ONE Seedance 2.5
   // reference-to-video call with a timecoded multi-shot prompt — native cuts, dialogue
@@ -1162,14 +1631,24 @@ export default function AssetsPage() {
    * gets the same text-level confirmation the script page has (issue #28).
    */
   const previewStoryboardFilm = useCallback(async () => {
-    if (!videoModelTarget || !scriptId || isFilmGenerating) return;
-    setIsFilmGenerating(true);
+    if (!videoModelTarget || !scriptId || isFilmGenerating || isFilmPreviewing) return;
+    setIsFilmPreviewing(true);
     setFilmNotice(null);
     try {
+      const productRef = productSafe ? productImages[0] : undefined;
       const res = await fetch(`/api/project/${id}/storyboard-film`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scriptId, dryRun: true, spendCapCny, ...filmVideoRequest(videoModelTarget, videoParams), characterSheetUrl: presenterSheet }),
+        body: JSON.stringify({
+          scriptId,
+          dryRun: true,
+          spendCapCny,
+          ...filmVideoRequest(videoModelTarget, effectiveFilmVideoParams),
+          ...(presenterSheet && { characterSheetUrl: presenterSheet }),
+          useProductReference: productSafe,
+          burnSubtitles: filmBurnSubtitles,
+          ...(productRef && { productImageUrl: productRef }),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || t("filmFailed"));
@@ -1178,42 +1657,116 @@ export default function AssetsPage() {
     } catch (e) {
       setFilmNotice({ text: e instanceof Error ? e.message : t("filmFailed") });
     } finally {
-      setIsFilmGenerating(false);
+      setIsFilmPreviewing(false);
     }
-  }, [id, scriptId, videoModelTarget, videoParams, presenterSheet, spendCapCny, isFilmGenerating, t]);
+  }, [id, scriptId, videoModelTarget, effectiveFilmVideoParams, presenterSheet, productSafe, filmBurnSubtitles, productImages, spendCapCny, isFilmGenerating, isFilmPreviewing, t]);
+
+  const hasUsableKeyframe = useCallback((a: AssetItem) => {
+    if (a.status !== "done") return false;
+    if (a.isVideo) return Boolean(a.keyframeUrl && a.keyframeUrl.startsWith("/api/files/"));
+    return Boolean(a.thumbnailUrl && a.thumbnailUrl.startsWith("/api/files/"));
+  }, []);
 
   const runStoryboardFilm = useCallback(async () => {
     if (!videoModelTarget || !scriptId || isFilmGenerating || !filmPlan || (filmNeedsCapAck && !filmCapAck)) return;
-    setIsFilmGenerating(true);
     setFilmNotice(null);
-    try {
-      const res = await fetch(`/api/project/${id}/storyboard-film`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scriptId,
-          ...filmVideoRequest(videoModelTarget, videoParams),
-          apiKey: videoModelTarget.apiKey,
-          confirmedPreviewKey: filmPlan.previewKey,
-          spendCapCny,
-          acknowledgeOverCap: filmCapAck,
-          characterSheetUrl: presenterSheet,
-        }),
-      });
-      const data = await res.json();
-      if (res.status === 409 && data.code === "FILM_PREVIEW_CHANGED") {
-        setFilmPlan(data.preview);
-        setFilmCapAck(false);
+    const allHaveKeyframes = assets.length >= 2 && assets.every(hasUsableKeyframe);
+    if (!allHaveKeyframes) {
+      if (!modelTarget || assets.length > 9) {
+        setFilmNotice({
+          text:
+            locale === "zh"
+              ? "请先为所有分镜生成关键帧图片后再生成连贯整片"
+              : "Generate keyframe images for every shot before running the continuous film.",
+        });
+        return;
       }
-      if (!res.ok) throw new Error(data.error || t("filmFailed"));
-      setFilmPlan(null);
-      setFilmNotice({ text: t("filmDone"), url: data.url });
-    } catch (e) {
-      setFilmNotice({ text: e instanceof Error ? e.message : t("filmFailed") });
-    } finally {
-      setIsFilmGenerating(false);
+      const startedAt = Date.now();
+      setFilmNowMs(startedAt);
+      setFilmProgress({
+        stage: "grid",
+        segmentIndex: 1,
+        segmentCount: 1,
+        segmentDuration: Math.round(assets.reduce((sum, a) => sum + (a.duration || 4), 0)),
+        startedAt,
+      });
+      const ok = await runStoryboardGrid();
+      if (!ok) {
+        setFilmProgress(null);
+        return;
+      }
     }
-  }, [id, scriptId, videoModelTarget, videoParams, isFilmGenerating, presenterSheet, spendCapCny, filmPlan, filmNeedsCapAck, filmCapAck, t]);
+    try {
+      await startBackgroundStoryboardFilm({
+        confirmedPreviewKey: filmPlan.previewKey,
+        acknowledgeOverCap: filmCapAck,
+      });
+    } catch (e) {
+      setIsFilmGenerating(false);
+      setFilmProgress(null);
+      setFilmNotice({ text: e instanceof Error ? e.message : t("filmFailed") });
+    }
+  }, [videoModelTarget, modelTarget, scriptId, assets, hasUsableKeyframe, isFilmGenerating, filmPlan, filmNeedsCapAck, filmCapAck, runStoryboardGrid, startBackgroundStoryboardFilm, locale, t]);
+
+  // Drama-grade one-click pipeline: when a spend cap is enabled, always run free dryRun first so
+  // the user confirms BEFORE spending on either the 3x3 grid or the film pass.
+  const runDramaOneClickFilm = useCallback(async () => {
+    if (!videoModelTarget || !scriptId || busy) return;
+    const caps = getVideoModelCapabilities(videoModelTarget.model, videoModelTarget.supportsAudio, videoModelTarget.provider);
+    if (caps.referenceImages === false) {
+      setFilmNotice({
+        text:
+          locale === "zh"
+            ? `当前模型 ${videoModelTarget.model} 不支持多图参考整片，请先切换为 Seedance 2.0/2.5、Wan 3.0 或 MiniMax-H3`
+            : `Model ${videoModelTarget.model} does not support multi-image film generation. Switch to Seedance 2.0/2.5, Wan 3.0, or MiniMax-H3.`,
+      });
+      return;
+    }
+    if (spendCapCny > 0) {
+      await previewStoryboardFilm();
+      return;
+    }
+    setFilmNotice(null);
+    setFilmPlan(null);
+    const allHaveKeyframes = assets.length >= 2 && assets.every(hasUsableKeyframe);
+    if (!allHaveKeyframes) {
+      if (!modelTarget) {
+        setFilmNotice({ text: t("errorNoImageModel") });
+        return;
+      }
+      if (assets.length <= 9) {
+        const startedAt = Date.now();
+        setFilmNowMs(startedAt);
+        setFilmProgress({
+          stage: "grid",
+          segmentIndex: 1,
+          segmentCount: 1,
+          segmentDuration: Math.round(assets.reduce((sum, a) => sum + (a.duration || 4), 0)),
+          startedAt,
+        });
+        const ok = await runStoryboardGrid();
+        if (!ok) {
+          setFilmProgress(null);
+          return;
+        }
+      } else {
+        setFilmNotice({
+          text:
+            locale === "zh"
+              ? "超过 9 个分镜请先点击右上角「一键生成全部」补齐分镜图，再点一键出连贯整片"
+              : "For >9 shots, generate keyframes first, then launch the continuous film pass.",
+        });
+        return;
+      }
+    }
+    try {
+      await startBackgroundStoryboardFilm();
+    } catch (e) {
+      setIsFilmGenerating(false);
+      setFilmProgress(null);
+      setFilmNotice({ text: e instanceof Error ? e.message : t("filmFailed") });
+    }
+  }, [videoModelTarget, modelTarget, scriptId, busy, spendCapCny, assets, hasUsableKeyframe, previewStoryboardFilm, runStoryboardGrid, startBackgroundStoryboardFilm, locale, t]);
 
   // Generate all shots concurrently (4 parallel for static keyframes, 3 parallel for motion in pin/off
   // mode, sequential only when tail-frame continuity needs the previous shot's real tail frame).
@@ -1230,6 +1783,7 @@ export default function AssetsPage() {
     if (pending.length === 0) return;
     batchStopRef.current = false;
     setBatchStopping(false);
+    setBatchKind("generateAll");
     setIsBatchGenerating(true);
     setBatchProgress({ phase: "image", done: 0, total: pending.length });
     const runPool = async <T,>(items: T[], concurrency: number, worker: (item: T) => Promise<void>) => {
@@ -1267,18 +1821,26 @@ export default function AssetsPage() {
         if (motionTargets.length > 0) {
           let motionDone = 0;
           setBatchProgress({ phase: "motion", done: 0, total: motionTargets.length });
-          const concurrency = chainMode === "tail" ? 1 : 3;
+          const concurrency = chainMode === "tail" ? 1 : 6;
           await runPool(motionTargets, concurrency, async ({ row, index }) => {
             if (!autoMotionRef.current) return;
             const tailFrame =
               chainMode === "tail" && index > 0
-                ? assets[index - 1].lastFrameUrl ?? lastFrameByShot.current.get(assets[index - 1].shotId)
+                ? lastFrameByShot.current.get(assets[index - 1].shotId) ?? assets[index - 1].lastFrameUrl
                 : undefined;
-            const firstFrame = tailFrame ?? staticFrameOf(row);
+            const ownFrame = staticFrameOf(row);
+            const firstFrame = tailFrame ?? ownFrame;
             if (!firstFrame) return;
             const next = assets[index + 1];
+            const nextFrame = next
+              ? (staticFrameOf(next) ?? (next.isVideo ? next.keyframeUrl : undefined))
+              : undefined;
             const lastFrame =
-              chainMode === "pin" && next && chainByDefault(row.type) ? staticFrameOf(next) : undefined;
+              chainMode === "pin" && next && chainByDefault(row.type, contentType)
+                ? nextFrame
+                : chainMode === "tail" && tailFrame && ownFrame && ownFrame !== tailFrame
+                  ? ownFrame
+                  : undefined;
             await generateMotion(row.shotId, firstFrame, lastFrame ?? null);
             motionDone += 1;
             setBatchProgress({ phase: "motion", done: motionDone, total: motionTargets.length });
@@ -1290,11 +1852,12 @@ export default function AssetsPage() {
       batchStopRef.current = false;
       setBatchStopping(false);
       setBatchProgress(null);
+      setBatchKind(null);
       setIsBatchGenerating(false);
     }
-  }, [assets, generateOne, generateMotion, videoModelTarget, chainMode]);
+  }, [assets, generateOne, generateMotion, videoModelTarget, chainMode, contentType]);
 
-  // Convert all remaining static image shots to motion videos concurrently (3 at a time, or 1 in tail-chain mode).
+  // Convert all remaining static image shots to motion videos concurrently (up to 6 at a time, or 1 in tail-chain mode).
   const convertAllToMotion = useCallback(async () => {
     if (!videoModelTarget || globalBusy) return;
     const targets = assets
@@ -1304,11 +1867,12 @@ export default function AssetsPage() {
 
     batchStopRef.current = false;
     setBatchStopping(false);
+    setBatchKind("motionAll");
     setIsBatchGenerating(true);
     setBatchProgress({ phase: "motion", done: 0, total: targets.length });
     let cursor = 0;
     let done = 0;
-    const concurrency = chainMode === "tail" ? 1 : 3;
+    const concurrency = chainMode === "tail" ? 1 : 6;
     try {
       const runners = Array.from({ length: Math.min(concurrency, targets.length) }, async () => {
         while (true) {
@@ -1318,14 +1882,19 @@ export default function AssetsPage() {
           const { row, index } = targets[i];
           const tailFrame =
             chainMode === "tail" && index > 0
-              ? assets[index - 1].lastFrameUrl ?? lastFrameByShot.current.get(assets[index - 1].shotId)
+              ? lastFrameByShot.current.get(assets[index - 1].shotId) ?? assets[index - 1].lastFrameUrl
               : undefined;
-          const firstFrame = tailFrame ?? row.thumbnailUrl;
+          const ownFrame = row.thumbnailUrl;
+          const firstFrame = tailFrame ?? ownFrame;
           if (firstFrame) {
             const next = assets[index + 1];
-            const nextFrame = next && next.status === "done" && !next.isVideo ? next.thumbnailUrl : undefined;
+            const nextFrame = next ? nextChainKeyframe(assets, row.shotId) : undefined;
             const lastFrame =
-              chainMode === "pin" && next && chainByDefault(row.type) ? nextFrame : undefined;
+              chainMode === "pin" && next && chainByDefault(row.type, contentType)
+                ? nextFrame
+                : chainMode === "tail" && tailFrame && ownFrame && ownFrame !== tailFrame
+                  ? ownFrame
+                  : undefined;
             await generateMotion(row.shotId, firstFrame, lastFrame ?? null);
           }
           done += 1;
@@ -1338,9 +1907,69 @@ export default function AssetsPage() {
       batchStopRef.current = false;
       setBatchStopping(false);
       setBatchProgress(null);
+      setBatchKind(null);
       setIsBatchGenerating(false);
     }
-  }, [assets, videoModelTarget, globalBusy, motionShots, chainMode, generateMotion]);
+  }, [assets, videoModelTarget, globalBusy, motionShots, chainMode, contentType, generateMotion]);
+
+  const dramaFilmSummary = useMemo(() => {
+    const shown =
+      !isReference &&
+      !loading &&
+      !loadError &&
+      assets.length >= 2 &&
+      assets.length <= FILM_MAX_SHOTS &&
+      Boolean(videoModelTarget);
+    if (!shown || !videoModelTarget) {
+      return {
+        shown: false,
+        totalSec: 0,
+        plannedScenes: [] as ReturnType<typeof planFilmSegments>,
+        supportsMultiRefFilm: false,
+        withinDurationCap: false,
+        allKeyframesReady: false,
+        canOneClick: false,
+      };
+    }
+    const totalSec = Math.round(
+      assets.reduce((sum, a) => sum + (Number.isFinite(a.duration) && a.duration > 0 ? a.duration : 4), 0),
+    );
+    const modelCeiling = videoModelSpec.durations.length > 0 ? Math.max(...videoModelSpec.durations) : 15;
+    const isSeedance = /^doubao-seedance/i.test(videoModelTarget.model);
+    const plannedScenes = planFilmSegments(
+      assets.map((a) => ({
+        shotId: a.shotId,
+        type: a.type,
+        duration: a.duration,
+        description: a.description,
+        camera: a.camera ?? "",
+        visualSource: a.visualSource,
+        transition: "ai_start_end" as const,
+        voiceover: a.voiceover ?? "",
+      })),
+      Math.min(30, modelCeiling),
+      isSeedance ? undefined : videoModelSpec.durations,
+    );
+    const modelCaps = getVideoModelCapabilities(
+      videoModelTarget.model,
+      videoModelTarget.supportsAudio,
+      videoModelTarget.provider,
+    );
+    const supportsMultiRefFilm = modelCaps.referenceImages !== false;
+    const withinDurationCap = totalSec <= FILM_SEGMENTED_MAX_SECONDS;
+    const allKeyframesReady = assets.every(hasUsableKeyframe);
+    const canOneClick =
+      supportsMultiRefFilm && withinDurationCap && (allKeyframesReady || (Boolean(modelTarget) && assets.length <= 9));
+    return {
+      shown: true,
+      totalSec,
+      plannedScenes,
+      supportsMultiRefFilm,
+      withinDurationCap,
+      allKeyframesReady,
+      canOneClick,
+    };
+  }, [isReference, loading, loadError, assets, videoModelTarget, videoModelSpec.durations, hasUsableKeyframe, modelTarget]);
 
   return (
     <div className="min-h-screen grid-bg">
@@ -1406,67 +2035,23 @@ export default function AssetsPage() {
                 )}
               </Button>
             )}
-            {/* Grid & film stay VISIBLE when their prerequisites are unmet (disabled with the
-                reason in the tooltip) — hiding them made the features undiscoverable. */}
-            {(() => {
-              const shotsOk = assets.length >= 2 && assets.length <= 9;
-              const gridReady = Boolean(modelTarget) && shotsOk;
-              const gridReason = !modelTarget ? t("gridNeedModel") : !shotsOk ? t("gridNeedShots") : t("gridTip");
-              const allShotsDone = shotsOk && assets.every((a) => a.status === "done");
-              const filmReady = Boolean(videoModelTarget) && allShotsDone;
-              const filmReason = !videoModelTarget ? t("filmNeedModel") : !allShotsDone ? t("filmNeedReady") : t("filmTip");
-              return (
-                <>
-                  {uiMode === "pro" && (
-                    <>
-                      <Button
-                        onClick={runStoryboardGrid}
-                        disabled={!gridReady || busy}
-                        variant="outline"
-                        className="text-xs"
-                        title={gridReason}
-                      >
-                        {isGridGenerating ? (
-                          <>
-                            <LuLoaderCircle className="animate-spin mr-1.5 h-3.5 w-3.5" />
-                            {t("gridRunning")}
-                          </>
-                        ) : (
-                          <>{t("gridButton")}</>
-                        )}
-                      </Button>
-                      <Button
-                        onClick={previewStoryboardFilm}
-                        disabled={!filmReady || busy}
-                        variant="outline"
-                        className="text-xs border-primary/50 text-primary hover:bg-primary/10 disabled:border-border/60 disabled:text-muted-foreground"
-                        title={filmReason}
-                      >
-                        {isFilmGenerating ? (
-                          <>
-                            <LuLoaderCircle className="animate-spin mr-1.5 h-3.5 w-3.5" />
-                            {t("filmRunning")}
-                          </>
-                        ) : (
-                          <>{t("filmButton")}</>
-                        )}
-                      </Button>
-                    </>
-                  )}
-                </>
-              );
-            })()}
-            {videoModelTarget && !loading && !loadError && (staticImageShots.length > 0 || (isBatchGenerating && batchProgress?.phase === "motion")) && (
+            {/* Consolidated: drama-grade 3x3 grid + continuous film is the single primary CTA below;
+                only show legacy batch per-shot buttons as fallback (or in pro mode when static shots remain). */}
+            {videoModelTarget && !loading && !loadError && (!dramaFilmSummary.canOneClick || uiMode === "pro") && (staticImageShots.length > 0 || (isBatchGenerating && batchKind === "motionAll")) && (
               <div className="inline-flex items-center gap-1.5">
                 <Button
                   type="button"
-                  variant="outline"
+                  variant={isBatchGenerating && batchKind === "motionAll" ? "default" : "outline"}
                   onClick={convertAllToMotion}
                   disabled={globalBusy || staticImageShots.length === 0}
-                  className="text-xs"
-                  title={locale === "zh" ? "并发将所有静态图分镜转为动态视频（最多 3 路同时运行）" : "Convert all static image shots to motion videos concurrently"}
+                  className={isBatchGenerating && batchKind === "motionAll" ? "brand-gradient text-white text-xs" : "text-xs"}
+                  title={
+                    chainMode === "tail"
+                      ? (locale === "zh" ? "尾帧续拍需等上一镜出片抽尾帧，因此逐镜串行生成；如需并发请切到「首尾帧衔接」" : "Tail continuation runs sequentially; switch to Start-End Chain for concurrency")
+                      : (locale === "zh" ? "并发将所有静态图分镜转为动态视频（最多 6 路同时运行）" : "Convert all static image shots to motion videos concurrently (up to 6 at once)")
+                  }
                 >
-                  {isBatchGenerating && batchProgress?.phase === "motion" ? (
+                  {isBatchGenerating && batchKind === "motionAll" && batchProgress ? (
                     <>
                       <LuLoaderCircle className="animate-spin mr-1.5 h-3.5 w-3.5" />
                       {locale === "zh" ? `转动态 ${batchProgress.done}/${batchProgress.total}` : `Motion ${batchProgress.done}/${batchProgress.total}`}
@@ -1474,11 +2059,11 @@ export default function AssetsPage() {
                   ) : (
                     <>
                       <LuPlay className="w-3.5 h-3.5 mr-1" />
-                      {locale === "zh" ? `一键全部转动态 (${staticImageShots.length})` : `Animate all (${staticImageShots.length})`}
+                      {locale === "zh" ? `逐镜转动态 (${staticImageShots.length})` : `Animate shots (${staticImageShots.length})`}
                     </>
                   )}
                 </Button>
-                {isBatchGenerating && batchProgress?.phase === "motion" && canCompose && (
+                {isBatchGenerating && batchKind === "motionAll" && (
                   <Button
                     type="button"
                     size="sm"
@@ -1495,7 +2080,7 @@ export default function AssetsPage() {
                 )}
               </div>
             )}
-            {composeLink ?? (!loading && !loadError && (!canCompose || isBatchGenerating) && (
+            {composeLink ?? (!loading && !loadError && (!dramaFilmSummary.canOneClick || (isBatchGenerating && batchKind === "generateAll")) && (!canCompose || (isBatchGenerating && batchKind === "generateAll")) && (
               <div className="inline-flex items-center gap-1.5">
                 <Button
                   onClick={generateAll}
@@ -1606,6 +2191,30 @@ export default function AssetsPage() {
                     {videoModelSpec.resolutions.map((res) => (
                       <option key={res} value={res}>{formatResolutionLabel(res)}</option>
                     ))}
+                  </select>
+                </label>
+              )}
+              {videoChoices.length > 0 && (!dramaFilmSummary.canOneClick || uiMode === "pro") && (
+                <label
+                  className="flex items-center gap-2"
+                  title={
+                    locale === "zh"
+                      ? "控制单镜逐条转视频时的衔接方式（连贯整片会自动按场次尾帧接力）"
+                      : "Controls per-shot video chaining (continuous film auto-chains scenes)"
+                  }
+                >
+                  <span className="shrink-0 font-medium text-muted-foreground">
+                    {locale === "zh" ? "单镜衔接" : "Per-shot chain"}
+                  </span>
+                  <select
+                    value={chainMode}
+                    disabled={busy}
+                    onChange={(e) => setChainMode(e.target.value as "pin" | "tail" | "off")}
+                    className="h-9 rounded-full border border-border/60 bg-card px-3 text-xs text-foreground shadow-sm transition-colors hover:border-foreground/25 focus:border-primary"
+                  >
+                    <option value="pin">{locale === "zh" ? "首尾帧衔接（推荐·并发快）" : "Start-End Chain (Fast · Parallel)"}</option>
+                    <option value="tail">{locale === "zh" ? "尾帧续拍（逐镜串行·较慢）" : "Tail Continuation (Sequential)"}</option>
+                    <option value="off">{locale === "zh" ? "独立分镜（并发快）" : "Independent (Parallel)"}</option>
                   </select>
                 </label>
               )}
@@ -1776,28 +2385,6 @@ export default function AssetsPage() {
               ))}
             </div>
           )}
-          {videoModelTarget && modelSupportsLastFrame(videoModelTarget.model) && (
-            <div
-              className="flex items-center max-w-full flex-wrap gap-0.5 rounded-2xl border border-border/60 bg-card shadow-sm focus-within:ring-2 focus-within:ring-ring/50 pl-3 pr-1 py-1"
-              title={t("chainModeTip")}
-            >
-              <span className="text-xs font-medium text-muted-foreground mr-1">{t("chainMode")}</span>
-              {(["pin", "tail", "off"] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => setChainMode(v)}
-                  className={`rounded-full px-2 h-6 text-xs font-medium transition-colors ${
-                    chainMode === v
-                      ? "bg-foreground text-background shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {t(`chainMode_${v}`)}
-                </button>
-              ))}
-            </div>
-          )}
           {videoModelTarget && (
             <button
               type="button"
@@ -1845,6 +2432,353 @@ export default function AssetsPage() {
           />
         )}
 
+        {/* Drama-grade continuous film hero banner: single primary workflow for both
+            text-topic and product-image projects — locks visual consistency via 3x3 grid +
+            product/character anchors, generates whole 15-30s scenes natively, and burns crisp subtitles */}
+        {dramaFilmSummary.shown && videoModelTarget && (() => {
+          const { totalSec, plannedScenes, supportsMultiRefFilm, withinDurationCap, allKeyframesReady, canOneClick } = dramaFilmSummary;
+          const elapsedSec = filmProgress ? Math.max(1, Math.floor((filmNowMs - filmProgress.startedAt) / 1000)) : 0;
+          const displayPct = filmProgress
+            ? filmProgress.stage === "grid"
+              ? Math.min(22, 6 + Math.round(elapsedSec * 1.1))
+              : filmProgress.stage === "stitching"
+                ? 96
+                : filmProgress.stage === "extracting_tail"
+                  ? Math.min(92, Math.round((filmProgress.segmentIndex / Math.max(1, filmProgress.segmentCount)) * 90))
+                  : (() => {
+                      const base = ((filmProgress.segmentIndex - 1) / Math.max(1, filmProgress.segmentCount)) * 88;
+                      const segShare = 88 / Math.max(1, filmProgress.segmentCount);
+                      const segPct =
+                        typeof filmProgress.apiProgress === "number"
+                          ? filmProgress.apiProgress
+                          : Math.min(90, Math.round((1 - Math.exp(-elapsedSec / 55)) * 92));
+                      return Math.min(95, Math.max(8, Math.round(base + (segPct / 100) * segShare)));
+                    })()
+            : 0;
+          const stageLabel = filmProgress
+            ? filmProgress.stage === "grid"
+              ? (locale === "zh" ? "第 1 步 · 正在生成九宫格统一分镜图，锁定人物/场景/光影/商品…" : "Step 1 · Generating unified 3x3 storyboard grid…")
+              : filmProgress.stage === "extracting_tail"
+                ? (locale === "zh" ? `第 ${filmProgress.segmentIndex}/${filmProgress.segmentCount} 场已完成 · 正在提取真实尾帧衔接下一场…` : `Scene ${filmProgress.segmentIndex}/${filmProgress.segmentCount} done · extracting tail frame…`)
+                : filmProgress.stage === "stitching"
+                  ? (filmBurnSubtitles
+                      ? (locale === "zh" ? "正在烧录同步中文字幕并无缝封装整片…" : "Burning synced subtitles and finalizing continuous film…")
+                      : (locale === "zh" ? "正在无缝封装连贯整片成片…" : "Finalizing continuous film…"))
+                  : filmProgress.segmentCount > 1
+                    ? (locale === "zh" ? `正在生成第 ${filmProgress.segmentIndex}/${filmProgress.segmentCount} 场连贯视频（${filmProgress.segmentDuration}s）· ${videoModelTarget.model}` : `Generating scene ${filmProgress.segmentIndex}/${filmProgress.segmentCount} (${filmProgress.segmentDuration}s)…`)
+                    : (locale === "zh" ? `正在一次直出整条连贯视频（${filmProgress.segmentDuration}s）· ${videoModelTarget.model}` : `Generating full continuous film (${filmProgress.segmentDuration}s)…`)
+            : "";
+          return (
+            <div className="mb-5 rounded-2xl border border-[var(--studio-accent)]/35 bg-gradient-to-br from-[var(--studio-accent)]/[0.07] via-card to-card p-4 sm:p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center rounded-full bg-[var(--studio-accent)]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--studio-accent)]">
+                      {locale === "zh" ? "短剧级连贯模式 · 推荐" : "Drama Continuity · Recommended"}
+                    </span>
+                    <h3 className="text-sm font-semibold text-foreground">
+                      {locale === "zh" ? "一次锁定统一画风，按场次原生直出连贯整片" : "Lock look once, generate continuous scenes natively"}
+                    </h3>
+                  </div>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    {!supportsMultiRefFilm
+                      ? (locale === "zh"
+                          ? `当前所选模型 ${videoModelTarget.model} 不支持多图参考整片，请在上方切换到 Seedance 2.0/2.5、Wan 3.0 或 MiniMax-H3。`
+                          : `Selected model ${videoModelTarget.model} does not support multi-image film generation; switch to Seedance 2.0/2.5, Wan 3.0, or MiniMax-H3.`)
+                      : !withinDurationCap
+                        ? (locale === "zh"
+                            ? `当前脚本总时长 ${totalSec}s（超过 60s 整片上限），请缩短单镜时长或使用下方逐镜首尾帧生成。`
+                            : `Script is ${totalSec}s (over 60s film cap). Shorten shots or use per-shot chaining below.`)
+                        : plannedScenes.length <= 1
+                          ? (locale === "zh"
+                              ? `${assets.length} 个分镜 · 约 ${totalSec}s · ${allKeyframesReady ? "分镜图已就绪" : "自动先出九宫格统一分镜"} → 单次调用 ${videoModelTarget.model} 原生直出整片（0 拼接缝${filmBurnSubtitles ? " · 自动烧录同步字幕" : ""}）`
+                              : `${assets.length} shots · ~${totalSec}s · single native pass via ${videoModelTarget.model} (zero splice seams${filmBurnSubtitles ? " · auto subtitles" : ""})`)
+                          : (locale === "zh"
+                              ? `${assets.length} 个分镜 · 约 ${totalSec}s · ${allKeyframesReady ? "分镜图已就绪" : "自动先出九宫格统一分镜"} → 按 ${plannedScenes.length} 个连续场次（${plannedScenes.map((s) => `${s.duration}s`).join(" + ")}）真实尾帧接力直出${filmBurnSubtitles ? "并自动烧录同步字幕" : ""}`
+                              : `${assets.length} shots · ~${totalSec}s · ${plannedScenes.length} tail-chained scenes (${plannedScenes.map((s) => `${s.duration}s`).join(" + ")})${filmBurnSubtitles ? " with synced subtitles" : ""}`)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setFilmBurnSubtitles((v) => !v)}
+                    title={locale === "zh" ? "成片完成后自动用高清中文字体按分镜时间烧录字幕（画面更清晰无 AI 乱码）" : "Automatically burn crisp timed subtitles after video generation"}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
+                      filmBurnSubtitles
+                        ? "border-[var(--studio-accent)]/40 bg-[var(--studio-accent)]/10 text-foreground"
+                        : "border-border/60 bg-background text-muted-foreground"
+                    }`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${filmBurnSubtitles ? "bg-[var(--studio-accent)]" : "bg-muted-foreground/40"}`} />
+                    {locale === "zh" ? `自动字幕·${filmBurnSubtitles ? "开" : "关"}` : `Subtitles: ${filmBurnSubtitles ? "On" : "Off"}`}
+                  </button>
+                  {assets.length <= 9 && modelTarget && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void runStoryboardGrid()}
+                      className="text-xs"
+                    >
+                      {isGridGenerating && filmProgress?.stage !== "grid" ? (
+                        <>
+                          <LuLoaderCircle className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                          {t("gridRunning")}
+                        </>
+                      ) : (
+                        <>{allKeyframesReady ? (locale === "zh" ? "重做九宫格分镜" : "Redo 3x3 grid") : (locale === "zh" ? "先出九宫格定妆分镜" : "Generate 3x3 grid first")}</>
+                      )}
+                    </Button>
+                  )}
+                  {supportsMultiRefFilm && withinDurationCap && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void previewStoryboardFilm()}
+                      className="text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      {isFilmPreviewing ? (
+                        <>
+                          <LuLoaderCircle className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                          {locale === "zh" ? "计算中…" : "Checking…"}
+                        </>
+                      ) : (
+                        <>{locale === "zh" ? "预览场次方案" : "Preview plan"}</>
+                      )}
+                    </Button>
+                  )}
+                  {filmNotice?.url && !filmProgress ? (
+                    <Link
+                      className={buttonVariants({ size: "sm", className: "brand-gradient text-white text-xs shadow-sm" })}
+                      href={`/project/${id}/video?scriptId=${encodeURIComponent(scriptId)}`}
+                    >
+                      <LuScissors className="mr-1.5 h-3.5 w-3.5" />
+                      {locale === "zh" ? "下一步：后期包装" : "Next: Edit & package"}
+                      <LuArrowRight className="ml-1 h-3.5 w-3.5" />
+                    </Link>
+                  ) : !filmProgress && filmJobMeta?.resumable ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={busy || !videoModelTarget?.apiKey}
+                      onClick={() => void resumePersistedFilmJob()}
+                      className="brand-gradient text-white text-xs shadow-sm"
+                    >
+                      <LuPlay className="mr-1.5 h-3.5 w-3.5" />
+                      {locale === "zh" ? "继续断点任务" : "Resume checkpoint"}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={busy || !canOneClick}
+                      onClick={() => void runDramaOneClickFilm()}
+                      className="brand-gradient text-white text-xs shadow-sm"
+                    >
+                      {isFilmGenerating || (isGridGenerating && filmProgress?.stage === "grid") ? (
+                        <>
+                          <LuLoaderCircle className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                          {locale === "zh" ? `连贯出片中 ${displayPct}%` : `Generating ${displayPct}%`}
+                        </>
+                      ) : (
+                        <>
+                          <LuZap className="mr-1.5 h-3.5 w-3.5" />
+                          {allKeyframesReady
+                            ? (locale === "zh" ? "一键直出连贯整片" : "Generate continuous film")
+                            : (locale === "zh" ? "一键连贯出片（九宫格+整片）" : "One-click continuous film")}
+                        </>
+                      )}
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {filmProgress && (
+                <div className="mt-3.5 rounded-xl border border-[var(--studio-accent)]/25 bg-card/85 px-3.5 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="flex items-center gap-1.5 font-medium text-foreground">
+                      <LuLoaderCircle className="h-3.5 w-3.5 animate-spin text-[var(--studio-accent)] shrink-0" />
+                      {stageLabel}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="tabular-nums text-muted-foreground">
+                        {displayPct}% · {elapsedSec}s
+                      </span>
+                      {filmProgress.stage !== "grid" && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={filmStopping}
+                          onClick={() => void stopStoryboardFilm(false)}
+                          className="h-6 px-2.5 text-[11px] text-destructive hover:text-destructive"
+                        >
+                          <LuSquare className="mr-1 h-2.5 w-2.5" />
+                          {filmStopping
+                            ? (locale === "zh" ? "停止中…" : "Stopping…")
+                            : (locale === "zh" ? "停止生成" : "Stop")}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-secondary">
+                    <div
+                      className="h-full rounded-full brand-gradient transition-[width] duration-500 ease-out"
+                      style={{ width: `${displayPct}%` }}
+                    />
+                  </div>
+                  {filmProgress.stage !== "grid" && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span>
+                        {filmPollLost
+                          ? (locale === "zh"
+                              ? "暂时无法同步后台进度（正在自动重连，云端任务未中断）"
+                              : "Temporarily lost connection to background job (reconnecting automatically)")
+                          : (locale === "zh"
+                              ? "后台自动持久化运行：切换页面或稍后重开软件都会自动同步进度并续接已提交场次，不会重复扣费。"
+                              : "Running persistently in the background: switching pages or reopening the app reconnects without double-billing.")}
+                      </span>
+                      {filmPollLost && (
+                        <button
+                          type="button"
+                          onClick={() => setFilmPollNonce((n) => n + 1)}
+                          className="font-medium text-[var(--studio-accent)] underline underline-offset-2"
+                        >
+                          {locale === "zh" ? "立即重连" : "Reconnect now"}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!filmProgress && filmJobMeta && filmJobMeta.resumable && (
+                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/[0.06] px-3.5 py-3 text-xs">
+                  <div className="space-y-0.5">
+                    <p className="font-medium text-foreground">
+                      {filmJobMeta.status === "cancelled"
+                        ? (locale === "zh"
+                            ? `已停止连贯整片生成（云端已提交 ${filmJobMeta.activeTaskIds.length} 场 · 已下载 ${filmJobMeta.completedSegments}/${filmJobMeta.segmentCount} 场）`
+                            : `Generation stopped (${filmJobMeta.activeTaskIds.length} submitted · ${filmJobMeta.completedSegments}/${filmJobMeta.segmentCount} downloaded)`)
+                        : (locale === "zh"
+                            ? `检测到未完成的连贯整片任务（已完成 ${filmJobMeta.completedSegments}/${filmJobMeta.segmentCount} 场）`
+                            : `Unfinished continuous film detected (${filmJobMeta.completedSegments}/${filmJobMeta.segmentCount} scenes done)`)}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {locale === "zh"
+                        ? "已提交到云端的场次保存在断点中，随时可点「继续取回」接着完成，绝不重复扣费；不再需要可点「忽略」。"
+                        : "Already-submitted cloud scenes are saved in the checkpoint. Resume anytime without double-billing, or click Dismiss."}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={busy || !videoModelTarget?.apiKey}
+                      onClick={() => void resumePersistedFilmJob()}
+                      className="brand-gradient text-white text-xs"
+                    >
+                      {locale === "zh" ? "从断点继续取回" : "Resume from checkpoint"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={filmStopping}
+                      onClick={() => void stopStoryboardFilm(true)}
+                      className="text-xs text-muted-foreground"
+                    >
+                      {locale === "zh" ? "忽略" : "Dismiss"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {filmNotice?.url && !filmProgress && (
+                <div className="mt-4 flex flex-col lg:flex-row items-stretch gap-5 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.04] p-4">
+                  <div className="relative w-full sm:w-[360px] lg:w-[400px] h-[360px] sm:h-[440px] shrink-0 overflow-hidden rounded-xl bg-[#101012] shadow-md ring-1 ring-black/15">
+                    <video
+                      ref={filmVideoRef}
+                      src={filmNotice.url}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="h-full w-full bg-black object-contain"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setFilmLightboxOpen(true)}
+                      title={locale === "zh" ? "大图 / 全屏观看" : "Expand / fullscreen"}
+                      className="absolute right-2.5 top-2.5 inline-flex h-8 items-center gap-1 rounded-lg bg-black/65 px-2.5 text-xs font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/85"
+                    >
+                      <LuMaximize2 className="h-3.5 w-3.5" />
+                      {locale === "zh" ? "放大" : "Expand"}
+                    </button>
+                  </div>
+                  <div className="flex flex-1 flex-col justify-between gap-4 py-1 text-xs">
+                    <div className="space-y-2.5">
+                      <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-300">✓ {filmNotice.text}</p>
+                      {filmNotice.warning && (
+                        <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+                          {filmNotice.warning}
+                        </p>
+                      )}
+                      <p className="text-muted-foreground leading-relaxed">
+                        {locale === "zh"
+                          ? "整片已自动保存到成片库。推荐点击右上角「下一步：后期包装」添加配乐、商品卡或片尾 CTA，也可以直接导出原片或全屏预览。"
+                          : "Saved to compositions. Use Next: Edit & package to add BGM, product cards, or CTA, or export the original film directly."}
+                      </p>
+                      <div className="flex flex-wrap gap-2.5 pt-2">
+                        <Link
+                          className={buttonVariants({ size: "sm", variant: "outline", className: "text-xs" })}
+                          href={
+                            filmNotice.compositionId
+                              ? `/project/${id}/export?compositionId=${encodeURIComponent(filmNotice.compositionId)}`
+                              : `/project/${id}/export`
+                          }
+                        >
+                          {locale === "zh" ? "直接导出原片" : "Export original"}
+                          <LuArrowRight className="ml-1 h-3.5 w-3.5" />
+                        </Link>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setFilmLightboxOpen(true)}
+                          className="text-xs"
+                        >
+                          <LuMaximize2 className="mr-1.5 h-3.5 w-3.5" />
+                          {locale === "zh" ? "全屏观看" : "Fullscreen"}
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-500/20 pt-3">
+                      <span className="text-[11px] text-muted-foreground">
+                        {locale === "zh" ? "对当前版本不满意？可保留分镜图直接重做一条。" : "Not happy with this take? Regenerate from the same storyboard."}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void runDramaOneClickFilm()}
+                        className="text-xs"
+                      >
+                        <LuZap className="mr-1 h-3.5 w-3.5" />
+                        {locale === "zh" ? "重做一条整片" : "Regenerate film"}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {/* storyboard-grid outcome line (success count or error) */}
         {gridNotice && (
           <div className="mb-4 rounded-lg border border-border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
@@ -1860,8 +2794,8 @@ export default function AssetsPage() {
             {filmPlan.segmentCount && filmPlan.segmentCount > 1 && (
               <p className="mt-1 text-foreground">
                 {locale === "zh"
-                  ? `将自动分 ${filmPlan.segmentCount} 段生成（${(filmPlan.segmentDurations ?? []).map((s) => `${s}s`).join(" + ")}）并无缝拼接，单段 ≤ ${filmPlan.modelMaxSeconds} 秒。`
-                  : `Will auto-generate in ${filmPlan.segmentCount} segments (${(filmPlan.segmentDurations ?? []).map((s) => `${s}s`).join(" + ")}) and stitch seamlessly (≤ ${filmPlan.modelMaxSeconds}s each).`}
+                  ? `将自动分 ${filmPlan.segmentCount} 场生成（${(filmPlan.segmentDurations ?? []).map((s) => `${s}s`).join(" + ")}）并尾帧接力无缝拼接，单场 ≤ ${filmPlan.modelMaxSeconds} 秒。`
+                  : `Will auto-generate in ${filmPlan.segmentCount} scenes (${(filmPlan.segmentDurations ?? []).map((s) => `${s}s`).join(" + ")}) and stitch seamlessly (≤ ${filmPlan.modelMaxSeconds}s each).`}
               </p>
             )}
             {filmPlan.swappedFrom && (
@@ -1890,12 +2824,9 @@ export default function AssetsPage() {
             </div>
           </div>
         )}
-        {filmNotice && (
+        {filmNotice && !filmNotice.url && (
           <div className="mb-4 rounded-lg border border-border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
             <div>{filmNotice.text}</div>
-            {filmNotice.url && (
-              <video src={filmNotice.url} controls className="mt-2 max-h-64 rounded-md" />
-            )}
           </div>
         )}
 
@@ -1939,20 +2870,32 @@ export default function AssetsPage() {
           }}>{locale === "zh" ? "将素材用于选中分镜" : "Use take for this shot"}</button>
           {reuseError && <p role="alert">{reuseError}</p>}
         </details>}
-        {pendingTasks.length > 0 && (
+        {(() => {
+          const managedByFilmJob = new Set(
+            filmJobMeta && (filmJobMeta.status === "running" || filmJobMeta.resumable)
+              ? filmJobMeta.activeTaskIds
+              : [],
+          );
+          const visiblePendingTasks = pendingTasks.filter((task) => !managedByFilmJob.has(task.taskId));
+          if (visiblePendingTasks.length === 0) return null;
+          return (
           <div className="mb-6 p-4 rounded-xl bg-blue-500/10 border border-blue-500/30">
             <div className="flex items-start gap-3">
               <LuLoaderCircle className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
               <div className="flex-1">
                 <p className="text-sm font-medium text-blue-800 dark:text-blue-200">
-                  {t("pendingTasksTitle", { n: pendingTasks.length })}
+                  {t("pendingTasksTitle", { n: visiblePendingTasks.length })}
                 </p>
                 <p className="text-xs text-blue-700 dark:text-blue-300 mt-0.5">{t("pendingTasksDesc")}</p>
                 <div className="mt-2 space-y-1.5">
-                  {pendingTasks.map((task) => (
+                  {visiblePendingTasks.map((task) => (
                     <div key={task.id} className="flex items-center gap-2 text-xs text-blue-800 dark:text-blue-200">
                       <span className="truncate">
-                        {t("taskLabel", { shot: task.shotId ?? "-", model: task.model, taskId: task.taskId })}
+                        {task.shotId == null && task.purpose !== "replicate"
+                          ? (locale === "zh"
+                              ? `连贯整片 · ${task.model} · 任务 ${task.taskId}`
+                              : `Continuous film · ${task.model} · task ${task.taskId}`)
+                          : t("taskLabel", { shot: task.shotId ?? "-", model: task.model, taskId: task.taskId })}
                       </span>
                       <Button
                         onClick={() => resumeTask(task)}
@@ -1977,7 +2920,8 @@ export default function AssetsPage() {
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* no image model configured warning (only shown when there are still AI shots pending generation) */}
         {showModelWarning && (
@@ -2514,6 +3458,66 @@ export default function AssetsPage() {
           </div>
         );
       })()}
+
+      {/* Fullscreen theater lightbox for generated continuous film */}
+      {filmLightboxOpen && filmNotice?.url && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={locale === "zh" ? "连贯整片全屏预览" : "Continuous film preview"}
+          onClick={() => setFilmLightboxOpen(false)}
+        >
+          <div
+            className="relative flex max-h-[94vh] w-full max-w-5xl flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex w-full items-center justify-between gap-3 text-white">
+              <p className="min-w-0 truncate text-sm font-semibold">{filmNotice.text}</p>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = filmLightboxVideoRef.current;
+                    if (el && typeof el.requestFullscreen === "function") {
+                      void el.requestFullscreen().catch(() => {});
+                    }
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/15 px-3 text-xs font-medium text-white hover:bg-white/25"
+                >
+                  <LuMaximize2 className="h-3.5 w-3.5" />
+                  {locale === "zh" ? "系统全屏" : "Fullscreen"}
+                </button>
+                <a
+                  href={filmNotice.url}
+                  download
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white/15 px-3 text-xs font-medium text-white hover:bg-white/25"
+                >
+                  <LuDownload className="h-3.5 w-3.5" />
+                  {locale === "zh" ? "下载成片" : "Download"}
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setFilmLightboxOpen(false)}
+                  aria-label={locale === "zh" ? "关闭预览" : "Close preview"}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                >
+                  <LuX className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <video
+              ref={filmLightboxVideoRef}
+              key={filmNotice.url}
+              src={filmNotice.url}
+              controls
+              autoPlay
+              playsInline
+              className="max-h-[84vh] w-full rounded-xl bg-black object-contain shadow-2xl"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

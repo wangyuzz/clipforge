@@ -23,6 +23,7 @@ import { CaptionRevision } from "@/components/caption-revision";
 import { PerformanceFeedback } from "@/components/performance-feedback";
 
 import { PlatformExportPanel } from "@/components/platform-export-panel";
+import { VideoQcPanel } from "@/components/video-qc-panel";
 
 // A/B variant presets: re-render one video per preset using existing params (subtitle style + BGM mood) to compare which converts better in ads (no key required throughout)
 const AB_PRESETS: { key: string; labelKey: string; compose: Record<string, unknown> }[] = [
@@ -91,7 +92,7 @@ function ExportVersion({ requested }: { requested: string | null }) {
   const [replicaNowMs, setReplicaNowMs] = useState<number>(() => Date.now());
   const [composition, setComposition] = useState<Composition | null>(null);
   // full output history (variant-matrix renders carry a label) — the latest-only view hid variants
-  const [history, setHistory] = useState<Array<{ id: string; url: string | null; label?: string | null; createdAt?: string | number | null }>>([]);
+  const [history, setHistory] = useState<Array<{ id: string; scriptId?: string | null; url: string | null; label?: string | null; createdAt?: string | number | null }>>([]);
   const [scriptInfo, setScriptInfo] = useState<ScriptInfo | null>(null);
   const [fileSize, setFileSize] = useState<string>("");
   // publish copy
@@ -120,17 +121,36 @@ function ExportVersion({ requested }: { requested: string | null }) {
     if (abRunning) return;
     setAbRunning(true);
     setAbVariants(AB_PRESETS.map((p) => ({ key: p.key, labelKey: p.labelKey, status: "running" as const })));
+    const rawDirectFilm =
+      history.find(
+        (c) =>
+          (!composition?.scriptId || c.scriptId === composition.scriptId) &&
+          typeof c.label === "string" &&
+          /^(?:九宫格整片|短剧整片)/.test(c.label) &&
+          !/·\s*后期包装$/.test(c.label) &&
+          Boolean(c.url),
+      ) ??
+      (composition?.id &&
+      typeof composition.label === "string" &&
+      /^(?:九宫格整片|短剧整片)/.test(composition.label) &&
+      !/·\s*后期包装$/.test(composition.label)
+        ? composition
+        : null);
+    const isDirectFilmComp = Boolean(rawDirectFilm?.id);
     for (const p of AB_PRESETS) {
       try {
         const res = await fetch(`/api/project/${id}/compose`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            ...(composition?.scriptId ? { scriptId: composition.scriptId } : {}),
+            ...(isDirectFilmComp && rawDirectFilm ? { sourceCompositionId: rawDirectFilm.id, subtitlePosition: "none" } : {}),
             resolution: composition?.resolution === "720p" ? "720p" : "1080p",
             aspectRatio: composition?.aspectRatio || "9:16",
             ...narrationSettings(),
             freeBgm: true,
             ...p.compose,
+            ...(isDirectFilmComp ? { subtitlePosition: "none" } : {}),
           }),
         });
         if (!res.ok) throw new Error("compose failed");
@@ -509,11 +529,12 @@ function ExportVersion({ requested }: { requested: string | null }) {
     replicaStatus !== "failed" &&
     replicaStatus !== "completed";
 
+  const hasRandianKey = Boolean(providers.randian?.apiKey);
   useEffect(() => {
-    if (!isReplicaRunning) return;
+    if (!isReplicaRunning || !hasRandianKey) return;
     const tick = window.setInterval(() => setReplicaNowMs(Date.now()), 1000);
     return () => window.clearInterval(tick);
-  }, [isReplicaRunning]);
+  }, [isReplicaRunning, hasRandianKey]);
 
   useEffect(() => {
     if (!isReplicaRunning) return;
@@ -630,20 +651,40 @@ function ExportVersion({ requested }: { requested: string | null }) {
                 : (locale === "zh" ? "生成完成后会自动展示成片" : "Video will appear automatically when ready")}
             </p>
             <div className="w-full rounded-2xl border border-border/80 bg-card p-4 text-left shadow-sm">
-              <div className="mb-2 flex items-center justify-between text-xs">
-                <span className="font-medium text-foreground">
-                  {locale === "zh" ? "视频生成中" : "Generating video"}
-                </span>
-                <span className="font-mono font-semibold tabular-nums text-muted-foreground">
-                  {pct}% · {elapsedSec}s
-                </span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[var(--studio-accent)] to-amber-500 transition-[width] duration-500 ease-out"
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
+              {!hasRandianKey ? (
+                <div className="space-y-2.5 text-xs">
+                  <p className="font-semibold text-amber-700 dark:text-amber-300">
+                    {locale === "zh" ? "需要重新连接燃点账号以继续查询" : "Reconnect Randian account to resume polling"}
+                  </p>
+                  <p className="text-muted-foreground leading-relaxed">
+                    {locale === "zh"
+                      ? `云端任务（${replicaTask.taskId}）已保留在本地记录中，不会重复扣费。请先登录或恢复燃点令牌，回到本页将自动继续取回成片。`
+                      : `Cloud task (${replicaTask.taskId}) is saved locally and will not be billed again. Sign in to Randian in Settings to resume retrieval.`}
+                  </p>
+                  <Link href="/settings">
+                    <Button size="sm" className="brand-gradient text-white text-xs">
+                      {locale === "zh" ? "前往设置连接燃点账号" : "Connect Randian in Settings"}
+                    </Button>
+                  </Link>
+                </div>
+              ) : (
+                <>
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <span className="font-medium text-foreground">
+                      {locale === "zh" ? "视频生成中" : "Generating video"}
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-muted-foreground">
+                      {pct}% · {elapsedSec}s
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[var(--studio-accent)] to-amber-500 transition-[width] duration-500 ease-out"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </>
+              )}
             </div>
             <div className="mt-6 flex items-center gap-3">
               <Link href="/start">
@@ -757,6 +798,8 @@ function ExportVersion({ requested }: { requested: string | null }) {
           [&_:is(video,.bg-zinc-900)]:ring-black/10 dark:[&_:is(video,.bg-zinc-900)]:ring-white/10">
           <PlatformExportPanel projectId={id} compositions={history} compositionId={composition.id} video={player} />
         </div>
+
+        <VideoQcPanel key={"vqc-" + composition.id} projectId={id} compositionId={composition.id} disabled={!composition.url} />
 
         {composition.scriptId && <CaptionRevision key={"captions-" + composition.id} projectId={id} compositionId={composition.id} />}
         <ReviewDelivery key={composition.id} projectId={id} compositionId={composition.id}

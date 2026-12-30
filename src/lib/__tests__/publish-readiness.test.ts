@@ -151,4 +151,15 @@ describe("前3秒露商品硬规则 (productEarly)", () => {
     ];
     expect(item(checkPublishReadiness(overlay, 16, { productName: name }), "productEarly")?.status).toBe("pass");
   });
+
+  it("商品名带修饰语或括号别名（如新鲜红樱桃（车厘子/甜樱桃））时，首镜提到核心品类词应算露出", () => {
+    const cherryShots: Shot[] = [
+      mk({ shotId: 1, type: "hook", duration: 4, voiceover: "樱桃一碰就软、果梗发干？", description: "白瓷盆里堆满深红鲜亮樱桃" }),
+      mk({ shotId: 2, type: "pain_point", duration: 4, voiceover: "买回家两天就蔫" }),
+      mk({ shotId: 3, type: "product_reveal", duration: 4, voiceover: "换这盆，果梗还绿得发亮" }),
+      mk({ shotId: 4, type: "cta", duration: 4, voiceover: "点下方小黄车带走" }),
+    ];
+    const r = checkPublishReadiness(cherryShots, 16, { productName: "新鲜红樱桃（车厘子/甜樱桃）" });
+    expect(item(r, "productEarly")?.status).toBe("pass");
+  });
 });

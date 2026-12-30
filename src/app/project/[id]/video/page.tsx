@@ -5,7 +5,7 @@ import { DownloadProgressButton } from "@/components/download-progress-button";
 import { formatVersion } from "@/lib/script-version-label";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useParams, useSearchParams } from "next/navigation";
-import { LuArrowLeft, LuPlay, LuArrowRight, LuLoaderCircle, LuPlus, LuX } from "react-icons/lu";
+import { LuArrowLeft, LuPlay, LuArrowRight, LuLoaderCircle, LuPlus, LuX, LuMaximize2 } from "react-icons/lu";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import { PODCAST_TEMPLATE_ID, SAAS_TEMPLATE_ID } from "@/lib/examples";
 import Link from "next/link";
@@ -123,9 +123,11 @@ function VideoEditor() {
   const [composeDone, setComposeDone] = useState(false);
   const [composeError, setComposeError] = useState<string | null>(null);
   const [outputId, setOutputId] = useState("");
+  const [sourceFilmId, setSourceFilmId] = useState("");
   const [outputLabel, setOutputLabel] = useState("");
   const [versionLabel, setVersionLabel] = useState("");
   const [outputUrl, setOutputUrl] = useState<string | null>(null);
+  const [lastPackagedSig, setLastPackagedSig] = useState("");
   // 背景音乐
   const [bgm, setBgm] = useState<{ path: string; name: string } | null>(null);
   const [draftError, setDraftError] = useState(false);
@@ -195,6 +197,7 @@ function VideoEditor() {
   };
 
   const [packNotice, setPackNotice] = useState<string | null>(null);
+  const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
   const applyStylePack = useCallback((pack: StylePack) => {
     const p = pack.compose;
     if (p.bgm) setBgm(null);
@@ -278,31 +281,60 @@ function VideoEditor() {
         } else {
           // raw shots feed the variant matrix (hook rewrites need full Shot objects)
           {
-            const response = await fetch(`/api/project/${id}/compose?scriptId=${encodeURIComponent(selected.id)}`);
+            const [response, historyRes] = await Promise.all([
+              fetch(`/api/project/${id}/compose?scriptId=${encodeURIComponent(selected.id)}`),
+              fetch(`/api/project/${id}/compositions`).catch(() => null),
+            ]);
             if (!response.ok) throw new Error(t("errorLoadFailed"));
             const { composition } = await response.json();
+            const historyRows: Array<{ id: string; scriptId?: string | null; label?: string | null; url?: string | null }> =
+              historyRes?.ok ? ((await historyRes.json().catch(() => ({}))).compositions ?? []) : [];
             if (cancelled) return;
+            // Always identify the ORIGINAL un-packaged continuous film as sourceFilmId so re-packaging
+            // never stacks BGM / product cards / CTA twice on top of an already-packaged output!
+            const rawFilmRow = historyRows.find(
+              (row) =>
+                row.scriptId === selected.id &&
+                typeof row.label === "string" &&
+                /^(?:九宫格整片|短剧整片)/.test(row.label) &&
+                !/·\s*后期包装$/.test(row.label) &&
+                Boolean(row.url),
+            );
+            if (rawFilmRow) {
+              setSourceFilmId(rawFilmRow.id);
+            }
             if (composition?.scriptId === selected.id) {
               if (composition.status === "composing") setRenderId(composition.id);
               if (composition.status === "done" && composition.url) {
                 setOutputId(composition.id);
                 setOutputLabel(typeof composition.label === "string" ? composition.label : "");
                 setOutputUrl(composition.url);
+                if (
+                  !rawFilmRow &&
+                  typeof composition.label === "string" &&
+                  /^(?:九宫格整片|短剧整片)/.test(composition.label) &&
+                  !/·\s*后期包装$/.test(composition.label)
+                ) {
+                  setSourceFilmId(composition.id);
+                }
                 setComposeDone(true);
               }
               if (composition.status === "failed") setComposeError(composition.failureReason || t("errorComposeAssets"));
               if (composition.status !== "done") {
-                const previous = await fetch(`/api/project/${id}/compositions`);
-                if (previous.ok) {
-                  const rows = (await previous.json()).compositions;
-                  if (cancelled) return;
-                  const last = rows.find((row: {scriptId: string; label?: string}) => row.scriptId === selected.id);
-                  if (last?.url) {
-                    setOutputId(last.id);
-                    setOutputLabel(typeof last.label === "string" ? last.label : "");
-                    setOutputUrl(last.url);
-                    setComposeDone(true);
+                const last = historyRows.find((row) => row.scriptId === selected.id && Boolean(row.url));
+                if (last?.url) {
+                  setOutputId(last.id);
+                  setOutputLabel(typeof last.label === "string" ? last.label : "");
+                  setOutputUrl(last.url);
+                  if (
+                    !rawFilmRow &&
+                    typeof last.label === "string" &&
+                    /^(?:九宫格整片|短剧整片)/.test(last.label) &&
+                    !/·\s*后期包装$/.test(last.label)
+                  ) {
+                    setSourceFilmId(last.id);
                   }
+                  setComposeDone(true);
                 }
               }
             }
@@ -337,7 +369,7 @@ function VideoEditor() {
               type: s.type,
               duration: s.duration,
               voiceover: s.voiceover ?? "",
-              transition: edits?.[s.shotId] ?? (s.transition === "ffmpeg_fade" ? "ffmpeg_fade" : "direct_concat"),
+              transition: edits?.[s.shotId] ?? (s.transition === "ffmpeg_fade" ? "ffmpeg_fade" : "auto"),
             }))
           );
         }
@@ -354,7 +386,15 @@ function VideoEditor() {
 
   const pendingSave = useRef<(() => void) | null>(null);
   useEffect(() => () => { pendingSave.current?.(); }, []);
-  const transitions = useMemo(() => Object.fromEntries(clips.slice(1).map(c => [c.shotId, c.transition])), [clips]);
+  const transitions = useMemo(() => {
+    const overrides: Record<number, Exclude<Cut, "auto">> = {};
+    for (const c of clips.slice(1)) {
+      if (c.transition === "direct_concat" || c.transition === "ffmpeg_fade") {
+        overrides[c.shotId] = c.transition;
+      }
+    }
+    return overrides;
+  }, [clips]);
   useEffect(() => {
     if (loading || loadError || !scriptId || draftError) return;
     // Defer disk writes while dragging sliders. Flush the latest edit on navigation.
@@ -369,12 +409,36 @@ function VideoEditor() {
   }, [scriptId, config, transitions, bgm, loading, loadError, draftError]);
 
   const timelineOptions = { transitions, subtitlePosition: config.subtitlePosition, bgmDuck: config.bgmDuck };
-  const isDirectFilm = Boolean(outputLabel && /^九宫格整片/.test(outputLabel));
+  const isDirectFilm = Boolean(sourceFilmId);
+  const [composeSourceMode, setComposeSourceMode] = useState<"film" | "timeline">("film");
+  const effectiveSourceFilmId = sourceFilmId;
+  const packagingDirectFilm = Boolean(isDirectFilm && effectiveSourceFilmId && outputUrl && composeSourceMode === "film");
+  const currentPackSig = useMemo(
+    () =>
+      JSON.stringify({
+        bgm: bgm?.path || config.bgm,
+        bgmVolume: config.bgmVolume,
+        bgmDuck: config.bgmDuck,
+        ctaEnabled: config.ctaEnabled,
+        ctaText: config.ctaText,
+        productCard: config.productCard,
+        productCardImages,
+        resolution: config.resolution,
+        aspectRatio: config.aspectRatio,
+      }),
+    [bgm?.path, config.bgm, config.bgmVolume, config.bgmDuck, config.ctaEnabled, config.ctaText, config.productCard, productCardImages, config.resolution, config.aspectRatio],
+  );
+  const currentPackSigRef = useRef(currentPackSig);
+  useEffect(() => {
+    currentPackSigRef.current = currentPackSig;
+  }, [currentPackSig]);
+  const packagingDirty = Boolean(lastPackagedSig && lastPackagedSig !== currentPackSig);
+  const allStaticThumbnails = clips.length > 0 && clips.every((c) => !thumbs[c.shotId] || !isVideoPath(thumbs[c.shotId]));
   const missing = clips.filter(c => !thumbs[c.shotId]);
   const active = clips.find(c => c.shotId === selectedShot) ?? clips[0];
-  const showResult = selectedShot === null && !!outputUrl;
+  const showResult = (selectedShot === null && !!outputUrl) || packagingDirectFilm;
   const media = showResult ? outputUrl : active && thumbs[active.shotId];
-  const ready = clips.length > 0 && missing.length === 0 && !bgmUploading && !cardUploading;
+  const ready = (packagingDirectFilm || (clips.length > 0 && missing.length === 0)) && !bgmUploading && !cardUploading;
   const exportHref = `/project/${id}/export?compositionId=${encodeURIComponent(outputId)}`;
   const totalDuration = clips.reduce((sum, c) => sum + c.duration, 0);
 
@@ -503,16 +567,18 @@ function VideoEditor() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             scriptId,
+            ...(packagingDirectFilm && effectiveSourceFilmId ? { sourceCompositionId: effectiveSourceFilmId } : {}),
             resolution: config.resolution,
             renderPreset: config.renderPreset,
             aspectRatio: config.aspectRatio,
             label: combo.label,
-            ...(hookShot && { voiceoverOverrides: [{ shotId: hookShot.shotId, voiceover: hookShot.voiceover ?? "" }] }),
+            ...(!packagingDirectFilm && hookShot ? { voiceoverOverrides: [{ shotId: hookShot.shotId, voiceover: hookShot.voiceover ?? "" }] } : {}),
             ...(config.ctaEnabled && config.ctaText.trim() && { ctaText: config.ctaText.trim() }),
             ...(config.productCard && productCardImages.length > 0 && { productCard: true, productCardImages }),
             captionPreset: combo.caption,
             bgmVolume: config.bgmVolume,
             ...timelineOptions,
+            ...(packagingDirectFilm ? { subtitlePosition: "none" } : {}),
             // uploaded BGM stays fixed across combos; otherwise the mood dimension picks the free track
             ...(bgm?.path ? { bgmPath: bgm.path } : { freeBgm: true, bgmMood: combo.bgm }),
           }),
@@ -573,6 +639,7 @@ function VideoEditor() {
           setOutputLabel(typeof composition.label === "string" ? composition.label : "");
           setOutputUrl(composition.url);
           setComposeDone(true);
+          setLastPackagedSig(currentPackSigRef.current);
         } else {
           setComposeError(composition?.failureReason || t("errorComposeAssets"));
         }
@@ -610,6 +677,7 @@ function VideoEditor() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           scriptId,
+          ...(packagingDirectFilm && effectiveSourceFilmId ? { sourceCompositionId: effectiveSourceFilmId } : {}),
           resolution: config.resolution,
           renderPreset: config.renderPreset,
           aspectRatio: config.aspectRatio,
@@ -618,6 +686,7 @@ function VideoEditor() {
           ...(config.captionPreset !== "standard" && { captionPreset: config.captionPreset }),
           bgmVolume: config.bgmVolume,
           ...timelineOptions,
+          ...(packagingDirectFilm ? { subtitlePosition: "none" } : {}),
           ...(bgm?.path && { bgmPath: bgm.path }),
           // 没上传 BGM 且选了非 none 的配乐情绪 → 自动取一条该情绪的免费 CC 配乐（之前这里漏发，下拉形同虚设）
           ...(!bgm?.path && config.bgm !== "none" && { freeBgm: true, bgmMood: config.bgm }),
@@ -664,21 +733,42 @@ function VideoEditor() {
               <div className="flex min-w-0 items-center gap-3">
                 <Link href={`/project/${id}/assets`} aria-label={t("backToAssets")} title={t("backToAssets")} className={buttonVariants({variant:"outline",size:"icon"})}><LuArrowLeft /></Link>
                 <div>
-                  <h1 className="text-lg font-semibold">{zh ? "视频合成" : "Compose video"}</h1>
-                  <p className="text-xs text-muted-foreground">{t("timelineMeta", { count: clips.length, duration: totalDuration })} · {zh ? "下次输出" : "Output"} {config.aspectRatio} · {config.resolution}</p>
+                  <h1 className="text-lg font-semibold">
+                    {packagingDirectFilm ? (zh ? "整片后期包装" : "Film post-production") : (zh ? "视频合成" : "Compose video")}
+                  </h1>
+                  <p className="text-xs text-muted-foreground">
+                    {packagingDirectFilm
+                      ? (zh ? `基于已生成的连贯整片 · 加配乐 / 商品卡 / 片尾 CTA · ${config.aspectRatio} · ${config.resolution}` : `Packaging continuous film · BGM / overlays / CTA · ${config.aspectRatio} · ${config.resolution}`)
+                      : `${t("timelineMeta", { count: clips.length, duration: totalDuration })} · ${zh ? "下次输出" : "Output"} ${config.aspectRatio} · ${config.resolution}`}
+                  </p>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {composeDone && outputUrl && <>
-                  <DownloadProgressButton url={outputUrl} label={t("downloadVideo")} locale={locale} />
+                  <DownloadProgressButton
+                    url={outputUrl}
+                    label={packagingDirty ? (zh ? "下载上一版" : "Download previous") : t("downloadVideo")}
+                    locale={locale}
+                  />
                   <Link className={buttonVariants({variant:"outline"})} href={exportHref}>{zh ? "导出成片" : "Export"}<LuArrowRight /></Link>
                 </>}
-                <Button onClick={startCompose} disabled={isComposing || matrixRunning || !ready}>
+                <Button onClick={startCompose} disabled={isComposing || matrixRunning || !ready} className={packagingDirty ? "brand-gradient text-white" : undefined}>
                   {isComposing ? <LuLoaderCircle className="animate-spin"/> : <LuPlay/>}
-                  {isComposing ? t("composing") : composeDone ? t("composeRedo") : t("composeStart")}
+                  {isComposing
+                    ? t("composing")
+                    : packagingDirectFilm
+                      ? (packagingDirty ? (zh ? "应用新设置生成新版" : "Render updated version") : (zh ? "应用包装生成新版" : "Apply packaging"))
+                      : composeDone
+                        ? t("composeRedo")
+                        : t("composeStart")}
                 </Button>
               </div>
             </div>
+            {packagingDirty && composeDone && !isComposing && (
+              <p role="status" className="mb-3 rounded-xl border border-amber-500/35 bg-amber-500/[0.08] px-3.5 py-2 text-xs text-amber-800 dark:text-amber-200">
+                {zh ? "右侧包装设置已修改，点击右上角「应用新设置生成新版」后生效（当前预览与下载为上一版本）。" : "Settings modified — click Render updated version to apply (current preview/download is the previous render)."}
+              </p>
+            )}
             {missing.length > 0 && <p role="alert" className="mb-3 rounded-lg bg-amber-500/10 p-3 text-sm">
               {zh ? "以下镜头缺少素材，请先补齐" : "Missing media for shots"} · {missing.map(c => c.shotId).join("、")}
               <Link href={`/project/${id}/assets`} className="ml-3 underline">{t("backToAssets")}</Link>
@@ -690,34 +780,94 @@ function VideoEditor() {
               <section className="min-w-0 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <h2 className="text-sm font-semibold">{showResult ? (isDirectFilm ? (zh ? "历史整片预览" : "Previous direct film") : (zh ? "已合成版本" : "Rendered video")) : (zh ? "原素材预览" : "Source preview") + " · " + active?.shotId}</h2>
+                    <h2 className="text-sm font-semibold">
+                      {showResult
+                        ? (isDirectFilm ? (zh ? "短剧连贯整片预览" : "Continuous film preview") : (zh ? "已合成版本" : "Rendered video"))
+                        : (zh ? "原素材预览" : "Source preview") + " · " + active?.shotId}
+                    </h2>
                     {showResult && isDirectFilm && (
-                      <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-xs font-normal text-amber-600 dark:text-amber-400">
-                        {zh ? "九宫格直出整片" : "Direct film pass"}
+                      <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-xs font-normal text-emerald-700 dark:text-emerald-300">
+                        {zh ? "短剧连贯整片" : "Continuous film"}
                       </Badge>
                     )}
                   </div>
-                  {outputUrl && <button type="button" className="text-xs underline underline-offset-4" onClick={() => setSelectedShot(showResult ? active.shotId : null)}>
-                    {showResult ? zh ? "查看原素材" : "View source" : zh ? "查看成片" : "View render"}
-                  </button>}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {media && isVideoPath(media) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const el = videoPreviewRef.current;
+                          if (el && typeof el.requestFullscreen === "function") {
+                            void el.requestFullscreen().catch(() => {});
+                          }
+                        }}
+                        className="inline-flex h-7 items-center gap-1 rounded-full border border-border/70 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+                      >
+                        <LuMaximize2 className="h-3 w-3" />
+                        {zh ? "全屏观看" : "Fullscreen"}
+                      </button>
+                    )}
+                    {outputUrl && !packagingDirectFilm && <button type="button" className="text-xs underline underline-offset-4" onClick={() => setSelectedShot(showResult ? active.shotId : null)}>
+                      {showResult ? zh ? "查看原素材" : "View source" : zh ? "查看成片" : "View render"}
+                    </button>}
+                  </div>
                 </div>
-                {showResult && isDirectFilm && (
-                  <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                    {zh
-                      ? "当前播放的是此前生成的「九宫格直出整片」，并非由下方分镜素材合成。如需按下方分镜画面、字幕与配乐合成新版本，请点击右上角【重新合成】。"
-                      : "This preview is an earlier direct-film render, not composed from the timeline shots below. Click Re-compose to render from your timeline assets."}
-                  </p>
+                {packagingDirectFilm && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.06] px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-200">
+                    <span>
+                      {zh
+                        ? "当前为「整片后期包装模式」：右侧可直接给这条连贯整片加背景音乐、商品卡或片尾 CTA，不会覆盖为静态图拼接。如无需加配乐，点右上角「导出成片」即可直接下载。"
+                        : "Packaging mode: add BGM, product cards, or a CTA onto your continuous film using the right panel, or click Export to download as-is."}
+                    </span>
+                  </div>
                 )}
-                <div className="grid h-[clamp(230px,42dvh,520px)] place-items-center overflow-hidden rounded-2xl bg-[#101012] ring-1 ring-black/10 dark:ring-white/10 shadow-xl">
-                  {media ? isVideoPath(media) ? <video key={media} controls playsInline preload="auto" src={media} className="size-full min-h-0 object-contain" /> :
+                {!packagingDirectFilm && allStaticThumbnails && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/[0.07] px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+                    <span>
+                      {zh
+                        ? "当前分镜都是静态关键帧图片，直接在这里合成会变成静态幻灯片。建议先返回「2 素材」点击「一键直出连贯整片」生成动态视频。"
+                        : "All shots are currently static images. Return to Assets and click One-click continuous film for real motion video."}
+                    </span>
+                    <Link href={`/project/${id}/assets`} className="shrink-0 font-medium underline underline-offset-2">
+                      {zh ? "返回生成连贯整片 →" : "Back to Assets →"}
+                    </Link>
+                  </div>
+                )}
+                <div className="grid h-[clamp(340px,56dvh,640px)] place-items-center overflow-hidden rounded-2xl bg-[#101012] ring-1 ring-black/10 dark:ring-white/10 shadow-xl">
+                  {media ? isVideoPath(media) ? <video ref={videoPreviewRef} key={media} controls playsInline preload="auto" src={media} className="size-full min-h-0 object-contain" /> :
                     /* eslint-disable-next-line @next/next/no-img-element -- local source */
                     <img src={media} alt={active.voiceover} className="size-full min-h-0 object-contain" />
                     : <Link href={`/project/${id}/assets`} className="text-sm text-white underline">{t("backToAssets")}</Link>}
                 </div>
                 <p className="break-words text-sm leading-6 text-muted-foreground">{showResult
-                  ? (zh ? "当前播放已生成的成片，修改设置后需重新合成。" : "Recompose to apply edits to this render.")
+                  ? (packagingDirectFilm
+                      ? (zh ? "右侧调整配乐或商品卡后，点击右上角「应用包装生成新版」即可叠加上去。" : "Adjust BGM or overlays on the right, then click Apply packaging.")
+                      : (zh ? "当前播放已生成的成片，修改设置后需重新合成。" : "Recompose to apply edits to this render."))
                   : active?.voiceover || (zh ? "此镜头没有旁白" : "No narration for this shot")}</p>
-                <h2 className="text-sm font-semibold">{t("timelineTitle")}</h2>
+                {packagingDirectFilm ? (
+                  <details className="rounded-2xl border border-border/70 bg-card/70 px-4 py-3 text-xs">
+                    <summary className="cursor-pointer select-none font-medium text-muted-foreground hover:text-foreground">
+                      {zh ? `高级：切换回逐镜拼接时间线（${clips.length} 镜，仅实拍混剪或逐镜精修时使用）` : `Advanced: switch to per-shot timeline (${clips.length} shots)`}
+                    </summary>
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+                      <span className="text-muted-foreground">
+                        {zh ? "如果你要放弃整片、改用逐镜分镜素材和转场重新拼接，可切换到逐镜拼接模式。" : "Switch to timeline mode only if you want to re-compose from individual shot assets."}
+                      </span>
+                      <Button type="button" variant="outline" size="sm" className="text-xs" onClick={() => setComposeSourceMode("timeline")}>
+                        {zh ? "切换到逐镜拼接模式" : "Use per-shot timeline"}
+                      </Button>
+                    </div>
+                  </details>
+                ) : (
+                <>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold">{t("timelineTitle")}</h2>
+                  {isDirectFilm && outputUrl && (
+                    <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => { setComposeSourceMode("film"); setSelectedShot(null); }}>
+                      {zh ? "切回整片后期包装模式" : "Back to whole-film packaging"}
+                    </Button>
+                  )}
+                </div>
                 <div className="rounded-2xl border border-border/70 bg-card p-2 shadow-sm space-y-1">
                   {clips.map((clip, index) => {
                     const typeInfo = shotTypeLabels[clip.type];
@@ -769,6 +919,7 @@ function VideoEditor() {
                         {zh ? "转场" : "Transition"}
                         <select aria-label={(zh ? "转入镜头 " : "Transition into shot ") + next.shotId} className="min-w-0 rounded-full border border-border/70 bg-secondary/60 px-3 py-1.5 font-medium text-foreground transition-colors hover:bg-secondary"
                           value={next.transition} onChange={e => updateTransition(next.shotId, e.target.value)}>
+                          <option value="auto">{zh ? "智能衔接" : "Auto continuity"}</option>
                           <option value="direct_concat">{t("transitionDirectConcat")}</option>
                           <option value="ffmpeg_fade">{t("transitionFfmpegFade")}</option>
                         </select>
@@ -776,6 +927,8 @@ function VideoEditor() {
                     </div>;
                   })}
                 </div>
+                </>
+                )}
               </section>
               <aside className="min-w-0 space-y-3 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto lg:pr-1">
                 <nav aria-label={t("composeSettings")} className="sticky top-0 z-10 grid grid-cols-4 gap-1 rounded-2xl border border-border/60 bg-secondary p-1">
@@ -936,6 +1089,14 @@ function VideoEditor() {
             <Card className="rounded-xl bg-card py-0 border-border/80">
               <CardContent className="p-4 space-y-4">
                 <Label className="text-sm font-medium">{t("subtitleLabel")}</Label>
+                {packagingDirectFilm ? (
+                  <p className="rounded-xl border border-border/60 bg-secondary/40 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+                    {zh
+                      ? "当前为「整片后期包装模式」：同步中文字幕已在「2 素材」生成连贯整片时直接烧录，避免此处重复叠加双层字幕。如需关闭或重调字幕，请返回素材页重新生成或到导出页使用字幕修订。"
+                      : "Subtitles are already burned into your continuous film during Step 2 (Assets) to avoid double-layer text. Return to Assets or use Export Caption Revision to change them."}
+                  </p>
+                ) : (
+                <>
                 <div className="grid grid-cols-4 gap-1.5">
                   {(["none", "bottom", "center", "top"] as const).map((pos) => (
                     <button
@@ -972,6 +1133,8 @@ function VideoEditor() {
                   </div>
                   <p className="text-xs text-muted-foreground">{t(`captionPresetDesc_${config.captionPreset}`)}</p>
                 </div>
+                )}
+                </>
                 )}
               </CardContent>
             </Card>

@@ -26,27 +26,29 @@ export interface ComposeConfig {
   voiceGround: boolean;
 }
 
-export type Cut = "direct_concat" | "ffmpeg_fade";
+export type Cut = "auto" | "direct_concat" | "ffmpeg_fade";
 type Draft = {
+  version?: number;
   scriptId: string;
   settings: Partial<Omit<ComposeConfig, "ttsEnabled">>;
-  transitions: Record<number, Cut>;
+  transitions: Record<number, Exclude<Cut, "auto">>;
   music: { path: string; name: string } | null;
 };
 
+const DRAFT_VERSION = 2;
 const KEY = "daihuo-jianshou-render-drafts";
 function drafts(): Draft[] {
   const value = JSON.parse((window.clipforgeStorage ?? window.localStorage).getItem(KEY) ?? "[]");
   return Array.isArray(value) ? value.filter(row => typeof row?.scriptId === "string") : [];
 }
 
-// Only store edit decisions. Paid narration is a per-render choice.
+// Only store explicit user edit decisions. Paid narration is a per-render choice.
 export function saveRenderDraft(scriptId: string, config: ComposeConfig, transitions: Draft["transitions"], music: Draft["music"]) {
   const settings = { ...config };
   delete settings.ttsEnabled;
   const rows = drafts().filter(row => row.scriptId !== scriptId);
   (window.clipforgeStorage ?? window.localStorage).setItem(KEY,
-    JSON.stringify([{ scriptId, settings, transitions, music }, ...rows.slice(0, 99)]));
+    JSON.stringify([{ version: DRAFT_VERSION, scriptId, settings, transitions, music }, ...rows.slice(0, 99)]));
 }
 
 export function readRenderDraft(projectId: string, scriptId: string): Draft | null {
@@ -69,8 +71,13 @@ export function readRenderDraft(projectId: string, scriptId: string): Draft | nu
   }
   const music = draft.music;
   const transitions: Draft["transitions"] = {};
+  const isV2 = draft.version === DRAFT_VERSION;
   for (const [id, mode] of Object.entries(draft.transitions ?? {})) {
-    if (mode === "direct_concat" || mode === "ffmpeg_fade") transitions[Number(id)] = mode;
+    // Legacy v1 drafts auto-persisted "direct_concat" for every untouched shot; drop legacy
+    // default hard-cuts so continuity-aware auto transitions can work unless explicitly faded.
+    if (mode === "ffmpeg_fade" || (isV2 && mode === "direct_concat")) {
+      transitions[Number(id)] = mode;
+    }
   }
   return { scriptId, settings, transitions, music: typeof music?.path === "string" && typeof music.name === "string"
     && music.path.startsWith("/api/files/" + projectId + "/bgm.") && /^bgm\.(?:[a-f0-9-]+\.)?(mp3|wav|aac|m4a)$/.test(music.path.split("/").at(-1) ?? "") && music.path.split("/").length === 5 ? music : null };

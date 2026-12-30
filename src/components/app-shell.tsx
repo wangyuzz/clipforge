@@ -22,6 +22,7 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import { LanguageToggle } from "@/components/language-toggle";
 import { TaskCenter } from "@/components/task-center";
+import { SidebarUpdatePill } from "@/components/desktop-updater";
 import { useLocale, useT } from "@/lib/i18n";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import { useDraftStore } from "@/lib/stores/draft-store";
@@ -223,7 +224,7 @@ function RecentProjects({
       >
         <Link
           aria-current={pathname.startsWith(`/project/${project.id}/`) ? "page" : undefined}
-          href={`/project/${project.id}/${stepFor(project.status, project.sourceType)}`}
+          href={`/project/${project.id}/${stepFor(project.status, project.sourceType, project.totalShots)}`}
         >
           <span>{project.name || project.productName || t("untitledProject")}</span>
           <small
@@ -602,6 +603,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className={collapsed ? "flex justify-center" : ""}>
             <TaskCenter collapsed={collapsed} />
           </div>
+          <SidebarUpdatePill collapsed={collapsed} />
           <Link
             href="/settings"
             title={collapsed ? t("settings") : undefined}

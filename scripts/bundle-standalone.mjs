@@ -7,15 +7,16 @@ import { join } from "path";
 
 const require = createRequire(import.meta.url);
 const root = process.cwd();
-const standalone = join(root, ".next", "standalone");
+const distDir = process.env.NEXT_DIST_DIR || ".next";
+const standalone = join(root, distDir, "standalone");
 
 if (!existsSync(standalone)) {
-  console.error("✗ 未找到 .next/standalone，请先 next build（需 next.config 开启 output:'standalone'）");
+  console.error(`✗ 未找到 ${distDir}/standalone，请先 next build（需 next.config 开启 output:'standalone'）`);
   process.exit(1);
 }
 
 const copies = [
-  [join(root, ".next", "static"), join(standalone, ".next", "static")],
+  [join(root, distDir, "static"), join(standalone, distDir, "static")],
   [join(root, "public"), join(standalone, "public")],
   [join(root, "drizzle"), join(standalone, "drizzle")],
   [join(root, "workflows"), join(standalone, "workflows")],
@@ -87,7 +88,7 @@ async function rebuildBetterSqlite3ForElectron() {
   if (!res.ok) {
     throw new Error(`下载 Electron 预编译失败 ${res.status}：${url}（确认 better-sqlite3 ${bsVer} 该 release 有 electron-v${abi}-${plat}-${arch} 资产）`);
   }
-  const tmp = join(root, ".next", "bs-electron.tar.gz");
+  const tmp = join(root, distDir, "bs-electron.tar.gz");
   writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
   execSync(`tar -xzf "${tmp}" -C "${bsDir}"`);
 
@@ -103,7 +104,7 @@ async function rebuildBetterSqlite3ForElectron() {
   // 穿透 junction），对每个 better-sqlite3* 副本先解析真实路径、删旧文件再拷入 Electron ABI 二进制，
   // 避免经由硬链接把项目根 node_modules 的 Node ABI 版本也改掉（后续本机 next build 还要用）。
   const replaced = [];
-  const dotNextNM = join(standalone, ".next", "node_modules");
+  const dotNextNM = join(standalone, distDir, "node_modules");
   if (existsSync(dotNextNM)) {
     for (const name of readdirSync(dotNextNM)) {
       if (!name.startsWith("better-sqlite3")) continue;

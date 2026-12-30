@@ -381,8 +381,11 @@ export default function StartPage() {
     });
   };
 
+  const analyzeReqIdRef = useRef(0);
+
   const analyzeUploadedImages = async (targetImages: PickedImage[], forceOverwrite: boolean) => {
     if (!targetImages.length || !account?.selected || !llm.apiKey) return;
+    const reqId = ++analyzeReqIdRef.current;
     setAnalyzingImages(true);
     setAnalyzeImgErr("");
     try {
@@ -415,22 +418,24 @@ export default function StartPage() {
         }),
       });
       const data = await res.json().catch(() => ({}));
+      if (reqId !== analyzeReqIdRef.current) return;
       if (!res.ok || !data.analysis) {
         throw new Error(data.error || (locale === "zh" ? "AI 识图失败" : "Vision analysis failed"));
       }
       const a = data.analysis as { productName?: string; sellingPoints?: string[] };
-      if (a.productName && (forceOverwrite || !productName.trim())) {
+      const latestDraft = useDraftStore.getState().startDraft;
+      if (a.productName && (forceOverwrite || !latestDraft.productName.trim())) {
         setProductName(a.productName);
       }
-      if (Array.isArray(a.sellingPoints) && a.sellingPoints.length > 0 && (forceOverwrite || !sellingPoints.trim())) {
+      if (Array.isArray(a.sellingPoints) && a.sellingPoints.length > 0 && (forceOverwrite || !latestDraft.sellingPoints.trim())) {
         setSellingPoints(a.sellingPoints.join("；"));
       }
     } catch (e) {
-      if (forceOverwrite) {
+      if (reqId === analyzeReqIdRef.current && forceOverwrite) {
         setAnalyzeImgErr(e instanceof Error ? e.message : locale === "zh" ? "AI 识图失败" : "Vision analysis failed");
       }
     } finally {
-      setAnalyzingImages(false);
+      if (reqId === analyzeReqIdRef.current) setAnalyzingImages(false);
     }
   };
 
@@ -440,13 +445,13 @@ export default function StartPage() {
       .slice(0, 5)
       .map((file) => ({ id: randomUUID(), file }));
     if (!picked.length) return;
-    const revision = ++imageRevision.current;
     setImages((prev) => [...prev, ...picked].slice(0, 5));
     if (account?.selected && llm.apiKey && !productName.trim()) {
       void analyzeUploadedImages(picked, false);
     }
 
-    // Persist uploaded product photos in background so leaving /start never loses them
+    // Persist uploaded product photos in background by stable item.id so consecutive multi-adds
+    // never discard earlier uploads; removed/reset items are naturally ignored when absent from prev.
     for (const item of picked) {
       if (!item.file) continue;
       const fd = new FormData();
@@ -454,8 +459,9 @@ export default function StartPage() {
       void fetch("/api/templates/upload", { method: "POST", body: fd })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
-          if (revision !== imageRevision.current || typeof data?.path !== "string") return;
+          if (typeof data?.path !== "string") return;
           setImages((prev) => {
+            if (!prev.some((img) => img.id === item.id)) return prev;
             const next = prev.map((img) =>
               img.id === item.id ? { id: img.id, persistedUrl: data.path as string } : img,
             );
@@ -700,33 +706,36 @@ export default function StartPage() {
     refreshProjects();
 
     setStageIdx(1);
-    const filesToUpload: File[] = [];
-    const existingPaths: string[] = [];
+    // Preserve exact UI slot order so productImages[0] is always the user's first chosen photo.
+    const orderedSlots: Array<string | null> = images.map(() => null);
+    const filesToUpload: Array<{ slotIdx: number; file: File }> = [];
     for (const [idx, img] of images.entries()) {
       if (img.file) {
-        filesToUpload.push(img.file);
+        filesToUpload.push({ slotIdx: idx, file: img.file });
       } else if (img.persistedUrl) {
         if (/^\/api\/files\//.test(img.persistedUrl)) {
-          existingPaths.push(img.persistedUrl);
+          orderedSlots[idx] = img.persistedUrl;
         } else {
           const res = await fetch(img.persistedUrl);
           if (!res.ok) throw new Error(t("errUpload"));
           const blob = await res.blob();
-          filesToUpload.push(new File([blob], `product-${idx}.png`, { type: blob.type || "image/png" }));
+          filesToUpload.push({ slotIdx: idx, file: new File([blob], `product-${idx}.png`, { type: blob.type || "image/png" }) });
         }
       }
     }
-    let uploadedPaths: string[] = [];
     if (filesToUpload.length > 0) {
       const fd = new FormData();
-      filesToUpload.forEach((f) => fd.append("files", f));
+      filesToUpload.forEach(({ file }) => fd.append("files", file));
       fd.append("projectId", project.id);
       const uploadRes = await fetch("/api/upload", { method: "POST", body: fd });
       if (!uploadRes.ok) throw new Error(t("errUpload"));
       const data = await uploadRes.json();
-      uploadedPaths = Array.isArray(data.paths) ? data.paths : [];
+      const uploadedPaths: string[] = Array.isArray(data.paths) ? data.paths : [];
+      filesToUpload.forEach(({ slotIdx }, i) => {
+        if (uploadedPaths[i]) orderedSlots[slotIdx] = uploadedPaths[i];
+      });
     }
-    const paths = [...existingPaths, ...uploadedPaths];
+    const paths = orderedSlots.filter((p): p is string => Boolean(p));
     const updateRes = await fetch(`/api/project/${project.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -1176,7 +1185,7 @@ export default function StartPage() {
                 {recent.map(project => {
                   const thumbnail = Array.isArray(project.productImages) && project.productImages.find(url => typeof url === "string" && (url.startsWith("/api/files/") || url.startsWith("/examples/")));
                   return <div key={project.id} className="group flex items-center gap-1">
-                    <Link href={`/project/${project.id}/${stepFor(project.status)}`} className="cf-project flex-1 min-w-0">
+                    <Link href={`/project/${project.id}/${stepFor(project.status, project.sourceType, project.totalShots)}`} className="cf-project flex-1 min-w-0">
                       <span className="cf-project-name">
                         {thumbnail ? <span className="cf-project-poster">
                           {/* eslint-disable-next-line @next/next/no-img-element -- user's local project photo */}

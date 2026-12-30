@@ -68,8 +68,8 @@ export default function ShowcasePage() {
             </Button>}
           </> : sc.pack ? <>
             <p className="text-sm text-muted-foreground">{zh
-              ? "内置无声动画，可离线换图、改字幕并免费合成，无需密钥。另选 AI 生视频或配音时，服务商可能收费。"
-              : "Remix the bundled silent animation, images and captions offline for free. No key required. Optional AI video or voice generation may cost money."}</p>
+              ? "内置无声动画，可离线换图、改字幕并免费合成，无需密钥。另选 AI 生图或生视频时，服务商可能收费。"
+              : "Remix the bundled silent animation, images and captions offline for free. No key required. Optional AI image or video generation may cost money."}</p>
             {!editing && <div className="flex gap-2 flex-wrap">
               <Button size="lg" className="brand-gradient text-white" onClick={() => setEditor(pack)}>
                 {zh ? "换图改字幕" : "Change image and captions"}

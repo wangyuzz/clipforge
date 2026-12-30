@@ -126,6 +126,8 @@ export interface VideoOptions {
   prompt: string
   /** Negative prompt */
   negativePrompt?: string
+  /** Optional server-verified live capability spec (prevents static re-clamping on Randian) */
+  videoSpec?: { resolutions: string[]; durations: number[]; defaultDuration?: number }
   /** Output width */
   width?: number
   /** Output height */

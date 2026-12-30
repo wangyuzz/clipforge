@@ -1984,8 +1984,38 @@ export function resolutionDimensions(
  * Compile a template + user-bound slot images into an ordinal-referenced R2V prompt
  * compatible with Seedance 2.0/2.5 (Ark & Atlas), Wan 3.0, MiniMax H3, and Kling O3.
  */
+function rescaleBeatOutline(
+  beats: string[],
+  templateDurationSec: number | undefined,
+  targetDurationSec: number | undefined,
+): string[] {
+  if (!targetDurationSec || !templateDurationSec || targetDurationSec === templateDurationSec || templateDurationSec <= 0) {
+    return beats;
+  }
+  const scale = targetDurationSec / templateDurationSec;
+  const fmt = (n: number) => {
+    const rounded = Math.round(n * 10) / 10;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  };
+  return beats.map((line) =>
+    line.replace(
+      /(\d+(?:\.\d+)?)\s*[-–—~至]\s*(\d+(?:\.\d+)?)\s*(s|秒)/gi,
+      (_m, startStr: string, endStr: string, unit: string) => {
+        const s = Math.min(targetDurationSec, Math.max(0, Number(startStr) * scale));
+        const e = Math.min(targetDurationSec, Math.max(s, Number(endStr) * scale));
+        return `${fmt(s)}-${fmt(e)}${unit}`;
+      },
+    ),
+  );
+}
+
+const MAX_COMPILED_TEMPLATE_PROMPT_CHARS = 2200;
+
 export function compileTemplatePrompt(
-  template: Pick<InspirationTemplate, "title" | "promptTemplate" | "slots" | "previewVideoUrl">,
+  template: Pick<InspirationTemplate, "title" | "promptTemplate" | "slots" | "previewVideoUrl"> & {
+    beatOutline?: string[];
+    durationSec?: number;
+  },
   slotImages: Record<string, string | undefined>,
   opts?: {
     productName?: string;
@@ -1993,6 +2023,7 @@ export function compileTemplatePrompt(
     customPrompt?: string;
     referenceVideoUrl?: string;
     includeReferenceVideo?: boolean;
+    targetDurationSec?: number;
   },
 ): CompiledTemplatePrompt {
   const boundSlots: CompiledTemplatePrompt["boundSlots"] = [];
@@ -2025,9 +2056,14 @@ export function compileTemplatePrompt(
 
   const parts: string[] = [];
   if (referenceVideoUrls.length > 0) {
-    parts.push("参考 视频1 的运镜、节奏、景别与转场进行同款复刻");
+    parts.push("参考 视频1 的运镜轨迹、镜头节奏、景别推进与丝滑转场进行同款复刻，全片保持一气呵成的连贯感");
   }
   parts.push(interpolated);
+
+  if (!opts?.customPrompt?.trim() && Array.isArray(template.beatOutline) && template.beatOutline.length > 0) {
+    const beats = rescaleBeatOutline(template.beatOutline, template.durationSec, opts?.targetDurationSec);
+    parts.push(`时间节奏连贯推进：${beats.join(" → ")}`);
+  }
 
   const actorSlots = boundSlots.filter((b) => {
     const meta = template.slots.find((s) => s.key === b.key);
@@ -2035,7 +2071,7 @@ export function compileTemplatePrompt(
   });
   if (actorSlots.length > 0) {
     const actorRefs = actorSlots.map((a) => `图${a.index}（${a.label}）`).join("、");
-    parts.push(`出镜人物的面部五官、发型与神态严格保持与 ${actorRefs} 一致`);
+    parts.push(`出镜人物的面部五官、发型、体型穿搭与神态全程严格保持与 ${actorRefs} 一致，绝不换脸或中途换装`);
   }
 
   const productSlots = boundSlots.filter((b) => {
@@ -2046,17 +2082,24 @@ export function compileTemplatePrompt(
     const refs = productSlots.map((p) => `图${p.index}`).join("、");
     const prodLabel = opts?.productName?.trim() ? `「${opts.productName.trim()}」` : "核心商品";
     parts.push(
-      `${prodLabel}的外观、款式、颜色、材质、包装、Logo 与文字必须严格还原 ${refs}，严禁替换成其他款式或颜色，严禁扭曲变形或篡改文字`,
+      `${prodLabel}的外观、款式、颜色、材质、包装、Logo 与文字全程严格还原 ${refs}，严禁替换成其他款式或颜色，严禁扭曲变形或篡改文字`,
     );
   }
   const points = opts?.sellingPoints?.trim();
   if (points) {
     parts.push(`重点突出卖点：${points.slice(0, 140)}`);
   }
-  parts.push("画面纯净无字幕、无水印、无乱码文字，保持电影级自然光影与流畅镜头运动");
+  parts.push(
+    "全片连续性要求：保持同一场景空间、一致的光源方向与色调风格，动作与运镜从开场到结尾连贯顺滑衔接，严禁生硬跳切、画面闪烁或突然切入无关场景；画面纯净无字幕、无水印、无乱码文字",
+  );
+
+  let prompt = parts.join("。").replace(/。。+/g, "。");
+  if (prompt.length > MAX_COMPILED_TEMPLATE_PROMPT_CHARS) {
+    prompt = prompt.slice(0, MAX_COMPILED_TEMPLATE_PROMPT_CHARS);
+  }
 
   return {
-    prompt: parts.join("。").replace(/。。+/g, "。"),
+    prompt,
     referenceImageUrls: boundSlots.map((s) => s.imageUrl),
     referenceVideoUrls,
     boundSlots,
@@ -2066,6 +2109,8 @@ export function compileTemplatePrompt(
 /** Whether a model ID supports multi-image / reference-to-video generation. */
 export function isR2VCapableModel(modelId: string | undefined): boolean {
   if (!modelId) return false;
+  // Kling 4.5 Preview gateway explicitly rejects refer_image and reference videos
+  if (/^kling-4\.5-preview(?:[-_]|$)/i.test(modelId)) return false;
   return (
     /^doubao-seedance-/i.test(modelId) ||
     /^happyhorse-.*r2v/i.test(modelId) ||

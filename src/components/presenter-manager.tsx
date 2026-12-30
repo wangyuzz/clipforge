@@ -342,7 +342,17 @@ export function PresenterManager({ header }: { header?: React.ReactNode }) {
                       </Button>
                     )}
                     <Button variant="ghost" size="sm" className="text-xs h-8 rounded-lg px-2" onClick={() => startEdit(char)}>{t("characterEdit")}</Button>
-                    <Button variant="ghost" size="sm" className="text-xs h-8 rounded-lg px-2 text-destructive hover:text-destructive" onClick={() => removeCharacter(char.id)}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={locale === "zh" ? `删除主播 ${char.name}` : `Delete ${char.name}`}
+                      title={locale === "zh" ? "删除主播" : "Delete presenter"}
+                      className="text-xs h-8 rounded-lg px-2 text-destructive hover:text-destructive"
+                      onClick={() => {
+                        if (!window.confirm(locale === "zh" ? `确定删除主播「${char.name}」？此操作不可撤销。` : `Delete presenter "${char.name}"?`)) return;
+                        removeCharacter(char.id);
+                      }}
+                    >
                       <LuTrash2 className="w-3 h-3" />
                     </Button>
                   </div>

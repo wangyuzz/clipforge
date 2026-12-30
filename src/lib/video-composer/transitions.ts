@@ -99,13 +99,19 @@ export function getTransitionList(): TransitionConfig[] {
 
 /**
  * Whether a video model accepts a pinned last frame (start/end-frame generation) — the gate for
- * keyframe-chained i2v. Conservative: the ai_start_end allowlist plus the Seedance 2.0/2.5
- * families (their Atlas schemas expose `last_image`); unknown/custom models chain only if explicitly listed.
+ * keyframe-chained i2v. Covers Atlas allowlist models plus Randian hyphenated model IDs
+ * (Seedance 2.0/2.5/2.6, MiniMax-H3, Wan 3.0 / HappyWan, Kling 4.0 / 4.5-preview, Vidu, Veo).
+ * Explicitly excludes models whose backend gateway rejects `last_frame` (e.g. `kling-4.0-flash`).
  */
 export function modelSupportsLastFrame(modelId: string): boolean {
   if (!modelId) return false;
   if (TRANSITIONS.ai_start_end.supportedModels.includes(modelId)) return true;
-  return /seedance-2\.[05]/.test(modelId);
+  const id = modelId.toLowerCase();
+  if (/^kling-4\.0-flash(?:[-_]|$)/.test(id)) return false;
+  if (/seedance-2[.-][056]/.test(id)) return true;
+  if (/^minimax-h3(?:[-_]|$)/.test(id)) return true;
+  if (/^(?:wan3\.0|happywan|kling-4\.|kling-v|vidu|veo)/.test(id)) return true;
+  return false;
 }
 
 // recommend the best transition mode based on the user's configured providers

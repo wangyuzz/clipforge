@@ -26,7 +26,7 @@ export const transcript: NamespaceMessages = {
     batchInvalid: "计划无效，请调整",
     batchQueued: "片段已加入队列，可在版本记录中查看进度。",
     renderProgress: "剪辑输出进度",
-    renderQueued: "排队中",
+    renderQueued: "准备输出",
     renderCancelled: "已取消",
     renderCancel: "取消此输出",
     renderRetry: "按原计划重试",

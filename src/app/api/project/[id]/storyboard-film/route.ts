@@ -1,14 +1,15 @@
 import { authorize, session } from "@/lib/randian-session";
 import { NextRequest, NextResponse } from "next/server";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { writeFile, readFile, mkdir, rm } from "fs/promises";
+import { writeFile, readFile, mkdir, rm, copyFile } from "fs/promises";
+import { existsSync } from "node:fs";
 import { join } from "path";
 import { getDataDir } from "@/lib/paths";
 import { getDb } from "@/lib/db";
-import { scripts, assets, compositions, settings, projects } from "@/lib/db/schema";
-import { and, eq } from "drizzle-orm";
+import { scripts, assets, compositions, settings, projects, aiTasks } from "@/lib/db/schema";
+import { and, desc, eq } from "drizzle-orm";
 import { createProvider } from "@/lib/providers";
 import { ProviderError } from "@/lib/providers/base";
 import { GRID_MAX_SHOTS } from "@/lib/storyboard-grid";
@@ -21,7 +22,24 @@ import {
   referenceQuotaCheck,
   resolveFilmModel,
   FILM_MAX_SECONDS,
+  FILM_SEGMENTED_MAX_SECONDS,
+  FILM_MAX_SHOTS,
 } from "@/lib/storyboard-film";
+import {
+  cleanupFilmJobSegments,
+  filmJobDir,
+  isFilmJobActive,
+  readFilmJob,
+  requestCancelFilmRunner,
+  toPublicFilmJob,
+  tryRegisterFilmRunner,
+  unregisterFilmRunner,
+  writeFilmJob,
+  type ActiveFilmRunner,
+  type FilmJobResult,
+  type FilmJobState,
+} from "@/lib/storyboard-film-job";
+import { getVideoModelCapabilities } from "@/lib/model-capabilities";
 import {
   getVideoModelSpec,
   pickSupportedResolution,
@@ -35,9 +53,16 @@ import {
   type HeroShotPlanInput,
 } from "@/lib/omnimodal-hero";
 import { ATLAS_BASE_URL } from "@/lib/atlas-onekey";
-import { resolveUploadFilePath, toRemoteUsableImage } from "@/lib/remote-image";
-import { ffmpegBin } from "@/lib/ffmpeg-path";
+import { resolveLocalMediaPath, resolveUploadFilePath, toRemoteUsableImage } from "@/lib/remote-image";
+import { ffmpegBin, filterScriptFlag } from "@/lib/ffmpeg-path";
 import { probeMedia } from "@/lib/media-probe";
+import { extractLastFrame } from "@/lib/video-composer/frame-extract";
+import {
+  buildFilmSubtitleCuesForWindow,
+  buildFilmSubtitleFilterStage,
+  buildSegmentedFilmSubtitleCues,
+} from "@/lib/storyboard-film-subtitles";
+import type { ScriptCharacter, Shot } from "@/lib/db/schema";
 import { recordAiTask, updateAiTask } from "@/lib/ai-tasks";
 import { apiError, errText } from "@/lib/api-error";
 
@@ -129,6 +154,449 @@ function shotKeyframe(asset: { filePath?: string | null; thumbnailPath?: string 
 }
 
 /**
+ * GET /api/project/[id]/storyboard-film?scriptId=... — read live or persisted film job progress
+ * so leaving the page or restarting the desktop app reconnects cleanly without losing progress.
+ */
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  if (!/^[a-zA-Z0-9-]+$/.test(id)) {
+    return apiError(req, "无效的项目ID", "Invalid project id", 400);
+  }
+  const db = getDb();
+  let scriptId = req.nextUrl.searchParams.get("scriptId")?.trim() || "";
+  if (!scriptId) {
+    const [active] = await db
+      .select({ id: scripts.id })
+      .from(scripts)
+      .where(eq(scripts.projectId, id))
+      .orderBy(desc(scripts.selected), desc(scripts.version))
+      .limit(1);
+    scriptId = active?.id ?? "";
+  }
+  if (!scriptId) {
+    return NextResponse.json({ job: null });
+  }
+  const job = await readFilmJob(id, scriptId);
+  return NextResponse.json({ job: job ? toPublicFilmJob(job) : null });
+}
+
+/**
+ * DELETE /api/project/[id]/storyboard-film?scriptId=... — immediately stop an active background
+ * film job (keeping any already-paid cloud taskId in the checkpoint so zero quota is wasted),
+ * or permanently dismiss a cancelled/interrupted/failed checkpoint banner with `?dismiss=1`.
+ */
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  if (!/^[a-zA-Z0-9-]+$/.test(id)) {
+    return apiError(req, "无效的项目ID", "Invalid project id", 400);
+  }
+  const scriptId = req.nextUrl.searchParams.get("scriptId")?.trim() || "";
+  if (!scriptId) {
+    return apiError(req, "缺少 scriptId", "Missing scriptId", 400);
+  }
+  const dismiss = req.nextUrl.searchParams.get("dismiss") === "1";
+  const cancelledRunning = requestCancelFilmRunner(id, scriptId);
+  const existing = await readFilmJob(id, scriptId);
+  if (existing && existing.status !== "done") {
+    existing.status = "cancelled";
+    existing.stage = "cancelled";
+    existing.cancelRequested = true;
+    if (dismiss) existing.dismissed = true;
+    else existing.dismissed = false;
+    existing.error = undefined;
+    await writeFilmJob(existing);
+  }
+  return NextResponse.json({
+    ok: true,
+    cancelledRunning,
+    job: existing ? toPublicFilmJob(existing) : null,
+  });
+}
+
+class FilmJobCancelledError extends Error {
+  constructor() {
+    super("已停止连贯整片生成");
+    this.name = "FilmJobCancelledError";
+  }
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Execute a persisted continuous film job in a detached background worker.
+ * - Never aborts on HTTP client disconnect (page switches keep running!).
+ * - Persists every segment's cloud `taskId` BEFORE polling and caches downloaded MP4s + tail frames on disk.
+ * - Resuming after an app restart reuses finished segments and polls any in-flight `taskId` with zero duplicate billing.
+ */
+function launchPersistedFilmJob(
+  job: FilmJobState,
+  apiKey: string,
+  shots: Shot[],
+  characters: ScriptCharacter[] | null | undefined,
+  preAcquiredRunner?: ActiveFilmRunner,
+  liveVideoSpec?: { resolutions: string[]; durations: number[]; defaultDuration?: number },
+): Promise<FilmJobResult> {
+  let runner: ActiveFilmRunner;
+  if (preAcquiredRunner) {
+    runner = preAcquiredRunner;
+  } else {
+    const claim = tryRegisterFilmRunner(job.projectId, job.scriptId);
+    if (!claim.acquired) {
+      return Promise.reject(new Error("已有连贯整片任务正在后台运行中"));
+    }
+    runner = claim.runner;
+  }
+  const provider = createProvider({ name: job.provider, apiKey, baseUrl: job.baseUrl });
+  const jobDir = filmJobDir(job.projectId, job.scriptId);
+
+  const checkCancelled = () => {
+    if (runner.cancelRequested || runner.abortController.signal.aborted) {
+      throw new FilmJobCancelledError();
+    }
+  };
+
+  const writeIfActive = async () => {
+    checkCancelled();
+    await writeFilmJob(job);
+  };
+
+  const planSegmentRefs = (shotCount: number, hasTailSlot: boolean) => {
+    const sheetCount = job.characterSheetUrl ? 1 : 0;
+    let used = sheetCount + shotCount;
+    const includeTail = hasTailSlot && referenceQuotaCheck(used + 1, job.model, job.provider).ok;
+    if (includeTail) used += 1;
+    const includeProduct =
+      Boolean(job.productImageUrl) && referenceQuotaCheck(used + 1, job.model, job.provider).ok;
+    if (includeProduct) used += 1;
+    return { includeTail, includeProduct, totalRefs: used };
+  };
+
+  const pollCloudTask = async (taskId: string, rowId: string | null): Promise<string> => {
+    const deadline = Date.now() + 14 * 60 * 1000;
+    let consecutiveErrors = 0;
+    job.stage = "generating";
+    await writeIfActive();
+    while (Date.now() < deadline) {
+      checkCancelled();
+      await sleepAbortable(3000, runner.abortController.signal);
+      checkCancelled();
+      try {
+        const state = await provider.getTaskStatus(taskId);
+        checkCancelled();
+        consecutiveErrors = 0;
+        if (state.status === "failed" || state.status === "cancelled") {
+          throw new ProviderError(state.error || "整片视频生成失败", "TASK_FAILED", job.provider);
+        }
+        if (typeof state.progress === "number" && Number.isFinite(state.progress)) {
+          const pct = Math.min(99, Math.max(0, Math.round(state.progress)));
+          if (job.progress !== pct) {
+            job.progress = pct;
+            await writeIfActive();
+          }
+        }
+        if (state.status === "completed") {
+          const videoUrl = state.result && "videoUrls" in state.result ? state.result.videoUrls?.[0] : undefined;
+          if (!videoUrl) {
+            await updateAiTask(rowId, { status: "unknown", error: "任务完成但未返回视频地址" });
+            throw new Error("任务完成但未返回视频地址");
+          }
+          await updateAiTask(rowId, { status: "completed", resultUrls: [videoUrl], error: null });
+          return videoUrl;
+        }
+      } catch (err) {
+        if (err instanceof FilmJobCancelledError) throw err;
+        if (err instanceof ProviderError && err.code === "TASK_FAILED") throw err;
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 10) throw err;
+      }
+    }
+    throw new Error("整片生成等待超时，云端任务仍在运行，稍后可自动恢复取回");
+  };
+
+  const work = (async (): Promise<FilmJobResult> => {
+    try {
+      await mkdir(jobDir, { recursive: true });
+      job.status = "running";
+      job.cancelRequested = false;
+      job.dismissed = false;
+      job.error = undefined;
+      await writeIfActive();
+
+      const sheetRemote = job.characterSheetUrl ? await toRemoteUsableImage(job.characterSheetUrl) : undefined;
+      const productRemote = job.productImageUrl ? await toRemoteUsableImage(job.productImageUrl) : undefined;
+      const keyframeRemotes = await Promise.all(job.keyframes.map(toRemoteUsableImage));
+
+      const segmentBuffers: Buffer[] = [];
+      const taskIds: string[] = [];
+      let lastModelId = job.model;
+      let previousTailDataUri: string | undefined;
+
+      for (let segIdx = 0; segIdx < job.segments.length; segIdx++) {
+        const seg = job.segments[segIdx];
+        const segShots = seg.shotIndices.map((idx) => shots[idx]).filter((s): s is Shot => Boolean(s));
+        job.segmentIndex = segIdx + 1;
+        job.segmentDuration = seg.duration;
+
+        // 1. Reuse already-downloaded segment file on resume (zero extra cost).
+        const cachedSegPath = seg.fileName ? join(jobDir, seg.fileName) : "";
+        if (cachedSegPath && existsSync(cachedSegPath)) {
+          const segBuf = await readFile(cachedSegPath);
+          segmentBuffers.push(segBuf);
+          if (seg.taskId) taskIds.push(seg.taskId);
+          if (seg.modelId) lastModelId = seg.modelId;
+          previousTailDataUri = undefined;
+          if (segIdx + 1 < job.segments.length) {
+            const cachedTailPath = seg.tailFileName ? join(jobDir, seg.tailFileName) : "";
+            if (cachedTailPath && existsSync(cachedTailPath)) {
+              const tailBytes = await readFile(cachedTailPath);
+              previousTailDataUri = `data:image/jpeg;base64,${tailBytes.toString("base64")}`;
+            } else {
+              try {
+                const extracted = await extractLastFrame(cachedSegPath);
+                if (extracted) {
+                  const tailFile = `tail_${segIdx}.jpg`;
+                  await copyFile(extracted, join(jobDir, tailFile));
+                  await rm(extracted, { force: true }).catch(() => {});
+                  seg.tailFileName = tailFile;
+                  await writeFilmJob(job);
+                  const tailBytes = await readFile(join(jobDir, tailFile));
+                  previousTailDataUri = `data:image/jpeg;base64,${tailBytes.toString("base64")}`;
+                }
+              } catch {
+                // best-effort continuity anchor
+              }
+            }
+          }
+          continue;
+        }
+
+        // 2. Check explicit user cancellation before polling or submitting.
+        checkCancelled();
+
+        let segBuf: Buffer;
+        if (seg.taskId) {
+          // Already paid & submitted before an app restart — NEVER resubmit; poll existing taskId.
+          taskIds.push(seg.taskId);
+          if (seg.modelId) lastModelId = seg.modelId;
+          try {
+            const videoUrl = await pollCloudTask(seg.taskId, seg.aiTaskRowId ?? null);
+            checkCancelled();
+            segBuf = await loadVideoBuffer(videoUrl, runner.abortController.signal);
+            checkCancelled();
+          } catch (error) {
+            if (error instanceof FilmJobCancelledError) throw error;
+            const failed = error instanceof ProviderError && error.code === "TASK_FAILED";
+            const message = error instanceof Error ? error.message : String(error);
+            await updateAiTask(seg.aiTaskRowId ?? null, { status: failed ? "failed" : "unknown", error: message });
+            if (failed) {
+              // Cloud definitively rejected this taskId; clear it so a later manual retry can submit fresh.
+              seg.taskId = undefined;
+              seg.aiTaskRowId = null;
+            }
+            throw error;
+          }
+        } else {
+          job.stage = "submitting";
+          job.progress = 0;
+          await writeIfActive();
+          const segShotRefs = seg.shotIndices
+            .map((idx) => keyframeRemotes[idx])
+            .filter((u): u is string => Boolean(u));
+          const refPlan = planSegmentRefs(segShotRefs.length, Boolean(previousTailDataUri));
+          const canAttachTail = refPlan.includeTail && Boolean(previousTailDataUri);
+          const canAttachProduct = refPlan.includeProduct && Boolean(productRemote);
+          const segPrompt = buildStoryboardFilmPrompt(
+            segShots,
+            characters,
+            {
+              characterSheet: !!sheetRemote,
+              productImage: canAttachProduct,
+              previousTail: canAttachTail,
+            },
+            { targetSeconds: seg.duration },
+          );
+          const segRefs = [
+            ...(sheetRemote ? [sheetRemote] : []),
+            ...(canAttachProduct && productRemote ? [productRemote] : []),
+            ...(canAttachTail && previousTailDataUri ? [previousTailDataUri] : []),
+            ...segShotRefs,
+          ];
+          const segOptions = {
+            ...(job.options ?? {}),
+            ...(liveVideoSpec ? { videoSpec: liveVideoSpec } : {}),
+            modelId: job.model,
+            mode: "video-to-video" as const,
+            prompt: segPrompt,
+            referenceImageUrls: segRefs,
+            duration: seg.duration,
+            width: job.width,
+            height: job.height,
+            ...(job.resolution ? { resolution: job.resolution } : {}),
+            audioEnabled: true,
+            ...(job.allowCustomPassthrough && { allowCustomPassthrough: true }),
+          };
+          if (!provider.submitVideoTask || !provider.waitForTask) {
+            const result = await provider.generateVideo(segOptions);
+            checkCancelled();
+            segBuf = await loadVideoBuffer(result.videoUrls?.[0], runner.abortController.signal);
+            checkCancelled();
+            if (result.taskId) {
+              seg.taskId = result.taskId;
+              taskIds.push(result.taskId);
+            }
+            lastModelId = result.modelId || lastModelId;
+            seg.modelId = lastModelId;
+          } else {
+            const { taskId, modelId } = await provider.submitVideoTask(segOptions);
+            const rowId = await recordAiTask({
+              projectId: job.projectId,
+              scriptId: job.scriptId,
+              provider: job.provider,
+              model: modelId,
+              mediaType: "video",
+              mode: "video-to-video",
+              prompt: segPrompt,
+              taskId,
+            });
+            // Persist paid taskId to disk IMMEDIATELY before polling (even if cancel raced with submit!).
+            seg.taskId = taskId;
+            seg.modelId = modelId;
+            seg.aiTaskRowId = rowId;
+            taskIds.push(taskId);
+            lastModelId = modelId;
+            if (runner.cancelRequested || runner.abortController.signal.aborted) {
+              job.status = "cancelled";
+              job.stage = "cancelled";
+              job.cancelRequested = true;
+              job.error = undefined;
+              await writeFilmJob(job);
+              throw new FilmJobCancelledError();
+            }
+            await writeFilmJob(job);
+            try {
+              const videoUrl = await pollCloudTask(taskId, rowId);
+              checkCancelled();
+              segBuf = await loadVideoBuffer(videoUrl, runner.abortController.signal);
+              checkCancelled();
+            } catch (error) {
+              if (error instanceof FilmJobCancelledError) throw error;
+              const failed = error instanceof ProviderError && error.code === "TASK_FAILED";
+              const message = error instanceof Error ? error.message : String(error);
+              await updateAiTask(rowId, { status: failed ? "failed" : "unknown", error: message });
+              if (failed) {
+                seg.taskId = undefined;
+                seg.aiTaskRowId = null;
+              }
+              throw error;
+            }
+          }
+        }
+
+        // Persist downloaded segment MP4 so future restarts never re-generate it.
+        const segFileName = `seg_${segIdx}.mp4`;
+        const segDiskPath = join(jobDir, segFileName);
+        await writeFile(segDiskPath, segBuf);
+        seg.fileName = segFileName;
+        segmentBuffers.push(segBuf);
+
+        previousTailDataUri = undefined;
+        if (segIdx + 1 < job.segments.length) {
+          checkCancelled();
+          job.stage = "extracting_tail";
+          await writeIfActive();
+          try {
+            const extracted = await extractLastFrame(segDiskPath);
+            if (extracted) {
+              const tailFile = `tail_${segIdx}.jpg`;
+              await copyFile(extracted, join(jobDir, tailFile));
+              await rm(extracted, { force: true }).catch(() => {});
+              seg.tailFileName = tailFile;
+              const tailBytes = await readFile(join(jobDir, tailFile));
+              previousTailDataUri = `data:image/jpeg;base64,${tailBytes.toString("base64")}`;
+            }
+          } catch {
+            // best-effort continuity anchor
+          }
+        }
+        await writeIfActive();
+      }
+
+      // 3. Finalize: stitch (if multi-scene) + burn crisp subtitles + persist composition.
+      checkCancelled();
+      job.stage = "stitching";
+      job.progress = 96;
+      await writeIfActive();
+
+      const size = { width: job.width, height: job.height };
+      const saved =
+        job.segments.length === 1
+          ? await persistFilmFromBuffer(job.projectId, job.scriptId, segmentBuffers[0], lastModelId, size, {
+              burnSubtitles: job.burnSubtitles,
+              shots,
+            })
+          : await persistSegmentedFilm(job.projectId, job.scriptId, segmentBuffers, lastModelId, size, {
+              burnSubtitles: job.burnSubtitles,
+              segmentShots: job.segments.map((s) => s.shotIndices.map((idx) => shots[idx]).filter((x): x is Shot => Boolean(x))),
+              segmentPlannedDurations: job.segments.map((s) => s.duration),
+            });
+
+      const finalResult: FilmJobResult = {
+        ...saved,
+        taskId: taskIds.join(","),
+        modelId: lastModelId,
+        seconds: job.totalSeconds,
+        segmentCount: job.segments.length,
+      };
+      // Re-check cancellation right before transitioning to done so a late cancel during FFmpeg never gets overwritten.
+      checkCancelled();
+      job.status = "done";
+      job.stage = "done";
+      job.progress = 100;
+      job.result = finalResult;
+      job.error = undefined;
+      await writeFilmJob(job);
+      await cleanupFilmJobSegments(job.projectId, job.scriptId, job);
+      return finalResult;
+    } catch (error) {
+      if (error instanceof FilmJobCancelledError || runner.cancelRequested) {
+        const disk = await readFilmJob(job.projectId, job.scriptId).catch(() => null);
+        job.status = "cancelled";
+        job.stage = "cancelled";
+        job.cancelRequested = true;
+        job.dismissed = Boolean(disk?.dismissed);
+        job.error = undefined;
+        await writeFilmJob(job).catch(() => {});
+        throw error;
+      }
+      const msg = error instanceof Error ? error.message : String(error);
+      job.status = "failed";
+      job.stage = "failed";
+      job.error = msg;
+      await writeFilmJob(job).catch(() => {});
+      throw error;
+    } finally {
+      unregisterFilmRunner(job.projectId, job.scriptId, runner);
+    }
+  })();
+
+  runner.promise = work.then(() => undefined, () => undefined);
+  return work;
+}
+
+/**
  * POST /api/project/[id]/storyboard-film — grid to full film (九宫格→一键整片).
  *
  * Feeds every shot's keyframe (typically the storyboard grid's cropped cells) as
@@ -146,8 +614,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return apiError(req, "无效的项目ID", "Invalid project id", 400);
     }
     const body = await req.json();
-    const denied = authorize(req, body, "video");
-    if (denied) return denied;
     const {
       scriptId,
       provider: providerName,
@@ -156,6 +622,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       baseUrl,
       options,
       characterSheetUrl,
+      productImageUrl,
+      useProductReference,
+      burnSubtitles,
+      background,
+      resume,
+      forceReplace,
+      recoverTask,
+      stream: wantStream,
       dryRun,
       spendCapCny,
       acknowledgeOverCap,
@@ -173,6 +647,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       options?: Record<string, unknown>;
       /** Presenter's multi-view sheet — leads reference_images as the identity anchor (@Image1) */
       characterSheetUrl?: string;
+      /** Hero product photo — locks product appearance across all scenes when within quota */
+      productImageUrl?: string;
+      /** Explicit toggle from UI; when false, never fall back to project.productImages[0] */
+      useProductReference?: boolean;
+      /** Burn script voiceover subtitles into the final film via FFmpeg (default true) */
+      burnSubtitles?: boolean;
+      /** Run detached in the background and return immediately so leaving the page never interrupts generation */
+      background?: boolean;
+      /** Resume an interrupted/partial film job from its saved checkpoint without re-submitting paid tasks */
+      resume?: boolean;
+      /** Explicit user confirmation to replace an existing resumable checkpoint with a brand-new job */
+      forceReplace?: boolean;
+      /** Recover an orphaned cloud video task (shotId == null) directly into compositions */
+      recoverTask?: { taskId: string; provider: string; model?: string; aiTaskRowId?: string; burnSubtitles?: boolean };
+      /** Stream real-time SSE progress updates per scene/segment */
+      stream?: boolean;
       /** Preview only: return the full film prompt + counts + warnings, submit nothing, spend nothing */
       dryRun?: boolean;
       /** Refuse to submit when the estimate exceeds this many yuan (0/omitted = no cap) */
@@ -192,6 +682,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const useHeroShot = heroShotMode === true || (Boolean(omnimodalHero) && typeof omnimodalHero === "object");
     if (useHeroShot) {
+      const deniedHero = authorize(req, body, "video");
+      if (deniedHero) return deniedHero;
       return handleHeroShotFilm(req, {
         projectId: id,
         scriptId,
@@ -215,29 +707,205 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     const db = getDb();
+
+    // Flow A: Recover a legacy/orphaned cloud film task (shotId == null) directly into compositions.
+    // Authorized using the task's own provider/model (polling already-paid tasks never bills again).
+    if (recoverTask?.taskId && recoverTask?.provider) {
+      const authBody = {
+        ...body,
+        provider: recoverTask.provider,
+        model: recoverTask.model || model || "",
+      };
+      const deniedRecover = authorize(req, authBody, "video");
+      if (deniedRecover) return deniedRecover;
+      const effectiveApiKey = typeof authBody.apiKey === "string" && authBody.apiKey.trim() ? authBody.apiKey.trim() : apiKey;
+      const effectiveBaseUrl = typeof authBody.baseUrl === "string" && authBody.baseUrl.trim() ? authBody.baseUrl.trim() : (baseUrl?.trim() || "");
+      if (!effectiveApiKey) {
+        return apiError(req, "缺少 API Key，请先登录燃点账号或配置平台", "Missing API key", 400);
+      }
+      const [recScript] = await db
+        .select()
+        .from(scripts)
+        .where(and(eq(scripts.id, scriptId), eq(scripts.projectId, id)));
+      const recProvider = createProvider({
+        name: recoverTask.provider,
+        apiKey: effectiveApiKey,
+        baseUrl: effectiveBaseUrl,
+      });
+      const state = await recProvider.getTaskStatus(recoverTask.taskId);
+      if (state.status === "failed" || state.status === "cancelled") {
+        if (recoverTask.aiTaskRowId) {
+          await updateAiTask(recoverTask.aiTaskRowId, { status: "failed", error: state.error || "云端生成失败" });
+        }
+        return NextResponse.json({ status: "failed", error: state.error || "云端视频任务已失败" });
+      }
+      if (state.status !== "completed") {
+        if (recoverTask.aiTaskRowId) {
+          await updateAiTask(recoverTask.aiTaskRowId, { status: "processing", error: null });
+        }
+        return NextResponse.json({
+          status: state.status,
+          progress: typeof state.progress === "number" ? state.progress : undefined,
+        });
+      }
+      const videoUrl = state.result && "videoUrls" in state.result ? state.result.videoUrls?.[0] : undefined;
+      if (!videoUrl) {
+        return apiError(req, "云端任务已完成但未返回视频地址", "Task completed without video URL", 502);
+      }
+      const buf = await loadVideoBuffer(videoUrl);
+      const saved = await persistFilmFromBuffer(
+        id,
+        scriptId,
+        buf,
+        recoverTask.model || model || "video",
+        undefined,
+        {
+          burnSubtitles: recoverTask.burnSubtitles === true,
+          shots: Array.isArray(recScript?.shots) ? recScript.shots : undefined,
+        },
+      );
+      if (recoverTask.aiTaskRowId) {
+        await db
+          .update(aiTasks)
+          .set({
+            status: "completed",
+            resultUrls: [videoUrl],
+            compositionId: saved.compositionId,
+            error: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(aiTasks.id, recoverTask.aiTaskRowId));
+      }
+      return NextResponse.json({ status: "completed", ...saved });
+    }
+
+    // Flow B: Resume an interrupted or partially completed background film job from disk checkpoint
+    // without re-submitting any already-billed cloud taskId.
+    if (resume === true) {
+      const existing = await readFilmJob(id, scriptId);
+      if (!existing) {
+        return apiError(req, "未找到可恢复的连贯整片任务", "No resumable film job found", 404);
+      }
+      if (isFilmJobActive(id, scriptId)) {
+        return NextResponse.json({ started: false, alreadyRunning: true, job: toPublicFilmJob(existing) });
+      }
+      if (existing.status === "done" && existing.result) {
+        return NextResponse.json({ started: false, job: toPublicFilmJob(existing), ...existing.result });
+      }
+      // Authorize against the checkpoint's original provider/model (auto-resume omits top-level model/provider).
+      const resumeAuthBody = {
+        ...body,
+        provider: existing.provider,
+        model: existing.model,
+      };
+      const deniedResume = authorize(req, resumeAuthBody, "video");
+      if (deniedResume) return deniedResume;
+      const resumeApiKey =
+        typeof resumeAuthBody.apiKey === "string" && resumeAuthBody.apiKey.trim()
+          ? resumeAuthBody.apiKey.trim()
+          : apiKey;
+      if (!resumeApiKey) {
+        return apiError(req, "缺少 API Key，请先登录燃点账号再恢复任务", "Missing API key to resume film job", 400);
+      }
+      const [resumeScript] = await db
+        .select()
+        .from(scripts)
+        .where(and(eq(scripts.id, scriptId), eq(scripts.projectId, id)));
+      if (!resumeScript && !existing.snapshotShots?.length) {
+        return apiError(req, "脚本不存在", "Script not found", 404);
+      }
+      // Synchronously claim the runner slot before any disk write to eliminate concurrent resume races.
+      const claim = tryRegisterFilmRunner(id, scriptId);
+      if (!claim.acquired) {
+        if (claim.cancelling) {
+          return apiError(
+            req,
+            "上一个任务正在安全停止并保存云端记录，请稍等 2 秒后再恢复",
+            "Previous job is finalizing cancellation and saving its checkpoint; please retry in 2 seconds.",
+            409,
+          );
+        }
+        return NextResponse.json({ started: false, alreadyRunning: true, job: toPublicFilmJob(existing) });
+      }
+      const resumeShots =
+        Array.isArray(existing.snapshotShots) && existing.snapshotShots.length > 0
+          ? existing.snapshotShots
+          : Array.isArray(resumeScript?.shots)
+            ? resumeScript.shots
+            : [];
+      const resumeChars =
+        existing.snapshotCharacters !== undefined ? existing.snapshotCharacters : resumeScript?.characters;
+      existing.status = "running";
+      existing.cancelRequested = false;
+      existing.dismissed = false;
+      existing.error = undefined;
+      if (typeof burnSubtitles === "boolean") existing.burnSubtitles = burnSubtitles;
+      try {
+        await writeFilmJob(existing);
+      } catch (err) {
+        unregisterFilmRunner(id, scriptId, claim.runner);
+        throw err;
+      }
+      const liveResumeSpec =
+        existing.provider === "randian" ? session(req)?.account.videoSpecs?.[existing.model] : undefined;
+      void launchPersistedFilmJob(existing, resumeApiKey, resumeShots, resumeChars, claim.runner, liveResumeSpec).catch((err) => {
+        if (!(err instanceof FilmJobCancelledError)) {
+          console.error("[storyboard-film] background resume failed:", err);
+        }
+      });
+      return NextResponse.json({ started: true, resumed: true, job: toPublicFilmJob(existing) }, { status: 202 });
+    }
+
+    // Standard new generation / dryRun authorization
+    const denied = authorize(req, body, "video");
+    if (denied) return denied;
+    const effectiveApiKey = typeof body.apiKey === "string" && body.apiKey.trim() ? body.apiKey.trim() : apiKey;
+    const effectiveBaseUrl = typeof body.baseUrl === "string" && body.baseUrl.trim() ? body.baseUrl.trim() : baseUrl;
+
+    const [projectRow] = await db
+      .select({ productImages: projects.productImages })
+      .from(projects)
+      .where(eq(projects.id, id));
+    const candidateProductUrl =
+      useProductReference === false
+        ? undefined
+        : typeof productImageUrl === "string" && productImageUrl.trim()
+          ? productImageUrl.trim()
+          : Array.isArray(projectRow?.productImages) && typeof projectRow.productImages[0] === "string"
+            ? projectRow.productImages[0].trim()
+            : undefined;
+    // Validate optional product reference readability up front so a missing file never aborts a paid run.
+    const resolvedProductImageUrl =
+      candidateProductUrl &&
+      (/^(?:https?:\/\/|data:)/i.test(candidateProductUrl) || Boolean(resolveLocalMediaPath(candidateProductUrl)))
+        ? candidateProductUrl
+        : undefined;
     const [script] = await db
       .select()
       .from(scripts)
       .where(and(eq(scripts.id, scriptId), eq(scripts.projectId, id)));
     if (!script) return apiError(req, "脚本不存在", "Script not found", 404);
     const shots = Array.isArray(script.shots) ? script.shots : [];
+    const supportsSegmented = providerName === "randian";
+    const maxShots = supportsSegmented ? FILM_MAX_SHOTS : GRID_MAX_SHOTS;
+    const maxTotalSeconds = supportsSegmented ? FILM_SEGMENTED_MAX_SECONDS : FILM_MAX_SECONDS;
     if (shots.length < 2) {
       return apiError(req, "分镜太少，一键整片至少需要 2 个分镜", "Too few shots — the film pass needs at least 2", 400);
     }
-    if (shots.length > GRID_MAX_SHOTS) {
+    if (shots.length > maxShots) {
       return apiError(
         req,
-        `一键整片最多 ${GRID_MAX_SHOTS} 个分镜（当前 ${shots.length} 个）——长脚本请用逐镜生成+成片合成`,
-        `The film pass holds at most ${GRID_MAX_SHOTS} shots (this script has ${shots.length}) — use per-shot generation + compose for longer scripts`,
+        `一键整片最多 ${maxShots} 个分镜（当前 ${shots.length} 个）——长脚本请用逐镜生成+成片合成`,
+        `The film pass holds at most ${maxShots} shots (this script has ${shots.length}) — use per-shot generation + compose for longer scripts`,
         400
       );
     }
     const totalSec = filmTotalSeconds(shots);
-    if (totalSec > FILM_MAX_SECONDS) {
+    if (totalSec > maxTotalSeconds) {
       return apiError(
         req,
-        `脚本总时长 ${Math.round(totalSec)} 秒超过单次生成上限 ${FILM_MAX_SECONDS} 秒——请缩短脚本，或用逐镜生成+成片合成`,
-        `Total script duration ${Math.round(totalSec)}s exceeds the ${FILM_MAX_SECONDS}s single-generation cap — shorten the script or use per-shot generation + compose`,
+        `脚本总时长 ${Math.round(totalSec)} 秒超过整片生成上限 ${maxTotalSeconds} 秒——请缩短脚本，或用逐镜生成+成片合成`,
+        `Total script duration ${Math.round(totalSec)}s exceeds the ${maxTotalSeconds}s film cap — shorten the script or use per-shot generation + compose`,
         400
       );
     }
@@ -247,6 +915,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const allowCustomPassthrough = providerName === "randian" || await resolveRelayPassthrough(db, allowCustomModel);
     const choice = resolveFilmModel(model, { allowCustomPassthrough });
     if (choice.model !== model) return apiError(req, "请选择支持分镜的燃点视频模型", "Unsupported Randian video model", 400);
+    const filmModelCaps = getVideoModelCapabilities(choice.model, undefined, providerName);
+    if (filmModelCaps.referenceImages === false) {
+      return apiError(
+        req,
+        `模型 ${choice.model} 不支持多图参考整片生成，请切换为 Seedance 2.0/2.5、Wan 3.0 或 MiniMax-H3 等多图视频模型`,
+        `Model ${choice.model} does not support multi-image film generation; switch to Seedance 2.0/2.5, Wan 3.0, or MiniMax-H3.`,
+        400,
+      );
+    }
     const liveSpecs = session(req)?.account.videoSpecs;
     const fit = filmDurationFit(shots, choice.model, liveSpecs);
     const randianSpec = providerName === "randian" ? getVideoModelSpec(choice.model, liveSpecs) : undefined;
@@ -268,7 +945,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         "This OpenAI-compatible video adapter accepts a single input image. Generate individual shots on the Assets page and compose them there.", 400);
     }
     const platform = providerName || "atlas-cloud";
-    const configuredEndpoint = baseUrl?.trim() || (platform === "atlas-cloud" ? ATLAS_BASE_URL : "");
+    const configuredEndpoint = effectiveBaseUrl?.trim() || (platform === "atlas-cloud" ? ATLAS_BASE_URL : "");
     const url = URL.canParse(configuredEndpoint) ? new URL(configuredEndpoint) : undefined;
     if (url) url.pathname = url.pathname.replace(/\/+$/, "");
     const endpoint = url?.href || configuredEndpoint;
@@ -279,22 +956,60 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         ? fitRandianSize(rawSize.width, rawSize.height, choice.model, liveSpecs)
         : { ...rawSize, resolution: undefined };
     const size = { width: fittedSize.width, height: fittedSize.height };
+    // Unified reference-slot planner shared by dryRun preview, quota checks, prompt compilation,
+    // and actual submission. Continuity (previous scene tail) takes priority over the optional
+    // product photo whenever reference slots are tight.
+    const planSegmentRefs = (shotCount: number, hasTailSlot: boolean) => {
+      const sheetCount = characterSheetUrl ? 1 : 0;
+      let used = sheetCount + shotCount;
+      const includeTail =
+        hasTailSlot && referenceQuotaCheck(used + 1, choice.model, providerName).ok;
+      if (includeTail) used += 1;
+      const includeProduct =
+        Boolean(resolvedProductImageUrl) &&
+        referenceQuotaCheck(used + 1, choice.model, providerName).ok;
+      if (includeProduct) used += 1;
+      return { includeTail, includeProduct, totalRefs: used };
+    };
+    const singlePlan = !autoSegmented ? planSegmentRefs(shots.length, false) : null;
+    const segmentRefPlans = autoSegmented
+      ? segments.map((seg, idx) => planSegmentRefs(seg.shots.length, idx > 0))
+      : [];
     const prompt = autoSegmented
       ? segments
-          .map(
-            (seg, idx) =>
-              `=== 第 ${idx + 1}/${segments.length} 段（${seg.duration} 秒）===\n` +
-              buildStoryboardFilmPrompt(seg.shots, script.characters, { characterSheet: !!characterSheetUrl }, { targetSeconds: seg.duration }),
-          )
+          .map((seg, idx) => {
+            const refPlan = segmentRefPlans[idx];
+            return (
+              `=== 第 ${idx + 1}/${segments.length} 场（${seg.duration} 秒）===\n` +
+              buildStoryboardFilmPrompt(
+                seg.shots,
+                script.characters,
+                {
+                  characterSheet: !!characterSheetUrl,
+                  productImage: refPlan.includeProduct,
+                  previousTail: refPlan.includeTail,
+                },
+                { targetSeconds: seg.duration },
+              )
+            );
+          })
           .join("\n\n")
-      : buildStoryboardFilmPrompt(shots, script.characters, { characterSheet: !!characterSheetUrl }, { targetSeconds: plannedTotalSeconds });
+      : buildStoryboardFilmPrompt(
+          shots,
+          script.characters,
+          { characterSheet: !!characterSheetUrl, productImage: Boolean(singlePlan?.includeProduct) },
+          { targetSeconds: plannedTotalSeconds },
+        );
     const dialogueWarnings = dialogueDensityWarnings(shots);
+    const shouldBurnSubtitles = burnSubtitles !== false;
     const rawCap = Number(spendCapCny);
     const cap = Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 0;
     const checkCap = cap > 0 && acknowledgeOverCap !== true;
     if (dryRun || confirmedPreviewKey !== undefined || checkCap) {
       // Randian model discovery provides no verified yuan rate. Require explicit confirmation.
-      const plannedRefs = shots.length + (characterSheetUrl ? 1 : 0);
+      const plannedRefs = autoSegmented
+        ? Math.max(...segmentRefPlans.map((p) => p.totalRefs))
+        : (singlePlan?.totalRefs ?? shots.length + (characterSheetUrl ? 1 : 0));
       const preview = {
         dryRun: true,
         prompt,
@@ -311,14 +1026,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           segmentDurations: segments.map((s) => s.duration),
         }),
         referenceImages: plannedRefs,
-        referenceQuota: referenceQuotaCheck(plannedRefs, choice.model),
+        referenceQuota: referenceQuotaCheck(plannedRefs, choice.model, providerName),
         dialogueWarnings,
         ...size,
         platform: url?.host || platform,
       };
       // 只返回摘要。换平台、接入点、模型、分辨率、脚本或报价后，需要重新确认。
       const confirmation = [
-        id, scriptId, platform, endpoint, cap, preview,
+        id, scriptId, platform, endpoint, cap, preview, shouldBurnSubtitles,
         options?.fps, options?.seed, options?.motionStrength, options?.negativePrompt,
       ];
       const previewKey = createHash("sha256").update(JSON.stringify(confirmation)).digest("hex");
@@ -354,7 +1069,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!providerName) {
       return apiError(req, "缺少 provider", "Missing provider", 400);
     }
-    if (!apiKey) {
+    if (!effectiveApiKey) {
       return apiError(req, "缺少 API Key，请先在设置中配置视频平台", "Missing API key — configure a video provider in settings first", 400);
     }
 
@@ -377,11 +1092,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       );
     }
     // remote providers can't reach localhost: local /api/files keyframes travel as Base64.
-    // With a character sheet it leads the array (@Image1 = identity anchor, shots shift to @Image2..)
-    const refInputs = [...(characterSheetUrl ? [characterSheetUrl] : []), ...keyframes];
-    // pre-spend quota gate: a reference count over the model's schema limit is a guaranteed
-    // upstream rejection — block BEFORE the paid submit instead of paying to find out
-    const quota = referenceQuotaCheck(refInputs.length, choice.model);
+    // Order: [characterSheet?, productImage?, ...keyframes] matching buildStoryboardFilmPrompt.
+    const refInputs = [
+      ...(characterSheetUrl ? [characterSheetUrl] : []),
+      ...(singlePlan?.includeProduct && resolvedProductImageUrl ? [resolvedProductImageUrl] : []),
+      ...keyframes,
+    ];
+    // pre-spend quota gate: validate every segment (when auto-segmented) or the whole film
+    // against the model's real reference-image limit BEFORE any paid submit runs
+    const maxRefsNeeded = autoSegmented
+      ? Math.max(...segmentRefPlans.map((p) => p.totalRefs))
+      : refInputs.length;
+    const quota = referenceQuotaCheck(maxRefsNeeded, choice.model, providerName);
     if (!quota.ok) {
       return apiError(
         req,
@@ -390,177 +1112,188 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         400
       );
     }
-    const referenceImageUrls = (await Promise.all(refInputs.map(toRemoteUsableImage))).filter(
-      (u): u is string => !!u
-    );
+    // Protect any existing un-dismissed resumable checkpoint (which holds already-paid cloud taskIds)
+    // from accidental overwrite unless the caller explicitly passed `forceReplace: true`.
+    const previousJob = await readFilmJob(id, scriptId);
+    if (previousJob && !isFilmJobActive(id, scriptId) && toPublicFilmJob(previousJob).resumable && forceReplace !== true) {
+      return NextResponse.json(
+        {
+          code: "FILM_CHECKPOINT_EXISTS",
+          job: toPublicFilmJob(previousJob),
+          error: errText(
+            req,
+            "检测到未完成的断点任务（包含已提交云端的场次），建议优先从断点继续取回；如需放弃断点重新生成，请先点击「忽略」或确认覆盖。",
+            "An unfinished checkpoint with already-submitted cloud scenes exists. Resume it to avoid double-billing, or dismiss it first.",
+          ),
+        },
+        { status: 409 },
+      );
+    }
 
-    const duration = plannedTotalSeconds;
-    const provider = createProvider({ name: providerName, apiKey, baseUrl: configuredEndpoint });
-
-    // Auto-segmented generation when the script exceeds the model's single-call ceiling
-    // (e.g. a 25s script on a 15s Seedance model -> 2 clean segments + FFmpeg stitch).
-    if (autoSegmented) {
-      const sheetRemote = characterSheetUrl ? await toRemoteUsableImage(characterSheetUrl) : undefined;
-      const keyframeRemotes = await Promise.all(keyframes.map(toRemoteUsableImage));
-      const segmentBuffers: Buffer[] = [];
-      const taskIds: string[] = [];
-      let lastModelId = choice.model;
-      for (const seg of segments) {
-        const segPrompt = buildStoryboardFilmPrompt(
-          seg.shots,
-          script.characters,
-          { characterSheet: !!sheetRemote },
-          { targetSeconds: seg.duration },
+    // Synchronously claim the in-process runner slot BEFORE any disk write so concurrent double-clicks
+    // can never start two parallel paid video runs for the same script.
+    const claim = tryRegisterFilmRunner(id, scriptId);
+    if (!claim.acquired) {
+      if (claim.cancelling) {
+        return apiError(
+          req,
+          "上一个任务正在安全停止并保存已提交记录，请稍等 2 秒后再试",
+          "Previous job is finalizing cancellation; please wait 2 seconds and retry.",
+          409,
         );
-        const segRefs = [
-          ...(sheetRemote ? [sheetRemote] : []),
-          ...seg.shotIndices.map((idx) => keyframeRemotes[idx]).filter((u): u is string => Boolean(u)),
-        ];
-        const segOptions = {
-          ...(options ?? {}),
-          modelId: choice.model,
-          mode: "video-to-video" as const,
-          prompt: segPrompt,
-          referenceImageUrls: segRefs,
-          duration: seg.duration,
-          ...size,
-          ...(fittedSize.resolution ? { resolution: fittedSize.resolution } : {}),
-          audioEnabled: true,
-          ...(choice.customPassthrough && { allowCustomPassthrough: true }),
-        };
-        if (!provider.submitVideoTask || !provider.waitForTask) {
-          const result = await provider.generateVideo(segOptions);
-          segmentBuffers.push(await loadVideoBuffer(result.videoUrls?.[0]));
-          if (result.taskId) taskIds.push(result.taskId);
-          lastModelId = result.modelId || lastModelId;
-          continue;
-        }
-        const { taskId, modelId } = await provider.submitVideoTask(segOptions);
-        taskIds.push(taskId);
-        lastModelId = modelId;
-        const rowId = await recordAiTask({
-          projectId: id,
-          scriptId,
-          provider: providerName,
-          model: modelId,
-          mediaType: "video",
-          mode: "video-to-video",
-          prompt: segPrompt,
-          taskId,
-        });
-        try {
-          const finalStatus = await provider.waitForTask(taskId, { interval: 5000 });
-          const result = finalStatus.result;
-          const videoUrl = result && "videoUrls" in result ? result.videoUrls?.[0] : undefined;
-          if (!videoUrl) {
-            await updateAiTask(rowId, { status: "unknown", error: "任务完成但未返回视频地址" });
-            return NextResponse.json(
-              { error: errText(req, "任务完成但未返回视频地址", "Task completed but returned no video URL"), taskId, modelId, recoverable: true },
-              { status: 502 }
-            );
-          }
-          await updateAiTask(rowId, { status: "completed", resultUrls: [videoUrl], error: null });
-          segmentBuffers.push(await loadVideoBuffer(videoUrl));
-        } catch (error) {
-          const failed = error instanceof ProviderError && error.code === "TASK_FAILED";
-          const message = error instanceof Error ? error.message : String(error);
-          await updateAiTask(rowId, { status: failed ? "failed" : "unknown", error: message });
-          return NextResponse.json(
-            {
-              error: failed
-                ? message
-                : errText(
-                    req,
-                    `${message}。任务 ID ${taskId} 已保存，请勿重复提交`,
-                    `${message}. Task ID ${taskId} has been saved — do not resubmit`
-                  ),
-              taskId,
-              modelId,
-              recoverable: !failed,
-            },
-            { status: failed ? 500 : 504 }
-          );
-        }
       }
-      const saved = await persistSegmentedFilm(id, scriptId, segmentBuffers, lastModelId, size);
-      return NextResponse.json({
-        ...saved,
-        taskId: taskIds.join(","),
-        modelId: lastModelId,
-        seconds: duration,
-        segmentCount: segments.length,
-        dialogueWarnings,
+      const running = await readFilmJob(id, scriptId);
+      if (background === true && running) {
+        return NextResponse.json({ started: false, alreadyRunning: true, job: toPublicFilmJob(running) });
+      }
+      return apiError(
+        req,
+        "当前脚本已有一条连贯整片正在生成中，请等待完成，切勿重复提交扣费",
+        "A continuous film run is already in progress for this script — please wait for it to finish.",
+        409,
+      );
+    }
+
+    const jobSegments = autoSegmented
+      ? segments.map((seg) => ({ shotIndices: seg.shotIndices, duration: seg.duration }))
+      : [{ shotIndices: shots.map((_, idx) => idx), duration: plannedTotalSeconds }];
+
+    const job: FilmJobState = {
+      jobId: randomUUID(),
+      projectId: id,
+      scriptId,
+      status: "running",
+      stage: "preparing",
+      segmentIndex: 1,
+      segmentCount: jobSegments.length,
+      segmentDuration: jobSegments[0]?.duration ?? plannedTotalSeconds,
+      totalSeconds: plannedTotalSeconds,
+      progress: 0,
+      startedAt: Date.now(),
+      updatedAt: Date.now(),
+      provider: providerName,
+      model: choice.model,
+      baseUrl: configuredEndpoint,
+      width: size.width,
+      height: size.height,
+      ...(fittedSize.resolution ? { resolution: fittedSize.resolution } : {}),
+      burnSubtitles: shouldBurnSubtitles,
+      ...(characterSheetUrl ? { characterSheetUrl } : {}),
+      ...(resolvedProductImageUrl ? { productImageUrl: resolvedProductImageUrl } : {}),
+      useProductReference,
+      allowCustomPassthrough: Boolean(choice.customPassthrough),
+      options,
+      keyframes,
+      segments: jobSegments,
+      snapshotShots: shots,
+      snapshotCharacters: script.characters ?? null,
+    };
+    try {
+      await writeFilmJob(job);
+    } catch (err) {
+      unregisterFilmRunner(id, scriptId, claim.runner);
+      throw err;
+    }
+
+    const liveModelSpec = providerName === "randian" ? liveSpecs?.[choice.model] : undefined;
+    const jobPromise = launchPersistedFilmJob(job, effectiveApiKey, shots, script.characters, claim.runner, liveModelSpec);
+
+    // Preferred mode for UI: return immediately while the detached worker runs all scenes + subtitle burn-in
+    // safely in the background (page switches never abort or lose progress).
+    if (background === true) {
+      void jobPromise.catch((err) => {
+        if (!(err instanceof FilmJobCancelledError)) {
+          console.error("[storyboard-film] background job failed:", err);
+        }
+      });
+      return NextResponse.json({ started: true, job: toPublicFilmJob(job) }, { status: 202 });
+    }
+
+    // Legacy SSE stream mode: observe the detached background job without aborting it on client disconnect.
+    if (wantStream === true) {
+      const encoder = new TextEncoder();
+      let disconnected = req.signal.aborted;
+      const onAbort = () => {
+        disconnected = true;
+      };
+      req.signal.addEventListener("abort", onAbort, { once: true });
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (payload: Record<string, unknown>) => {
+            if (disconnected) return;
+            try {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+            } catch {
+              disconnected = true;
+            }
+          };
+          const poller = setInterval(async () => {
+            if (disconnected) return;
+            const cur = await readFilmJob(id, scriptId);
+            if (!cur || cur.status !== "running") return;
+            send({
+              type: "progress",
+              stage: cur.stage,
+              segmentIndex: cur.segmentIndex,
+              segmentCount: cur.segmentCount,
+              segmentDuration: cur.segmentDuration,
+              ...(typeof cur.progress === "number" ? { progress: cur.progress } : {}),
+            });
+          }, 2000);
+          const heartbeat = setInterval(() => {
+            if (disconnected) return;
+            try {
+              controller.enqueue(encoder.encode(": ping\n\n"));
+            } catch {
+              disconnected = true;
+            }
+          }, 15_000);
+          try {
+            const payload = await jobPromise;
+            send({ type: "done", ...payload, dialogueWarnings });
+          } catch (error) {
+            send({
+              type: "error",
+              error: error instanceof Error ? error.message : errText(req, "一键整片生成失败", "Storyboard film failed"),
+            });
+          } finally {
+            clearInterval(poller);
+            clearInterval(heartbeat);
+            req.signal.removeEventListener("abort", onAbort);
+            try {
+              controller.close();
+            } catch {
+              /* already closed */
+            }
+          }
+        },
+        cancel() {
+          disconnected = true;
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no",
+          Connection: "keep-alive",
+        },
       });
     }
 
-    const videoOptions = {
-      ...(options ?? {}),
-      modelId: choice.model,
-      mode: "video-to-video" as const,
-      prompt,
-      referenceImageUrls,
-      duration,
-      // portrait 720p unless the caller asked otherwise — maps to resolution+ratio provider-side
-      ...size,
-      ...(fittedSize.resolution ? { resolution: fittedSize.resolution } : {}),
-      // native speech IS the feature: dialogue lives in the prompt, audio must be on
-      audioEnabled: true,
-      ...(choice.customPassthrough && { allowCustomPassthrough: true }),
-    };
-
-    // legacy single-phase path for providers without two-phase task support
-    if (!provider.submitVideoTask || !provider.waitForTask) {
-      const result = await provider.generateVideo(videoOptions);
-      const saved = await persistFilm(id, scriptId, result.videoUrls?.[0], choice.model);
-      return NextResponse.json({ ...saved, taskId: result.taskId, modelId: result.modelId, seconds: duration, dialogueWarnings });
-    }
-
-    // Phase 1: submit, then persist the paid task ID before polling (issue #16)
-    const { taskId, modelId } = await provider.submitVideoTask(videoOptions);
-    const rowId = await recordAiTask({
-      projectId: id,
-      scriptId,
-      provider: providerName,
-      model: modelId,
-      mediaType: "video",
-      mode: "video-to-video",
-      prompt,
-      taskId,
-    });
-
-    // Phase 2: wait; a lost poll marks the row "unknown" but never drops the paid task
     try {
-      const finalStatus = await provider.waitForTask(taskId, { interval: 5000 });
-      const result = finalStatus.result;
-      const videoUrl = result && "videoUrls" in result ? result.videoUrls?.[0] : undefined;
-      if (!videoUrl) {
-        await updateAiTask(rowId, { status: "unknown", error: "任务完成但未返回视频地址" });
-        return NextResponse.json(
-          { error: errText(req, "任务完成但未返回视频地址", "Task completed but returned no video URL"), taskId, modelId, recoverable: true },
-          { status: 502 }
-        );
-      }
-      await updateAiTask(rowId, { status: "completed", resultUrls: [videoUrl], error: null });
-      const saved = await persistFilm(id, scriptId, videoUrl, modelId);
-      return NextResponse.json({ ...saved, taskId, modelId, seconds: duration, dialogueWarnings });
+      const payload = await jobPromise;
+      return NextResponse.json({ ...payload, dialogueWarnings });
     } catch (error) {
-      const failed = error instanceof ProviderError && error.code === "TASK_FAILED";
-      const message = error instanceof Error ? error.message : String(error);
-      await updateAiTask(rowId, { status: failed ? "failed" : "unknown", error: message });
+      const errObj = error as { httpStatus?: number; taskId?: string; modelId?: string; recoverable?: boolean };
       return NextResponse.json(
         {
-          error: failed
-            ? message
-            : errText(
-                req,
-                `${message}。任务 ID ${taskId} 已保存，请勿重复提交`,
-                `${message}. Task ID ${taskId} has been saved — do not resubmit`
-              ),
-          taskId,
-          modelId,
-          recoverable: !failed,
+          error: error instanceof Error ? error.message : errText(req, "一键整片生成失败", "Storyboard film failed"),
+          ...(errObj.taskId && { taskId: errObj.taskId }),
+          ...(errObj.modelId && { modelId: errObj.modelId }),
+          ...(typeof errObj.recoverable === "boolean" && { recoverable: errObj.recoverable }),
         },
-        { status: failed ? 500 : 504 }
+        { status: errObj.httpStatus ?? 500 },
       );
     }
   } catch (error) {
@@ -573,27 +1306,110 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 /** Load a generated video from either a local /api/files/... path or a remote http(s) URL. */
-async function loadVideoBuffer(videoUrl: string | undefined): Promise<Buffer> {
+async function loadVideoBuffer(videoUrl: string | undefined, signal?: AbortSignal): Promise<Buffer> {
   if (!videoUrl) throw new Error("生成完成但未返回视频地址");
   const localPath = resolveUploadFilePath(videoUrl);
   if (localPath) {
     return readFile(localPath);
   }
-  const resp = await fetch(videoUrl);
+  const resp = await fetch(videoUrl, signal ? { signal } : undefined);
   if (!resp.ok) throw new Error(`下载成片失败: ${resp.status}`);
   return Buffer.from(await resp.arrayBuffer());
 }
 
-/** Download the generated film into the project's output dir and register it as a composition. */
-async function persistFilm(projectId: string, scriptId: string, videoUrl: string | undefined, model: string) {
+/** Download the generated film into the project's output dir, optionally burn subtitles, and register it as a composition. */
+async function persistFilm(
+  projectId: string,
+  scriptId: string,
+  videoUrl: string | undefined,
+  model: string,
+  size?: { width: number; height: number },
+  subtitleOpts?: { burnSubtitles?: boolean; shots?: Shot[] },
+) {
   const buf = await loadVideoBuffer(videoUrl);
+  return persistFilmFromBuffer(projectId, scriptId, buf, model, size, subtitleOpts);
+}
+
+/** Save a raw film buffer into output dir, optionally burn subtitles, and register it as a composition. */
+async function persistFilmFromBuffer(
+  projectId: string,
+  scriptId: string,
+  buf: Buffer,
+  model: string,
+  size?: { width: number; height: number },
+  subtitleOpts?: { burnSubtitles?: boolean; shots?: Shot[] },
+) {
   const outputDir = join(getDataDir(), "output", projectId);
   await mkdir(outputDir, { recursive: true });
+  const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const fileName = `film_${Date.now()}.mp4`;
   const outputPath = join(outputDir, fileName);
   await writeFile(outputPath, buf);
 
-  const probe = await probeMedia(outputPath).catch(() => undefined);
+  let probe = await probeMedia(outputPath).catch(() => undefined);
+  if (!probe || !probe.duration || probe.duration <= 0) {
+    throw new Error("生成的视频文件损坏或无法解码，已阻止写入成片库");
+  }
+  let subtitlesBurned = false;
+  let subtitleWarning: string | undefined;
+  if (subtitleOpts?.burnSubtitles !== false && subtitleOpts?.shots?.length) {
+    const actualDuration = probe?.duration ?? filmTotalSeconds(subtitleOpts.shots);
+    const cues = buildFilmSubtitleCuesForWindow(subtitleOpts.shots, 0, actualDuration);
+    if (cues.length > 0) {
+      const w = Math.max(2, Math.round((probe?.width ?? size?.width ?? 720) / 2) * 2);
+      const h = Math.max(2, Math.round((probe?.height ?? size?.height ?? 1280) / 2) * 2);
+      const rawPath = join(outputDir, `.film_raw_${stamp}.mp4`);
+      const filterPath = join(outputDir, `.film_sub_filter_${stamp}.txt`);
+      const assPath = join(outputDir, `.film_sub_${stamp}.ass`);
+      let createdAss: string | undefined;
+      try {
+        const stage = await buildFilmSubtitleFilterStage({
+          inputLabel: "0:v",
+          outputLabel: "vsub",
+          cues,
+          width: w,
+          height: h,
+          assFilePath: assPath,
+          writeAss: (p, content) => writeFile(p, content, "utf8"),
+        });
+        if (stage) {
+          createdAss = stage.createdAssPath;
+          await writeFile(rawPath, buf);
+          await writeFile(filterPath, stage.filter, "utf8");
+          const scriptFlag = await filterScriptFlag();
+          await execFileAsync(
+            ffmpegBin(),
+            [
+              "-y",
+              "-i", rawPath,
+              scriptFlag, filterPath,
+              "-map", "[vsub]",
+              "-map", "0:a?",
+              "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
+              "-c:a", "copy",
+              "-movflags", "+faststart",
+              outputPath,
+            ],
+            { maxBuffer: 50 * 1024 * 1024, timeout: 10 * 60 * 1000 },
+          );
+          subtitlesBurned = true;
+          probe = await probeMedia(outputPath).catch(() => probe);
+        }
+      } catch (err) {
+        console.warn("[storyboard-film] subtitle burn-in failed, keeping raw film:", err);
+        subtitleWarning = "字幕烧录未成功，已完整保留原视频（不会重新扣费）。";
+        await writeFile(outputPath, buf).catch(() => {});
+      } finally {
+        await Promise.all([
+          rm(rawPath, { force: true }).catch(() => {}),
+          rm(filterPath, { force: true }).catch(() => {}),
+          createdAss ? rm(createdAss, { force: true }).catch(() => {}) : Promise.resolve(),
+        ]);
+      }
+    }
+  }
+
+  const shortSide = size ? Math.min(size.width, size.height) : 720;
   const db = getDb();
   const [comp] = await db
     .insert(compositions)
@@ -601,30 +1417,43 @@ async function persistFilm(projectId: string, scriptId: string, videoUrl: string
       projectId,
       scriptId,
       outputPath,
-      resolution: "720p",
+      resolution: shortSide >= 1080 ? "1080p" : "720p",
       aspectRatio: "9:16",
       ...(probe?.duration ? { duration: Math.round(probe.duration * 1000) } : {}),
       // one-call native generation: no badge burned in — the release gate reports this honestly
       aigcBadge: false,
-      label: `九宫格整片 · ${model.split("/").slice(0, 2).pop() ?? model}`.slice(0, 60),
+      label: `短剧整片 · ${model.split("/").slice(0, 2).pop() ?? model}`.slice(0, 60),
       status: "done",
     })
     .returning();
-  return { url: `/api/output/${projectId}/${fileName}`, compositionId: comp.id, fileName };
+  await db.update(projects).set({ status: "done", updatedAt: new Date() }).where(eq(projects.id, projectId));
+  return {
+    url: `/api/output/${projectId}/${fileName}`,
+    compositionId: comp.id,
+    fileName,
+    subtitlesBurned,
+    ...(subtitleWarning ? { subtitleWarning } : {}),
+  };
 }
 
-/** Stitch multi-segment AI clips seamlessly with FFmpeg and register the merged composition. */
+/** Stitch multi-segment AI clips seamlessly with FFmpeg, optionally burn per-segment subtitles in the same pass, and register the merged composition. */
 async function persistSegmentedFilm(
   projectId: string,
   scriptId: string,
   segmentBuffers: Buffer[],
   model: string,
   size: { width: number; height: number },
+  subtitleOpts?: { burnSubtitles?: boolean; segmentShots?: Shot[][]; segmentPlannedDurations?: number[] },
 ) {
   const outputDir = join(getDataDir(), "output", projectId);
   await mkdir(outputDir, { recursive: true });
   const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const segPaths: string[] = [];
+  const filterPath = join(outputDir, `.seg_filter_${stamp}.txt`);
+  const assPath = join(outputDir, `.seg_sub_${stamp}.ass`);
+  let createdAss: string | undefined;
+  let subtitlesBurned = false;
+  let subtitleWarning: string | undefined;
   const fileName = `film_${Date.now()}.mp4`;
   const outputPath = join(outputDir, fileName);
   try {
@@ -634,47 +1463,109 @@ async function persistSegmentedFilm(
       segPaths.push(p);
     }
     const probes = await Promise.all(segPaths.map((p) => probeMedia(p).catch(() => undefined)));
-    const allHaveAudio = probes.every((p) => p?.hasAudio !== false);
+    const anyHasAudio = probes.some((p) => p?.hasAudio === true);
     const inputArgs = segPaths.flatMap((p) => ["-i", p]);
     const n = segPaths.length;
     const w = Math.max(2, Math.round(size.width / 2) * 2);
     const h = Math.max(2, Math.round(size.height / 2) * 2);
     const vFilters = segPaths.map(
-      (_, i) => `[${i}:v]scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[v${i}]`,
+      (_, i) => `[${i}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,fps=30[v${i}]`,
     );
-    if (allHaveAudio) {
-      const aFilters = segPaths.map((_, i) => `[${i}:a]aresample=48000,aformat=channel_layouts=stereo[a${i}]`);
-      const concatInputs = segPaths.map((_, i) => `[v${i}][a${i}]`).join("");
-      const filterComplex = `${vFilters.join(";")};${aFilters.join(";")};${concatInputs}concat=n=${n}:v=1:a=1[vout][aout]`;
-      await execFileAsync(ffmpegBin(), [
-        "-y",
-        ...inputArgs,
-        "-filter_complex", filterComplex,
-        "-map", "[vout]",
-        "-map", "[aout]",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "128k",
-        "-movflags", "+faststart",
-        outputPath,
-      ]);
+
+    // Build optional subtitle cues aligned to each segment's exact probed duration so there is zero drift across cuts.
+    let subStage: { filter: string; createdAssPath?: string } | null = null;
+    if (subtitleOpts?.burnSubtitles !== false && subtitleOpts?.segmentShots?.length === n) {
+      const realDurations = probes.map((p, i) => p?.duration ?? subtitleOpts.segmentPlannedDurations?.[i] ?? 10);
+      const cues = buildSegmentedFilmSubtitleCues(subtitleOpts.segmentShots, realDurations);
+      if (cues.length > 0) {
+        subStage = await buildFilmSubtitleFilterStage({
+          inputLabel: "vout",
+          outputLabel: "vsub",
+          cues,
+          width: w,
+          height: h,
+          assFilePath: assPath,
+          writeAss: (p, content) => writeFile(p, content, "utf8"),
+        });
+        createdAss = subStage?.createdAssPath;
+      }
+    }
+
+    const scriptFlag = await filterScriptFlag();
+    const runStitch = async (withSubtitles: boolean) => {
+      const videoMap = withSubtitles && subStage ? "[vsub]" : "[vout]";
+      const subSuffix = withSubtitles && subStage ? `;${subStage.filter}` : "";
+      if (anyHasAudio) {
+        const aFilters = segPaths.map((_, i) => {
+          const dur = Math.max(0.1, probes[i]?.duration ?? 5);
+          if (probes[i]?.hasAudio !== true) {
+            return `anullsrc=r=48000:cl=stereo,atrim=duration=${dur.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`;
+          }
+          const fadeOut = dur > 0.1 ? `,afade=t=out:st=${Math.max(0, dur - 0.02).toFixed(3)}:d=0.02` : "";
+          return `[${i}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=duration=${dur.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.02${fadeOut}[a${i}]`;
+        });
+        const concatInputs = segPaths.map((_, i) => `[v${i}][a${i}]`).join("");
+        const filterComplex = `${vFilters.join(";")};${aFilters.join(";")};${concatInputs}concat=n=${n}:v=1:a=1[vout][aout]${subSuffix}`;
+        await writeFile(filterPath, filterComplex, "utf8");
+        await execFileAsync(
+          ffmpegBin(),
+          [
+            "-y",
+            ...inputArgs,
+            scriptFlag, filterPath,
+            "-map", videoMap,
+            "-map", "[aout]",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "128k",
+            "-movflags", "+faststart",
+            outputPath,
+          ],
+          { maxBuffer: 50 * 1024 * 1024, timeout: 10 * 60 * 1000 },
+        );
+      } else {
+        const concatInputs = segPaths.map((_, i) => `[v${i}]`).join("");
+        const filterComplex = `${vFilters.join(";")};${concatInputs}concat=n=${n}:v=1:a=0[vout]${subSuffix}`;
+        await writeFile(filterPath, filterComplex, "utf8");
+        await execFileAsync(
+          ffmpegBin(),
+          [
+            "-y",
+            ...inputArgs,
+            scriptFlag, filterPath,
+            "-map", videoMap,
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            outputPath,
+          ],
+          { maxBuffer: 50 * 1024 * 1024, timeout: 10 * 60 * 1000 },
+        );
+      }
+    };
+
+    if (subStage) {
+      try {
+        await runStitch(true);
+        subtitlesBurned = true;
+      } catch (err) {
+        console.warn("[storyboard-film] segmented subtitle burn-in failed, retrying without subtitles:", err);
+        subtitleWarning = "字幕烧录未成功，已完整保留拼接好的连贯整片（不会重新扣费）。";
+        await runStitch(false);
+      }
     } else {
-      const concatInputs = segPaths.map((_, i) => `[v${i}]`).join("");
-      const filterComplex = `${vFilters.join(";")};${concatInputs}concat=n=${n}:v=1:a=0[vout]`;
-      await execFileAsync(ffmpegBin(), [
-        "-y",
-        ...inputArgs,
-        "-filter_complex", filterComplex,
-        "-map", "[vout]",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart",
-        outputPath,
-      ]);
+      await runStitch(false);
     }
   } finally {
-    await Promise.all(segPaths.map((p) => rm(p, { force: true }).catch(() => {})));
+    await Promise.all([
+      ...segPaths.map((p) => rm(p, { force: true }).catch(() => {})),
+      rm(filterPath, { force: true }).catch(() => {}),
+      createdAss ? rm(createdAss, { force: true }).catch(() => {}) : Promise.resolve(),
+    ]);
   }
 
   const probe = await probeMedia(outputPath).catch(() => undefined);
+  if (!probe || !probe.duration || probe.duration <= 0) {
+    throw new Error("拼接后的整片文件无法解码，请重试拼接");
+  }
   const db = getDb();
   const [comp] = await db
     .insert(compositions)
@@ -686,11 +1577,18 @@ async function persistSegmentedFilm(
       aspectRatio: "9:16",
       ...(probe?.duration ? { duration: Math.round(probe.duration * 1000) } : {}),
       aigcBadge: false,
-      label: `九宫格整片（${segmentBuffers.length}段）· ${model.split("/").slice(0, 2).pop() ?? model}`.slice(0, 60),
+      label: `短剧整片（${segmentBuffers.length}场）· ${model.split("/").slice(0, 2).pop() ?? model}`.slice(0, 60),
       status: "done",
     })
     .returning();
-  return { url: `/api/output/${projectId}/${fileName}`, compositionId: comp.id, fileName };
+  await db.update(projects).set({ status: "done", updatedAt: new Date() }).where(eq(projects.id, projectId));
+  return {
+    url: `/api/output/${projectId}/${fileName}`,
+    compositionId: comp.id,
+    fileName,
+    subtitlesBurned,
+    ...(subtitleWarning ? { subtitleWarning } : {}),
+  };
 }
 
 interface HeroShotRouteParams {

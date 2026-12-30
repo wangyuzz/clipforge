@@ -26,6 +26,7 @@ import {
   LuUsersRound,
 } from "react-icons/lu";
 import { RandianAccount, selectClass } from "@/components/randian-account";
+import { SettingsUpdateCard } from "@/components/desktop-updater";
 import { useSettingsStore } from "@/lib/stores/settings-store";
 import styles from "./settings.module.css";
 
@@ -110,6 +111,7 @@ export default function SettingsPage() {
     value: string,
     change: (value: string) => void,
   ) {
+    const stale = Boolean(value && options.length > 0 && !options.includes(value));
     return (
       <label className="grid gap-2 text-sm font-medium">
         {label}
@@ -120,6 +122,11 @@ export default function SettingsPage() {
           onChange={(e) => change(e.target.value)}
         >
           {!options.length && <option>当前令牌没有可用模型</option>}
+          {stale && (
+            <option value={value}>
+              {value}（当前令牌不可用，请重新选择）
+            </option>
+          )}
           {options.map((id) => (
             <option key={id} value={id}>
               {id}
@@ -274,6 +281,7 @@ export default function SettingsPage() {
                   <GenerationSettings />
                 </div>
               </details>
+              <SettingsUpdateCard />
               <details className={styles.detail}>
                 <summary>
                   <LuStethoscope aria-hidden="true" />

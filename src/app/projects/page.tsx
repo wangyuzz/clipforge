@@ -400,7 +400,7 @@ export default function ProjectsPage() {
               return (
                 <Card key={p.id} className="group h-full overflow-hidden rounded-2xl bg-card py-0 border-border/70 shadow-sm transition-[translate,box-shadow] duration-200 motion-safe:hover:-translate-y-1 hover:shadow-lg">
                   <CardContent className="p-0">
-                    <Link href={`/project/${p.id}/${stepFor(p.status, p.sourceType)}`} className="block">
+                    <Link href={`/project/${p.id}/${stepFor(p.status, p.sourceType, p.totalShots)}`} className="block">
                       {/* poster: latest render's first frame, falling back to the product photo */}
                       <div className="relative aspect-video overflow-hidden bg-secondary">
                         {poster ? (
