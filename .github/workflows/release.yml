@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -58,7 +58,7 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
-      - name: 打包桌面安装包（mac=.dmg / win=.exe+zip / linux=.AppImage）
+      - name: 打包桌面安装包（win=.exe+zip / linux=.AppImage）
         run: pnpm dist
 
       - name: Windows 无头 SQLite 冒烟测试并整理安装包与免安装 ZIP
@@ -83,15 +83,6 @@ jobs:
           7z a -tzip -mcu=on -mx=5 "../../dist-out/pianxiaoer-Windows-$tag-x64.zip" .\*
           Pop-Location
 
-      - name: 整理 macOS 安装包（ASCII 安全文件名）
-        if: matrix.os == 'macos-latest'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist-out
-          dmg=$(ls release/*.dmg | head -n 1)
-          cp "$dmg" "dist-out/pianxiaoer-macOS-${{ github.ref_name }}-arm64.dmg"
-
       - name: 整理 Linux AppImage（ASCII 安全文件名）
         if: matrix.os == 'ubuntu-latest'
         shell: bash
@@ -105,6 +96,47 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.os }}
+          path: dist-out/*
+          if-no-files-found: error
+          compression-level: 0
+
+  build-macos:
+    needs: [verify]
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: 配置 Node 22（启用 pnpm 缓存）
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 打包 macOS DMG
+        run: pnpm dist
+
+      - name: 整理 macOS 安装包（ASCII 安全文件名）
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-out
+          dmg=$(ls release/*.dmg | head -n 1)
+          cp "$dmg" "dist-out/pianxiaoer-macOS-${{ github.ref_name }}-arm64.dmg"
+
+      - name: 上传 macOS 构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos-15
           path: dist-out/*
           if-no-files-found: error
           compression-level: 0
@@ -131,8 +163,10 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [verify, build, skill-bundle]
-    if: needs.verify.result == 'success' && needs.build.result == 'success' && needs.skill-bundle.result == 'success'
+    needs: [verify, build, build-macos, skill-bundle]
+    # Core builds (Windows + Linux + Skill/MCP + version verify) MUST succeed;
+    # macOS runner queue-outs won't block publishing Windows/Linux (can top up via macos-release.yml).
+    if: always() && needs.verify.result == 'success' && needs.build.result == 'success' && needs.skill-bundle.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -145,10 +179,10 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: 核验全平台产物完整
+      - name: 核验核心平台产物完整
         run: |
           set -euo pipefail
-          for pattern in "pianxiaoer-Setup-*.exe" "pianxiaoer-Windows-*.zip" "pianxiaoer-macOS-*-arm64.dmg" "pianxiaoer-Linux-*.AppImage"; do
+          for pattern in "pianxiaoer-Setup-*.exe" "pianxiaoer-Windows-*.zip" "pianxiaoer-Linux-*.AppImage"; do
             if ! compgen -G "release-assets/${pattern}" > /dev/null; then
               echo "ERROR: Missing required release asset matching ${pattern}"
               exit 1

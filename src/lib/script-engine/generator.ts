@@ -219,7 +219,7 @@ function validateShot(shot: Partial<Shot>, index: number): Shot {
     // Always enforce contiguous 1..N shot IDs so malformed/duplicate LLM shotId values can never corrupt downstream assets.
     shotId: index + 1,
     type: validTypes.includes(shot.type as Shot["type"]) ? (shot.type as Shot["type"]) : "demo",
-    duration: typeof shot.duration === "number" && Number.isFinite(shot.duration) && shot.duration > 0 ? Math.min(30, Math.max(2, Math.round(shot.duration))) : 4,
+    duration: typeof shot.duration === "number" && Number.isFinite(shot.duration) && shot.duration > 0 ? Math.min(30, Math.max(2, Math.round(shot.duration))) : 3,
     description: shot.description || "",
     camera: shot.camera || "固定镜头",
     visualSource: validSources.includes(shot.visualSource as Shot["visualSource"]) ? (shot.visualSource as Shot["visualSource"]) : "ai_generate",

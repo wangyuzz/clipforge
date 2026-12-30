@@ -248,7 +248,7 @@ export function SettingsUpdateCard() {
               {isZh ? "版本与在线更新" : "Version & Online Updates"}
             </h3>
             <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-mono text-muted-foreground tabular-nums">
-              v{state?.currentVersion || "0.16.0"}
+              v{state?.currentVersion || "0.16.1"}
             </span>
           </div>
           <p className="text-xs text-muted-foreground">
