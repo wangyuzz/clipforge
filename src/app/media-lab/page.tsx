@@ -321,6 +321,7 @@ export default function MediaLabPage() {
   const [file, setFile] = useState<File | null>(null);
   const preview = useMemo(() => file ? previewRef(file) : undefined, [file]);
   const [result, setResult] = useState<AnalysisResponse | null>(null);
+  const [analysisSeq, setAnalysisSeq] = useState(0);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [stageIndex, setStageIndex] = useState(0);
@@ -414,6 +415,7 @@ export default function MediaLabPage() {
         const url = finalResult.metadata.contactSheetUrl;
         setContactSheetUrl(current => current || url);
       }
+      setAnalysisSeq((seq) => seq + 1);
       setResult(finalResult);
       setEditablePrompt(finalResult.reusablePrompt);
       setCopyState("idle");
@@ -540,6 +542,7 @@ export default function MediaLabPage() {
           />
           {result && (
             <NextStepStudio
+              key={analysisSeq}
               result={result}
               editablePrompt={editablePrompt}
               generating={generating}

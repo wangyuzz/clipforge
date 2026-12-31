@@ -2487,8 +2487,12 @@ export default function AssetsPage() {
                           : `Selected model ${videoModelTarget.model} does not support multi-image film generation; switch to Seedance 2.0/2.5, Wan 3.0, or MiniMax-H3.`)
                       : !withinDurationCap
                         ? (locale === "zh"
-                            ? `当前脚本总时长 ${totalSec}s（超过 60s 整片上限），请缩短单镜时长或使用下方逐镜首尾帧生成。`
-                            : `Script is ${totalSec}s (over 60s film cap). Shorten shots or use per-shot chaining below.`)
+                            ? `当前脚本总时长 ${totalSec}s（超过 ${FILM_SEGMENTED_MAX_SECONDS}s 整片上限），请缩短单镜时长或使用下方逐镜首尾帧生成。`
+                            : `Script is ${totalSec}s (over ${FILM_SEGMENTED_MAX_SECONDS}s film cap). Shorten shots or use per-shot chaining below.`)
+                        : !allKeyframesReady && assets.length > 9
+                          ? (locale === "zh"
+                              ? `当前共 ${assets.length} 个分镜（超过九宫格 9 镜上限），请先点击右上角补齐全部分镜图，再点击右侧一键直出连贯整片。`
+                              : `${assets.length} shots exceed the 9-cell grid cap — generate the keyframes first, then launch the continuous film.`)
                         : plannedScenes.length <= 1
                           ? (locale === "zh"
                               ? `${assets.length} 个分镜 · 约 ${totalSec}s · ${allKeyframesReady ? "分镜图已就绪" : "自动先出九宫格统一分镜"} → 单次调用 ${videoModelTarget.model} 原生直出整片（0 拼接缝${filmBurnSubtitles ? " · 自动烧录同步字幕" : ""}）`

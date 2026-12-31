@@ -23,8 +23,8 @@ const RANDIAN_VIDEO_MODEL_RE =
 /** Seedance 2.5 single-call duration bounds (schema: integer 4-30 seconds) */
 export const FILM_MIN_SECONDS = 4;
 export const FILM_MAX_SECONDS = 30;
-/** Multi-segment drama-grade film ceiling (e.g. 45s auto-split into 3 x 15s tail-chained scenes) */
-export const FILM_SEGMENTED_MAX_SECONDS = 60;
+/** Multi-segment drama-grade film ceiling (supports 45-60s scripts with +5s tolerance for LLM rounding) */
+export const FILM_SEGMENTED_MAX_SECONDS = 65;
 /** Max shots accepted by multi-segment film mode (beyond 9-cell grid, per-shot keyframes still work) */
 export const FILM_MAX_SHOTS = 12;
 

@@ -192,9 +192,14 @@ export function TemplateRemixStudio({
       for (const slot of template.slots) {
         if (!(slot.key in persisted.slotImages)) continue;
         const val = persisted.slotImages[slot.key];
+        const isOptionalActor =
+          !slot.required && (slot.role === "actor_identity" || slot.role === "actor_secondary");
         if (val === null) {
           delete init[slot.key];
         } else if (typeof val === "string" && val.trim()) {
+          // Drop legacy persisted stock portrait defaults on optional actor slots so old drafts
+          // never silently re-introduce Seedance portrait/copyright 400 rejections.
+          if (isOptionalActor && slot.defaultImageUrl && val === slot.defaultImageUrl) continue;
           init[slot.key] = { previewUrl: val, remoteUrl: val };
         }
       }
@@ -540,9 +545,13 @@ export function TemplateRemixStudio({
   };
 
   /** Upload any local/blob/example slot image into project storage so remote providers can consume it. */
-  const resolveSlotUploads = async (projectId: string): Promise<Record<string, string | undefined>> => {
+  const resolveSlotUploads = async (
+    projectId: string,
+    onlyKeys?: Set<string>,
+  ): Promise<Record<string, string | undefined>> => {
     const resolved: Record<string, string | undefined> = {};
     for (const slot of template.slots) {
+      if (onlyKeys && onlyKeys.size > 0 && !onlyKeys.has(slot.key)) continue;
       const pending = pendingSlotUploads.current[slot.key];
       if (pending) {
         const persistedPath = await pending;
@@ -834,14 +843,15 @@ export function TemplateRemixStudio({
       const project = await projRes.json();
       createdProjectId = project.id;
 
-      // Upload product slot images only (never pollute productImages with stock portrait photos)
-      const uploadedMap = await resolveSlotUploads(project.id);
+      // Upload product slot images only (never upload or pollute productImages with optional actor/background photos)
       const productSlotKeys = new Set(
         template.slots.filter((s) => s.role === "product_hero").map((s) => s.key),
       );
-      const productImgs = Object.entries(uploadedMap)
-        .filter(([key, url]) => Boolean(url) && (productSlotKeys.size === 0 || productSlotKeys.has(key)))
-        .map(([, url]) => url as string);
+      const uploadedMap = await resolveSlotUploads(
+        project.id,
+        productSlotKeys.size > 0 ? productSlotKeys : undefined,
+      );
+      const productImgs = Object.values(uploadedMap).filter((url): url is string => Boolean(url));
       if (productImgs.length > 0) {
         await fetch(`/api/project/${project.id}`, {
           method: "PATCH",
@@ -1457,7 +1467,7 @@ export function TemplateRemixStudio({
                         ? `Create ${scriptDuration}s Sales Script (Voice + Captions)`
                         : `生成带货脚本（${scriptDuration}s · 含口播与字幕）`
                       : account
-                        ? t("chooseVideo")
+                        ? (locale === "en" ? "Configure text model" : "配置脚本模型")
                         : t("loginToCreate")}
                   </span>
                 </>
