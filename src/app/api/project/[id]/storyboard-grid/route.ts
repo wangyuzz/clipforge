@@ -215,6 +215,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         });
 
         const res = await provider.generateImage({
+          width: 720,
+          height: 1280,
           ...(options ?? {}),
           modelId: model,
           mode: refs.length > 0 ? "image-to-image" : "text-to-image",
@@ -283,6 +285,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       productImage: !!productRemote,
     });
     const result = await provider.generateImage({
+      width: 720,
+      height: 1280,
       ...(options ?? {}),
       modelId: model,
       mode: referenceImageUrls.length > 0 ? "image-to-image" : "text-to-image",

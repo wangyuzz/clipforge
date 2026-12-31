@@ -25,7 +25,11 @@ import {
 import { extractFirstFrame, LAST_FRAME_SUFFIX } from "@/lib/video-composer/frame-extract";
 import { buildSubtitleTimeline, padDurationsForFade, segmentBoundaries, type TimelineSegment } from "@/lib/video-composer/timeline";
 import { buildKaraokeAss } from "@/lib/video-composer/karaoke";
-import { buildFallbackAss, needsAssFallback } from "@/lib/video-composer/ass-fallback";
+import { buildFallbackAss, hasLibassSubtitles, needsAssFallback } from "@/lib/video-composer/ass-fallback";
+import { expectedDimensions } from "@/lib/video-composer/qc";
+import { CAPTION_SAFE_BOTTOM_RATIO, CAPTION_SAFE_BOTTOM_RATIO_NOCARD } from "@/lib/video-composer/safe-zone";
+import { buildFilmViralAss, buildSyncedFilmSubtitleCuesForWindow, type FilmSubtitleCue } from "@/lib/storyboard-film-subtitles";
+import { detectSpeechIntervals, type SpeechInterval } from "@/lib/film-subtitle-sync";
 import { isAudibleFromVolumedetect } from "@/lib/video-composer/audio-probe";
 import { buildComplianceOverlays } from "@/lib/compliance-overlays";
 import { fetchFreeBgm, moodQueryForCategory, moodQueryForMood } from "@/lib/free-bgm";
@@ -601,6 +605,13 @@ export async function POST(
     // whole-sentence ASS \k burn-in via libass, replacing the rapid short caption cards
     const wantKaraoke = body.karaoke === true || (captionPreset && CAPTION_PRESETS[captionPreset].karaoke === true);
     const useAss = (subtitleTexts.length > 0 || overlays.length > 0) && (await needsAssFallback());
+    const wantViralAss =
+      !useAss &&
+      !wantKaraoke &&
+      !silentExample &&
+      subtitleTexts.length > 0 &&
+      captionPreset === "bold" &&
+      (await hasLibassSubtitles());
     if (useAss || (wantKaraoke && karaokeLines.length > 0)) {
       const ass = useAss
         ? buildFallbackAss(config, wantKaraoke ? karaokeLines : undefined)
@@ -611,6 +622,51 @@ export async function POST(
       await writeFile(assPath, ass, "utf8");
       config.subtitle = { texts: [], karaokeAssPath: assPath };
       if (useAss) config.overlays = undefined; // The fallback already contains these, including the badge.
+    } else if (wantViralAss) {
+      // Align per-shot native-audio clips to real speech intervals via FFmpeg VAD and burn
+      // boxless outlined pop-in ASS typography matching the continuous drama film pipeline.
+      const cutBounds = segmentBoundaries(rendered.map((r) => ({ duration: r.duration, transition: r.clip.transition })));
+      const segStarts = [0, ...cutBounds];
+      const viralCues: FilmSubtitleCue[] = [];
+      for (let i = 0; i < rendered.length; i++) {
+        const item = rendered[i];
+        const segStart = segStarts[i] ?? 0;
+        const segEnd = i < cutBounds.length ? cutBounds[i] : timeline.total;
+        const segDur = Math.max(0.2, segEnd - segStart);
+        const rawText = stripPauseMarks(item.shot.voiceover || "");
+        if (!rawText) continue;
+        const shotForSync: Shot = { ...item.shot, voiceover: rawText, duration: segDur };
+        let speechIntervals: SpeechInterval[] | undefined;
+        if (item.clip.type === "video" && item.clip.hasAudio) {
+          try {
+            const detected = await detectSpeechIntervals(item.clip.filePath, segDur);
+            if (detected.length > 0) speechIntervals = detected;
+          } catch {
+            /* fall back to proportional chunking */
+          }
+        }
+        const clipCues = buildSyncedFilmSubtitleCuesForWindow([shotForSync], segStart, segDur, speechIntervals);
+        for (const c of clipCues) {
+          const s = Number(Math.max(segStart, c.startTime).toFixed(3));
+          const e = Number(Math.min(segEnd - 0.02, c.endTime).toFixed(3));
+          if (e > s + 0.05) {
+            viralCues.push({ text: c.text, startTime: s, endTime: e });
+          }
+        }
+      }
+      if (viralCues.length > 0) {
+        const dims = expectedDimensions(outputCfg.resolution, outputCfg.aspectRatio) ?? { width: 720, height: 1280 };
+        const hasCard = Boolean(config.productCard?.imagePaths?.some(Boolean) || config.productCard?.imagePath);
+        const ass = buildFilmViralAss(viralCues, dims.width, dims.height, {
+          position: subtitlePosition,
+          bottomRatio: hasCard ? CAPTION_SAFE_BOTTOM_RATIO : CAPTION_SAFE_BOTTOM_RATIO_NOCARD,
+        });
+        const assDir = join(getDataDir(), "output", id);
+        await mkdir(assDir, { recursive: true });
+        const assPath = join(assDir, `viral_${comp.id}.ass`);
+        await writeFile(assPath, ass, "utf8");
+        config.subtitle = { texts: [], karaokeAssPath: assPath };
+      }
     }
 
     // Code-rendered e-commerce overlay cards (opt-in via overlayPreset / ecommerceOverlay / ecommerceOverlays)

@@ -42,8 +42,8 @@ const CINEMATIC_STYLE_RE =
  *   intentionally jump to a fresh visual space instead of dragging the old room/table across cuts.
  */
 export function shouldUsePreviousTail(
-  previousShot: Shot | undefined,
-  currentShot: Shot | undefined,
+  previousShot: Pick<Shot, "sceneId" | "sceneRole" | "continuity"> | undefined,
+  currentShot: Pick<Shot, "sceneId" | "sceneRole" | "continuity"> | undefined,
 ): boolean {
   if (!previousShot || !currentShot) return false;
   if (currentShot.continuity === "hard_cut" || currentShot.continuity === "match_cut") return false;

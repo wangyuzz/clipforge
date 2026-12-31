@@ -109,7 +109,7 @@ function VideoEditor() {
     ctaEnabled: false,
     ctaText: "", // 默认空，开启时按当前语言用 ctaPlaceholder 预填（避免英文用户拿到中文默认 CTA）
     productCard: false,
-    captionPreset: "standard",
+    captionPreset: "bold",
     bgmDuck: true,
     bgmVolume: 0.18,
     voiceGround: true,
@@ -683,7 +683,7 @@ function VideoEditor() {
           aspectRatio: config.aspectRatio,
           ...(config.ctaEnabled && config.ctaText.trim() && { ctaText: config.ctaText.trim() }),
           ...(config.productCard && productCardImages.length > 0 && { productCard: true, productCardImages }),
-          ...(config.captionPreset !== "standard" && { captionPreset: config.captionPreset }),
+          captionPreset: config.captionPreset,
           bgmVolume: config.bgmVolume,
           ...timelineOptions,
           ...(packagingDirectFilm ? { subtitlePosition: "none" } : {}),

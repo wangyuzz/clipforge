@@ -228,5 +228,13 @@ describe("storyboard-film subtitles", () => {
     expect(ass).toContain("\\fscx93\\fscy93\\t(0,65,\\fscx103\\fscy103)");
     expect(ass).toContain("\\1c&H0048E0FF&}29.9元");
     expect(ass).not.toContain("果柄青绿。"); // trailing period stripped
+
+    const topAss = buildFilmViralAss(
+      [{ text: "顶置提示", startTime: 0.2, endTime: 1.5 }],
+      720,
+      1280,
+      { position: "top" },
+    );
+    expect(topAss).toContain(",8,43,43,102,1"); // Alignment=8 (top-center), MarginV=8% of 1280
   });
 });

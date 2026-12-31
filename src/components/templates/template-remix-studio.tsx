@@ -874,7 +874,7 @@ export function TemplateRemixStudio({
           ? `- 核心剧情主线参考（请按 ${scriptDuration} 秒扩写为多场景跳切结构）：\n  ${template.beatOutline.join("\n  ")}`
           : "",
         `- 【强制多场景跳切结构（必须满足，否则脚本不合格）】：`,
-        `  1. 全片至少设计 ${scriptDuration >= 60 ? 4 : 3} 个截然不同的 sceneId 场景空间，绝不连续超过 2 镜停留在同一张桌子上！`,
+        `  1. 全片至少设计 ${scriptDuration >= 60 ? 4 : scriptDuration >= 30 ? 3 : 2} 个截然不同的 sceneId 场景空间，绝不连续超过 2 镜停留在同一张桌子上！`,
         `  2. 主线推进（sceneId: "s1_main", sceneRole: "main"）：保留模板的爆款主角人设与互动张力（如外星人/餐桌反转/闺蜜惊呼等），用冷暖对比电影光影；若模板含科幻/外星人等非人类角色，必须保留其鲜明银蓝/珠光科幻外貌特征，绝不改写成普通人类长相。`,
         `  3. 至少安排 ${scriptDuration >= 60 ? 2 : 1} 个跨地点反差案例/踩坑现场插播（sceneId: "s2_cutaway_...", sceneRole: "cutaway", continuity: "hard_cut"）：例如切到普通门店/网购踩雷现场/别人吐槽/源头仓库发货/深夜真实痛点，由主角画外音连贯解说。`,
         `  4. 至少安排 1–2 个高冲击商品实证/微距/特效可视化镜（sceneId: "s3_macro_...", sceneRole: "visualization" 或 "product", continuity: "hard_cut"）：用极具冲击力的微距质地/对比实测/全息扫描特写把卖点可视化，再切回主场景真香反转与促单。`,

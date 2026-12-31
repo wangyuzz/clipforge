@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { useSettingsStore, isProviderReady } from "@/lib/stores/settings-store";
 import { formatResolutionLabel, getVideoModelSpec, pickSupportedDuration, pickSupportedResolution } from "@/lib/randian";
 import { mergeCustomModels, buildImageOptions, buildVideoOptions, filmVideoRequest, toEditVariant, type GenResolution } from "@/lib/gen-params";
-import { FILM_MAX_SHOTS, FILM_SEGMENTED_MAX_SECONDS, planFilmSegments, type FilmPreview } from "@/lib/storyboard-film";
+import { FILM_MAX_SHOTS, FILM_SEGMENTED_MAX_SECONDS, planFilmSegments, shouldUsePreviousTail, type FilmPreview } from "@/lib/storyboard-film";
 import { useCharacterStore } from "@/lib/stores/project-store";
 import type { Shot } from "@/lib/db/schema";
 import { buildAssetRows, shouldOfferStockFill, needsImageModelWarning, nextChainKeyframe, type AssetItem, chainByDefault } from "@/lib/assets-view";
@@ -838,13 +838,15 @@ export default function AssetsPage() {
             : asset?.keyframeUrl && asset.keyframeUrl !== previousTail
               ? asset.keyframeUrl
               : undefined;
-      // tail mode: the previous shot's REAL last frame becomes this shot's first frame — even on
-      // single-shot retakes or post-image-gen auto-motion (where firstFrameOverride is ownStaticFrame).
-      const tailFirstFrame = chainMode === "tail" ? previousTail : undefined;
+      // tail mode: the previous shot's REAL last frame becomes this shot's first frame — ONLY when
+      // both shots belong to the same continuous scene (never drag a room across an intentional hard cut / cutaway).
+      const allowTailFromPrev = shouldUsePreviousTail(previousAsset, asset);
+      const tailFirstFrame = chainMode === "tail" && allowTailFromPrev ? previousTail : undefined;
       const effectiveFirstFrame = tailFirstFrame ?? firstFrame;
       const usingTailFirstFrame = Boolean(tailFirstFrame && effectiveFirstFrame === tailFirstFrame);
+      const allowPinToNext = shouldUsePreviousTail(asset, nextAsset);
       // chain target: explicit override wins (null = explicitly no chain);
-      // - pin mode: pin clip's last frame to the NEXT shot's static keyframe
+      // - pin mode: pin clip's last frame to the NEXT shot's static keyframe (same-scene continuity only)
       // - tail mode: if starting from the previous shot's real tail frame and this shot has its own
       //   distinct static keyframe, guide the ending toward this shot's own keyframe so the narrative stays on track
       const chainFrame =
@@ -853,7 +855,7 @@ export default function AssetsPage() {
           : lastFrameOverride !== undefined
             ? lastFrameOverride
             : chainMode === "pin"
-              ? (chainByDefault(asset?.type, contentType) ? nextChainKeyframe(assets, shotId) : undefined)
+              ? (allowPinToNext && chainByDefault(asset?.type, contentType) ? nextChainKeyframe(assets, shotId) : undefined)
               : usingTailFirstFrame && ownStaticFrame && ownStaticFrame !== tailFirstFrame
                 ? ownStaticFrame
                 : undefined;
@@ -1162,9 +1164,20 @@ export default function AssetsPage() {
 
       setAssets((prev) => prev.map((a) => (a.shotId === shotId ? { ...a, status: "generating", error: undefined } : a)));
 
-      // product fidelity: AI shot featuring product (or forced AI scene redraw from product photo) + product image available → redraw with product image (image-to-image, locks in the product subject)
+      // product fidelity: AI shot featuring product (or forced AI scene redraw from product photo) + product image available → redraw with product image (image-to-image, locks in the product subject).
+      // Guard: skip hero product reference on negative pain-point cutaways (e.g. inferior/spoiled competitor example) so the hero photo never overrides the bad example.
+      const isCutawayShot = asset.sceneRole === "cutaway";
+      const isVisualShot = asset.sceneRole === "visualization";
+      const isProductMacroShot = asset.sceneRole === "product";
+      const isBadExampleCutaway =
+        isCutawayShot &&
+        /(普通|劣质|踩坑|发黄|干枯|起皱|软斑|坏果|上周那|以前买|别人|假货|烂|塌|瘪|差评)/i.test(
+          `${asset.description ?? ""} ${asset.voiceover ?? ""}`,
+        );
       const useProductSafe =
-        Boolean(productRef) && (Boolean(opts?.referenceFrame) || Boolean(opts?.forceAi) || (productSafe && isProductFeaturedShot(asset)));
+        Boolean(productRef) &&
+        !isBadExampleCutaway &&
+        (Boolean(opts?.referenceFrame) || Boolean(opts?.forceAi) || (productSafe && isProductFeaturedShot(asset)));
       const genModel = useProductSafe ? toEditVariant(modelTarget.model) : modelTarget.model;
       const genMode = useProductSafe ? "image-to-image" : "text-to-image";
       if (opts?.referenceFrame && !(modelTarget.provider === "randian" || modelTarget.provider === "atlas-cloud" || modelTarget.provider === "volcengine" ||
@@ -1183,13 +1196,26 @@ export default function AssetsPage() {
       // from drifting between styles (the LLM improvises style words per shot otherwise)
       const lookText = lookImageSuffix(visualLook, basePrompt);
       const lookSuffix = lookText ? `。${lookText}` : "";
-      // visual continuity anchor across shots: when generating shot 2+ independently, remind the
-      // image model to keep the same lighting, color grading and scene atmosphere as shot 1
+      // scene-aware continuity hint: keep same-room lighting only when this shot shares the opening
+      // scene; break completely free on cutaways, visualizations, or distinct sceneIds.
       const firstShot = assets[0];
-      const continuityHint =
-        !opts?.referenceFrame && firstShot && firstShot.shotId !== shotId && firstShot.description
-          ? `。全片视觉统一：与开场镜头「${firstShot.description.slice(0, 48)}」保持一致的场景氛围、光源方向、色温色调与实拍摄影质感，仅切换本镜景别与构图角度`
-          : "";
+      const firstSceneId = (firstShot?.sceneId ?? "").trim();
+      const thisSceneId = (asset.sceneId ?? "").trim();
+      const isDistinctScene =
+        isCutawayShot ||
+        isVisualShot ||
+        Boolean(firstSceneId && thisSceneId && firstSceneId !== thisSceneId);
+      const continuityHint = opts?.referenceFrame
+        ? ""
+        : isCutawayShot
+          ? `。跨场景反差插播硬要求：这是一张独立现实场景的反差案例/B-roll 画面，必须呈现全新的地点与电影感冷暖光影氛围，绝不要照搬开场镜头的房间、窗帘或书桌`
+          : isVisualShot
+            ? `。视觉冲击/特效隐喻硬要求：大胆运用电影级戏剧光影、微距景深或对比构图制造第一眼冲击力，不要平淡的固定桌拍`
+            : isProductMacroShot && isDistinctScene
+              ? `。商品实证特写硬要求：以高清晰度微距/近景展现商品真实质感、纹理与光泽，采用中性准确商品主光确保颜色完全真实不偏色`
+              : !isDistinctScene && firstShot && firstShot.shotId !== shotId && firstShot.description
+                ? `。全片视觉统一：与开场镜头「${firstShot.description.slice(0, 48)}」保持一致的场景氛围、光源方向、色温色调与实拍摄影质感，仅切换本镜景别与构图角度`
+                : "";
       // frame-position directive: a keyframe is the frozen instant JUST BEFORE the action,
       // holding visible potential energy — gives the i2v pass a beat to play out instead of
       // animating an already-completed pose
@@ -1830,19 +1856,22 @@ export default function AssetsPage() {
           const concurrency = chainMode === "tail" ? 1 : 6;
           await runPool(motionTargets, concurrency, async ({ row, index }) => {
             if (!autoMotionRef.current) return;
+            const allowTailFromPrev =
+              index > 0 && shouldUsePreviousTail(assets[index - 1], row);
             const tailFrame =
-              chainMode === "tail" && index > 0
+              chainMode === "tail" && allowTailFromPrev
                 ? lastFrameByShot.current.get(assets[index - 1].shotId) ?? assets[index - 1].lastFrameUrl
                 : undefined;
             const ownFrame = staticFrameOf(row);
             const firstFrame = tailFrame ?? ownFrame;
             if (!firstFrame) return;
             const next = assets[index + 1];
+            const allowPinToNext = Boolean(next) && shouldUsePreviousTail(row, next);
             const nextFrame = next
               ? (staticFrameOf(next) ?? (next.isVideo ? next.keyframeUrl : undefined))
               : undefined;
             const lastFrame =
-              chainMode === "pin" && next && chainByDefault(row.type, contentType)
+              chainMode === "pin" && allowPinToNext && chainByDefault(row.type, contentType)
                 ? nextFrame
                 : chainMode === "tail" && tailFrame && ownFrame && ownFrame !== tailFrame
                   ? ownFrame
@@ -1886,17 +1915,20 @@ export default function AssetsPage() {
           const i = cursor++;
           if (i >= targets.length) return;
           const { row, index } = targets[i];
+          const allowTailFromPrev =
+            index > 0 && shouldUsePreviousTail(assets[index - 1], row);
           const tailFrame =
-            chainMode === "tail" && index > 0
+            chainMode === "tail" && allowTailFromPrev
               ? lastFrameByShot.current.get(assets[index - 1].shotId) ?? assets[index - 1].lastFrameUrl
               : undefined;
           const ownFrame = row.thumbnailUrl;
           const firstFrame = tailFrame ?? ownFrame;
           if (firstFrame) {
             const next = assets[index + 1];
+            const allowPinToNext = Boolean(next) && shouldUsePreviousTail(row, next);
             const nextFrame = next ? nextChainKeyframe(assets, row.shotId) : undefined;
             const lastFrame =
-              chainMode === "pin" && next && chainByDefault(row.type, contentType)
+              chainMode === "pin" && allowPinToNext && chainByDefault(row.type, contentType)
                 ? nextFrame
                 : chainMode === "tail" && tailFrame && ownFrame && ownFrame !== tailFrame
                   ? ownFrame

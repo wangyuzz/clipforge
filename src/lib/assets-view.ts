@@ -20,6 +20,11 @@ export interface AssetItem {
   characterId?: string;
   /** The shot's voiceover line — with characterId present it marks a talking shot for the i2v motion prompt */
   voiceover?: string;
+  /** Optional multi-scene spatial grouping / narrative role / cut style */
+  sceneId?: string;
+  sceneRole?: Shot["sceneRole"];
+  continuity?: Shot["continuity"];
+  visibleCharacterIds?: string[];
   visualSource: Shot["visualSource"];
   status: "pending" | "generating" | "done" | "failed";
   thumbnailUrl?: string;
@@ -113,6 +118,10 @@ export function buildAssetRows(
         camera: s.camera || undefined,
         characterId: s.characterId || undefined,
         voiceover: s.voiceover || undefined,
+        sceneId: s.sceneId || undefined,
+        sceneRole: s.sceneRole || undefined,
+        continuity: s.continuity || undefined,
+        visibleCharacterIds: s.visibleCharacterIds?.length ? s.visibleCharacterIds : undefined,
         visualSource: s.visualSource,
         status: "done" as const,
         thumbnailUrl: isVideo && saved.thumbnailPath ? saved.thumbnailPath : saved.filePath,
@@ -134,6 +143,10 @@ export function buildAssetRows(
       camera: s.camera || undefined,
       characterId: s.characterId || undefined,
       voiceover: s.voiceover || undefined,
+      sceneId: s.sceneId || undefined,
+      sceneRole: s.sceneRole || undefined,
+      continuity: s.continuity || undefined,
+      visibleCharacterIds: s.visibleCharacterIds?.length ? s.visibleCharacterIds : undefined,
       visualSource: s.visualSource,
       status: isProductShot && assignedProduct ? "done" : saved?.status === "failed" || saved?.status === "generating" ? saved.status : "pending",
       thumbnailUrl: s.referenceCut?.productImage ?? assignedProduct,

@@ -371,11 +371,24 @@ function formatViralAssText(wrappedText: string, baseFs: number): string {
  * - Fast 115ms spring pop-in (`93% -> 103% -> 100%`) so captions feel alive without lagging speech
  * - Subtle warm-gold accent on numeric hooks/prices
  */
-export function buildFilmViralAss(cues: FilmSubtitleCue[], width: number, height: number): string {
+export function buildFilmViralAss(
+  cues: FilmSubtitleCue[],
+  width: number,
+  height: number,
+  opts?: { position?: "bottom" | "center" | "top"; bottomRatio?: number },
+): string {
   const fontSize = Math.max(28, Math.round(width * 0.062));
   const outline = Number(Math.max(2.6, fontSize * 0.088).toFixed(1));
   const shadow = Number(Math.max(1.4, fontSize * 0.042).toFixed(1));
-  const marginV = Math.round(height * CAPTION_SAFE_BOTTOM_RATIO_NOCARD);
+  const pos = opts?.position ?? "bottom";
+  const alignment = pos === "top" ? 8 : pos === "center" ? 5 : 2;
+  const bottomRatio = opts?.bottomRatio ?? CAPTION_SAFE_BOTTOM_RATIO_NOCARD;
+  const marginV =
+    pos === "top"
+      ? Math.round(height * 0.08)
+      : pos === "center"
+        ? 0
+        : Math.round(height * bottomRatio);
   const marginH = Math.max(24, Math.round(width * 0.06));
   const fontName = resolveChineseFontFamily();
 
@@ -388,7 +401,7 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Viral,${fontName},${fontSize},&H00FFFFFF,&H00FFFFFF,&H00121212,&H88000000,-1,0,0,0,100,100,0.8,0,1,${outline},${shadow},2,${marginH},${marginH},${marginV},1
+Style: Viral,${fontName},${fontSize},&H00FFFFFF,&H00FFFFFF,&H00121212,&H88000000,-1,0,0,0,100,100,0.8,0,1,${outline},${shadow},${alignment},${marginH},${marginH},${marginV},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

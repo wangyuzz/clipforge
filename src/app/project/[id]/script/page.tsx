@@ -4,9 +4,8 @@ import { randomUUID } from "@/lib/uuid";
 import { useRecentProjects } from "@/components/recent-projects";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { LuWand, LuClock, LuArrowRight, LuBookmarkPlus, LuLoaderCircle, LuTriangleAlert, LuCircleCheck, LuCircleX } from "react-icons/lu";
+import { LuWand, LuClock, LuArrowRight, LuBookmarkPlus, LuLoaderCircle, LuTriangleAlert } from "react-icons/lu";
 import { checkScriptCompliance } from "@/lib/ad-compliance";
-import { checkPublishReadiness } from "@/lib/publish-readiness";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -264,18 +263,6 @@ export default function ScriptPage() {
   const adViolations = useMemo(
     () => (currentScript ? checkScriptCompliance(currentScript.shots as { voiceover?: string; textOverlay?: { text?: string } | null }[]) : []),
     [currentScript]
-  );
-  // pre-publish readiness check: inspect banned words / hook / duration / subtitles / CTA / three-act structure item by item (AIGC label is handled by the compose page, not checked here)
-  const readiness = useMemo(
-    () =>
-      currentScript
-        ? checkPublishReadiness(currentScript.shots as Shot[], currentScript.totalDuration, {
-            locale,
-            // commerce hard rule "product visible in the first 3s" — only for product videos (topic videos have no productName)
-            productName: projectMeta?.productName || undefined,
-          })
-        : null,
-    [currentScript, locale, projectMeta?.productName]
   );
 
   // template-related state
@@ -875,70 +862,6 @@ export default function ScriptPage() {
             )}
 
             <TabsContent value="timeline" className="mt-0 space-y-3">
-              {/* Compact horizontal pre-publish readiness bar */}
-              {readiness && (() => {
-                const passedItems = readiness.items.filter((it) => it.status === "pass");
-                const issueItems = readiness.items.filter((it) => it.status !== "pass");
-                return (
-                  <div
-                    className={`rounded-2xl border px-4 py-3 ${
-                      readiness.overall === "ready"
-                        ? "border-emerald-500/30 bg-emerald-500/[0.04]"
-                        : readiness.overall === "needsWork"
-                          ? "border-red-500/35 bg-red-500/[0.04]"
-                          : "border-amber-500/35 bg-amber-500/[0.04]"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-xs font-semibold text-foreground">{t("readinessTitle")}</span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            readiness.overall === "ready"
-                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                              : readiness.overall === "needsWork"
-                                ? "bg-red-500/15 text-rose-700 dark:text-rose-300"
-                                : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                          }`}
-                        >
-                          {t(
-                            readiness.overall === "ready"
-                              ? "readinessReady"
-                              : readiness.overall === "needsWork"
-                                ? "readinessNeedsWork"
-                                : "readinessRisky",
-                          )}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-muted-foreground">
-                        {passedItems.map((it) => (
-                          <span key={it.key} className="inline-flex items-center gap-1">
-                            <LuCircleCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                            <span>{it.message}</span>
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    {issueItems.length > 0 && (
-                      <ul className="mt-2.5 space-y-1 border-t border-border/50 pt-2">
-                        {issueItems.map((it) => (
-                          <li key={it.key} className="flex items-start gap-2 text-xs">
-                            {it.status === "fail" ? (
-                              <LuCircleX className="w-3.5 h-3.5 text-red-500 mt-0.5 shrink-0" />
-                            ) : (
-                              <LuTriangleAlert className="w-3.5 h-3.5 text-amber-500 mt-0.5 shrink-0" />
-                            )}
-                            <span className={it.status === "fail" ? "text-rose-700 dark:text-rose-300" : "text-amber-700 dark:text-amber-300"}>
-                              {it.message}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                );
-              })()}
-
               {adViolations.length > 0 && (
                 <div className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.04] px-4 py-3">
                   <div className="flex items-center gap-2 mb-1">

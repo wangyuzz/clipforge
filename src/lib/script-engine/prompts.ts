@@ -22,7 +22,7 @@ const CHINESE_DIRECTOR_RULES = `【语言与导演创作铁律（最高优先级
 5. 纯净画面禁写 UI 贴片：description 与 prompt 只能描述真实镜头里的画面内容，严禁出现“叠加字幕”“向下箭头动效”“价格标签”“购买按钮”“店铺角标”“促销文字”等后期贴片词，避免 AI 生图/生视频在画面里画出乱码文字或畸形箭头。
 6. 爆款短剧级「身份强锁 + 多场景跳切」导演铁律（彻底告别死坐一张桌的单调伪劣感）：
    - 身份强一致、场景活跳切：全片严格锁定主角外貌/发型/服装与核心商品外观，但绝不允许 30–90 秒全片死锁在同一个机位和同一张桌子上干聊！
-   - 三层视觉交错结构（30 秒以上脚本必须具备至少 2–3 个不同视觉空间/sceneId）：
+   - 三层视觉交错结构（15 秒以上脚本至少具备 2 个不同视觉空间/sceneId，30 秒以上至少 3 个，60 秒以上至少 4 个）：
      · A. 主场景线（sceneRole: "main"）：主角对话、反转冲突、情绪反应，机位在中景/正反打特写/俯拍间切换；
      · B. 反差案例插播 B-roll（sceneRole: "cutaway"，continuity: "hard_cut"）：当台词讲到痛点踩坑、别人怎么选、产地/门店/日常反差时，大胆硬切到跨地点或跨时间的现实画面（如水果店挑拣、深夜崩溃、工厂/仓库实景、对比踩雷），用主角画外音串联叙事；
      · C. 视觉冲击/商品实证镜（sceneRole: "product" 或 "visualization"，continuity: "hard_cut"）：微距特写（爆汁/水珠/材质纹理）、对比实测、科幻全息/光效隐喻等高冲击画面，把抽象卖点视觉化！
@@ -776,13 +776,13 @@ export interface ScriptGenerationInput {
  * at the same desk/table.
  */
 function buildMultiSceneMandatoryBlock(targetDuration: number, isTopic = false): string {
-  if (targetDuration < 30) return "";
-  const minScenes = targetDuration >= 60 ? 4 : 3;
+  if (targetDuration < 15) return "";
+  const minScenes = targetDuration >= 60 ? 4 : targetDuration >= 30 ? 3 : 2;
   const minCutaways = targetDuration >= 60 ? 2 : 1;
   return isTopic
     ? `\n【多场景电影级跳切硬性要求（本片 ${targetDuration} 秒，必须严格遵守）】
 - 绝不允许全片死锁在同一个房间/同一张桌子上！本片必须设计至少 ${minScenes} 个完全不同的 sceneId 场景空间，并交替切换景别与冷暖光影。
-- 必须包含至少 ${minCutaways} 个跨地点/跨时间的反差案例插播镜（sceneRole: "cutaway", continuity: "hard_cut"，使用全新的 sceneId 与独立环境光影）以及至少 1 个视觉冲击/隐喻特写镜（sceneRole: "visualization", continuity: "hard_cut"）。
+- 必须包含至少 ${minCutaways} 个跨地点/跨时间的反差案例插播镜（sceneRole: "cutaway", continuity: "hard_cut"，使用全新的 sceneId 与独立环境光影）或视觉冲击/隐喻特写镜（sceneRole: "visualization", continuity: "hard_cut"）。
 - 严禁连续超过 2 个分镜停留在同一个 sceneId 与同一机位构图。
 - 每个分镜必须填写 sceneId、sceneRole、continuity 三个字段（例："sceneId": "s2_cutaway_street", "sceneRole": "cutaway", "continuity": "hard_cut"）。`
     : `\n【多场景电影级跳切硬性要求（本片 ${targetDuration} 秒，必须严格遵守）】
@@ -984,7 +984,7 @@ export const TOPIC_SYSTEM_PROMPT = `你是一位顶级短视频内容编导，�
 【创作原则】
 - 这是一条没有商品的内容向短视频，不要出现任何带货、卖点、价格、下单、购买引导
 - 每个分镜都面向 AI 图像与视频生成，画面主体、光线、构图要具象可拍，避免抽象概念词；严禁在画面描述中写叠加字幕/箭头/水印等 UI 贴片
-- 导演级视觉节奏与多场景跳切：全片保持统一的美术调性与主角身份，但绝不把整条视频锁死在单一固定机位！30 秒以上脚本至少安排 2–3 个有叙事动机的视觉场景/景别切换（主讲述空间 + 反差案例/生活插播 cutaway + 电影感特写/可视化隐喻镜），严禁连续 3 镜停留在同一机位构图，保持每 2–4 秒一个新视觉刺激
+- 导演级视觉节奏与多场景跳切：全片保持统一的美术调性与主角身份，但绝不把整条视频锁死在单一固定机位！15 秒以上脚本至少安排 2 个（30 秒以上至少 3 个，60 秒以上至少 4 个）有叙事动机的视觉场景/景别切换（主讲述空间 + 反差案例/生活插播 cutaway + 电影感特写/可视化隐喻镜），严禁连续 3 镜停留在同一机位构图，保持每 2–4 秒一个新视觉刺激
 - prompt 必须用高质量英文写出电影级构图、冷暖光影层次、主体与质感；同 sceneId 复用一致布光，不同 sceneId 大胆切换环境光影与景别；searchTerms 也必须用英文填写（兼容素材检索）
 
 【输出要求】
@@ -1074,6 +1074,9 @@ const TOPIC_OUTPUT_FORMAT_PROMPT = `
 - voiceover: 中文旁白文案，字数约等于 duration × 3
 - prompt: 【必填】高质量英文 AI 生图/生视频提示词，写清 9:16 竖屏构图、主体动作、景别、光线与真实质感，强调无文字无水印
 - searchTerms: 【必填】1-3 个英文检索词，精准描述该分镜画面主体，如 ["pour over coffee", "coffee beans closeup"]
+- sceneId: 【必填】场景空间标识（如 s1_main、s2_cutaway_street、s3_macro_detail）；同场景复用同一ID，切换新地点/新空间必须换新ID
+- sceneRole: 【必填】只能是 "main"（主讲述空间）| "cutaway"（跨地点反差案例/B-roll插播）| "visualization"（视觉冲击/特效/微距隐喻）| "reaction"（情绪特写）
+- continuity: 【必填】只能是 "continue"（同场景动作连贯承接）| "hard_cut"（干脆硬切进新场景/插播/特写）| "match_cut"（动作或构图匹配切场）| "return"（从插播切回主场景）
 
 注意事项：
 1. 第一个分镜 type 必须是 "hook"，最后一个必须是 "cta"（收尾升华）
