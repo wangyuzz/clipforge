@@ -17,6 +17,10 @@ describe("classifyError", () => {
   it("服务端(5xx)", () => {
     expect(classifyError(new Error("502 Bad Gateway"))).toBe("server");
   });
+  it("图片版权/肖像风控(PolicyViolation)", () => {
+    expect(classifyError(new Error('400 Bad Request - {"code":"InputImageSensitiveContentDetected.PolicyViolation","message":"copyright restrictions"}'))).toBe("policy");
+    expect(friendlyError(new Error("InputImageSensitiveContentDetected.PolicyViolation"), "zh")).toContain("未扣费");
+  });
   it("未知", () => {
     expect(classifyError(new Error("某业务校验失败"))).toBe("unknown");
   });

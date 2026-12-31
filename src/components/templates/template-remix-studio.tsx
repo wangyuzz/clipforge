@@ -50,6 +50,9 @@ import { useProductLibraryStore } from "@/lib/stores/product-library-store";
 import { useCharacterStore } from "@/lib/stores/project-store";
 import { useRecentProjects } from "@/components/recent-projects";
 import { useLocale, useT } from "@/lib/i18n";
+import { friendlyError } from "@/lib/friendly-error";
+import { readSseJsonStream } from "@/lib/sse-client";
+import { ThinkingProgress } from "@/components/thinking-progress";
 import styles from "@/app/templates/templates-plaza.module.css";
 
 interface SlotState {
@@ -153,7 +156,7 @@ export function TemplateRemixStudio({
   const common = useT("common");
   const [help, setHelp] = useState(false);
   const router = useRouter();
-  const { providers, defaultVideoModel, setDefaultVideoModel, account } = useSettingsStore();
+  const { providers, defaultVideoModel, setDefaultVideoModel, account, llm } = useSettingsStore();
   const [accessOpen, setAccessOpen] = useState(false);
   const start = useT("start");
   const token = account?.tokens.find(item => item.id === account.selected);
@@ -167,7 +170,11 @@ export function TemplateRemixStudio({
   const buildDefaultSlots = (): Record<string, SlotState> => {
     const init: Record<string, SlotState> = {};
     for (const slot of template.slots) {
-      if (slot.defaultImageUrl) {
+      // Optional portrait/actor slots stay empty by default so we never feed photorealistic stock faces
+      // into Seedance's content[0] slot (which triggers upstream portrait/copyright 400 rejections).
+      const isOptionalActor =
+        !slot.required && (slot.role === "actor_identity" || slot.role === "actor_secondary");
+      if (slot.defaultImageUrl && !isOptionalActor) {
         init[slot.key] = {
           previewUrl: slot.defaultImageUrl,
           remoteUrl: slot.defaultImageUrl,
@@ -221,6 +228,13 @@ export function TemplateRemixStudio({
   const [isGenerating, setIsGenerating] = useState(
     () => Boolean(useDraftStore.getState().remixDrafts[template.id]?.activeJob),
   );
+  const [scriptDuration, setScriptDuration] = useState<number>(25);
+  const [scriptBusy, setScriptBusy] = useState(false);
+  const [scriptStage, setScriptStage] = useState(0);
+  const [scriptThinking, setScriptThinking] = useState("");
+  const [scriptChars, setScriptChars] = useState(0);
+  const anyBusy = isGenerating || scriptBusy;
+  const llmReady = Boolean(llm.baseUrl && llm.apiKey && llm.model);
   const [statusMessage, setStatusMessage] = useState("");
   const [genProgress, setGenProgress] = useState<{
     stage: "preparing" | "uploading" | "submitting" | "generating" | "saving";
@@ -323,7 +337,7 @@ export function TemplateRemixStudio({
         window.dispatchEvent(new Event("randian:refresh-quota"));
       } catch (err) {
         if (!mountedRef.current) return;
-        const msg = err instanceof Error ? err.message : t("generateFailed");
+        const msg = friendlyError(err, locale);
         if (err instanceof TerminalRemixError) {
           setError(msg);
           patchRemixDraft(template.id, { activeJob: null });
@@ -746,7 +760,7 @@ export function TemplateRemixStudio({
       window.dispatchEvent(new Event("randian:refresh-quota"));
     } catch (err) {
       if (mountedRef.current) {
-        const msg = err instanceof Error ? err.message : t("generateFailed");
+        const msg = friendlyError(err, locale);
         if (err instanceof TerminalRemixError || !resumingTaskRef.current) {
           setError(msg);
           patchRemixDraft(template.id, { activeJob: null });
@@ -769,38 +783,142 @@ export function TemplateRemixStudio({
     }
   };
 
-  /** Hand off to full storyboard workflow (/project/[id]/script) for users wanting TTS + captions + multi-shot editing */
+  /**
+   * Primary commerce workflow (Plan A): hand off the selected template's viral structure,
+   * persona, beat outline, and user's product photos straight into /api/llm/script to generate
+   * a full 20-45s spoken-dialogue script, ready for multi-scene continuous film + auto subtitles.
+   */
   const handleOpenStoryboard = async () => {
+    if (anyBusy) return;
+    if (!llmReady) {
+      setAccessOpen(true);
+      return;
+    }
+    if (missingRequiredSlots.length > 0) {
+      setError(
+        t("missingRequiredSlots", {
+          slots: missingRequiredSlots.map((s) => (locale === "en" ? s.labelEn : s.label)).join("、"),
+        }),
+      );
+      return;
+    }
+    setScriptBusy(true);
+    setError("");
+    setScriptStage(0);
+    setScriptThinking("");
+    setScriptChars(0);
+    setStatusMessage("");
+    let createdProjectId: string | null = null;
     try {
-      setStatusMessage(t("stageCreateProject"));
-      const displayProduct = productName.trim() || (locale === "en" ? template.titleEn : template.title);
+      const templateTitle = locale === "en" ? template.titleEn : template.title;
+      const customProduct = productName.trim();
+      const displayProduct = customProduct || templateTitle;
+      const projectTitle = customProduct && customProduct !== templateTitle
+        ? `${templateTitle} · ${customProduct}`
+        : templateTitle;
       const projRes = await fetch("/api/project", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Accept-Language": locale },
         body: JSON.stringify({
-          name: `${locale === "en" ? template.titleEn : template.title} · ${displayProduct}`,
+          name: projectTitle,
           productName: displayProduct,
-          productDescription: [template.subtitle, sellingPoints.trim()].filter(Boolean).join("；"),
+          productDescription: [sellingPoints.trim(), template.subtitle].filter(Boolean).join("；"),
           productImages: [],
           sourceType: "upload",
         }),
       });
-      if (!projRes.ok) throw new Error(t("createProjectFailed"));
+      if (!projRes.ok) {
+        const d = await projRes.json().catch(() => ({}));
+        throw new Error(d.error || t("createProjectFailed"));
+      }
       const project = await projRes.json();
+      createdProjectId = project.id;
+
+      // Upload product slot images only (never pollute productImages with stock portrait photos)
       const uploadedMap = await resolveSlotUploads(project.id);
-      const imgs = Object.values(uploadedMap).filter((u): u is string => Boolean(u));
-      if (imgs.length > 0) {
+      const productSlotKeys = new Set(
+        template.slots.filter((s) => s.role === "product_hero").map((s) => s.key),
+      );
+      const productImgs = Object.entries(uploadedMap)
+        .filter(([key, url]) => Boolean(url) && (productSlotKeys.size === 0 || productSlotKeys.has(key)))
+        .map(([, url]) => url as string);
+      if (productImgs.length > 0) {
         await fetch(`/api/project/${project.id}`, {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ productImages: imgs }),
+          headers: { "Content-Type": "application/json", "Accept-Language": locale },
+          body: JSON.stringify({ productImages: productImgs }),
         });
       }
+
+      setScriptStage(1);
+      const readablePrompt = template.promptTemplate.replace(/\{\{(\w+)\}\}/g, (_m, key: string) => {
+        const slot = template.slots.find((s) => s.key === key);
+        if (slot?.role === "product_hero") return `「${displayProduct}」`;
+        return slot?.label ?? key;
+      });
+      const templateBrief = [
+        `【必须按此灵感模板的爆款玩法与叙事结构展开为 ${scriptDuration} 秒完整带货脚本】`,
+        `- 模板玩法：${template.title}（${template.subtitle}）`,
+        `- 核心画面与人设设定：${readablePrompt}`,
+        template.beatOutline.length > 0
+          ? `- 核心节奏推进（请按 ${scriptDuration} 秒完整拉长并细化为连贯分镜）：\n  ${template.beatOutline.join("\n  ")}`
+          : "",
+        customPrompt.trim() ? `- 用户额外画面/剧情要求：${customPrompt.trim()}` : "",
+        `- 转化要求：每个分镜必须写自然口语化的中文口播台词（供后续短剧级连贯整片原生语音与自动字幕使用），前3秒商品入画抓人停留，中段用该模板的核心反转/验货/科普演示打消顾虑，结尾自然合规促单。`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      const hasActorSlot = template.slots.some(
+        (s) => s.role === "actor_identity" || s.role === "actor_secondary",
+      );
+      const matchedLibProduct = products.find((p) => p.name === displayProduct);
+      const scriptRes = await fetch("/api/llm/script", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept-Language": locale },
+        body: JSON.stringify({
+          projectId: project.id,
+          stream: true,
+          productName: displayProduct,
+          productDescription: sellingPoints.trim() || template.subtitle,
+          category: matchedLibProduct?.category ?? "other",
+          targetDuration: scriptDuration,
+          styleType: template.fallbackStyleType || "pain_point",
+          videoMode: hasActorSlot ? "scene_demo" : "product_closeup",
+          productImages: productImgs,
+          llmConfig: llm,
+          customRequirements: templateBrief,
+        }),
+      });
+      await readSseJsonStream(
+        scriptRes,
+        (evt) => {
+          if (evt.type === "status") {
+            if (evt.stage === "saving") setScriptStage(3);
+            else if (["thinking", "writing", "retrying"].includes(String(evt.stage))) setScriptStage(2);
+          } else if (evt.type === "reasoning" && typeof evt.delta === "string") {
+            const delta = evt.delta;
+            setScriptThinking((prev) => prev + delta);
+          } else if (evt.type === "progress" && typeof evt.chars === "number") {
+            setScriptChars(evt.chars);
+          }
+        },
+        locale === "en" ? "Failed to generate script from template" : "按模板生成带货脚本失败，请重试",
+      );
+      refreshProjects();
       router.push(`/project/${project.id}/script`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("createProjectFailed"));
+      if (createdProjectId) {
+        await fetch(`/api/project/${createdProjectId}`, { method: "DELETE" }).catch(() => {});
+      }
+      if (mountedRef.current) {
+        setError(friendlyError(err, locale));
+        setScriptBusy(false);
+      }
     } finally {
-      setStatusMessage("");
+      if (mountedRef.current) {
+        setStatusMessage("");
+      }
     }
   };
 
@@ -1251,7 +1369,31 @@ export function TemplateRemixStudio({
             </div>
           )}
 
-          {genProgress ? (
+          {scriptBusy ? (
+            <ThinkingProgress
+              active
+              locale={locale}
+              className="mt-3"
+              steps={[
+                { id: "prepare", label: locale === "en" ? "Prepare product" : "准备商品图" },
+                { id: "analyze", label: locale === "en" ? "Analyze product" : "分析商品卖点" },
+                { id: "write", label: locale === "en" ? "Write script" : "按模板撰写口播脚本" },
+                { id: "save", label: locale === "en" ? "Save" : "保存并跳转" },
+              ]}
+              activeStepIndex={scriptStage}
+              stageLabel={
+                scriptStage === 0
+                  ? (locale === "en" ? "Preparing product assets…" : "正在创建项目并准备商品图…")
+                  : scriptStage === 1
+                    ? (locale === "en" ? "Analyzing product selling points…" : "正在识别商品卖点与特征…")
+                    : scriptStage === 2
+                      ? (locale === "en" ? "Writing full spoken script from template…" : `正在按「${template.title}」玩法撰写 ${scriptDuration}s 带口播带货脚本…`)
+                      : (locale === "en" ? "Saving script…" : "正在保存脚本并进入分镜页…")
+              }
+              thinkingText={scriptThinking}
+              writtenChars={scriptChars}
+            />
+          ) : genProgress ? (
             <div className="mt-3 rounded-xl border border-border/80 bg-card px-4 py-3 shadow-sm">
               <div className="mb-2 flex items-center justify-between gap-2 text-xs">
                 <span className="inline-flex min-w-0 items-center gap-2 font-medium text-foreground">
@@ -1276,89 +1418,112 @@ export function TemplateRemixStudio({
             </div>
           ) : null}
 
-          {mobile && (
-            <Button variant="outline" className="mt-3 w-full" disabled={isGenerating} onClick={handleOpenStoryboard}>
-              <Wand2 size={15} />{t("handoffStoryboard")}
-            </Button>
-          )}
           <div className={styles.remixFooterBar}>
             <select
-              aria-label={t("resolutionLabel")}
-              value={effectiveResolution}
-              disabled={isGenerating}
-              onChange={(e) => {
-                const v = e.target.value as TemplateResolution;
-                setResolution(v);
-                patchRemixDraft(template.id, { resolution: v });
-              }}
+              aria-label={locale === "en" ? "Commerce video duration" : "带货成片时长"}
+              value={scriptDuration}
+              disabled={anyBusy}
+              onChange={(e) => setScriptDuration(Number(e.target.value))}
               className={styles.selectPill}
             >
-              {modelSpec.resolutions.map((res) => (
-                <option key={res} value={res}>
-                  {formatResolutionLabel(res)}
+              {[20, 25, 30, 45].map((sec) => (
+                <option key={sec} value={sec}>
+                  {sec === 25 ? (locale === "en" ? "25s (Recommended)" : "25s 推荐") : `${sec}s`}
                 </option>
               ))}
             </select>
 
-            {!mobile && <select
-              aria-label={t("durationLabel")}
-              value={effectiveDuration}
-              disabled={isGenerating}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setDurationSec(v);
-                patchRemixDraft(template.id, { durationSec: v });
-              }}
-              className={styles.selectPill}
-            >
-              {modelSpec.durations.map((sec) => (
-                <option key={sec} value={sec}>
-                  {sec}s
-                </option>
-              ))}
-            </select>}
-
             <button
               type="button"
-              disabled={isGenerating || uploadingRefVideo}
-              onClick={() => {
-                if (!activeModel) chooseModel();
-                else void handleGenerate();
-              }}
-              className={result && activeModel ? styles.regenerateBtn : styles.generateBtn}
+              disabled={anyBusy || uploadingRefVideo}
+              onClick={() => void handleOpenStoryboard()}
+              className={styles.generateBtn}
             >
-              {isGenerating ? (
+              {scriptBusy ? (
                 <>
                   <Loader2 size={16} className="animate-spin" />
-                  <span className="tabular-nums">
-                    {genProgress ? `${t("generatingBtn")} ${genPct}%` : t("generatingBtn")}
-                  </span>
-                </>
-              ) : result && activeModel ? (
-                <>
-                  <RefreshCw size={15} />
-                  {locale === "zh" ? "再生成一条" : "Generate another"}
+                  <span>{locale === "en" ? "Writing script…" : "正在生成带货脚本…"}</span>
                 </>
               ) : (
                 <>
-                  <Sparkles size={17} />
-                  {activeModel ? t("generateNow") : account ? t("chooseVideo") : t("loginToCreate")}
+                  <Wand2 size={16} />
+                  <span>
+                    {llmReady
+                      ? locale === "en"
+                        ? `Create ${scriptDuration}s Sales Script (Voice + Captions)`
+                        : `生成带货脚本（${scriptDuration}s · 含口播与字幕）`
+                      : account
+                        ? t("chooseVideo")
+                        : t("loginToCreate")}
+                  </span>
                 </>
               )}
             </button>
 
-            {!mobile && <Button
-              type="button"
-              variant="outline"
-              onClick={handleOpenStoryboard}
-              disabled={isGenerating}
-              title={t("handoffStoryboardTip")}
-              className="h-11 rounded-xl"
-            >
-              <Wand2 size={15} className="mr-1.5" />
-              {t("handoffStoryboard")}
-            </Button>}
+            {!mobile && (
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label={t("resolutionLabel")}
+                  value={effectiveResolution}
+                  disabled={anyBusy}
+                  onChange={(e) => {
+                    const v = e.target.value as TemplateResolution;
+                    setResolution(v);
+                    patchRemixDraft(template.id, { resolution: v });
+                  }}
+                  className={styles.selectPill}
+                >
+                  {modelSpec.resolutions.map((res) => (
+                    <option key={res} value={res}>
+                      {formatResolutionLabel(res)}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    if (!activeModel) chooseModel();
+                    else void handleGenerate();
+                  }}
+                  disabled={anyBusy || uploadingRefVideo}
+                  title={locale === "en" ? "Generate a quick 10-15s visual-only B-roll clip without voiceover or captions" : "直接出一条 10-15s 无口播纯视觉片段（适合做开场素材/B-roll）"}
+                  className="h-11 rounded-xl whitespace-nowrap"
+                >
+                  {isGenerating ? (
+                    <>
+                      <Loader2 size={14} className="mr-1.5 animate-spin" />
+                      <span className="tabular-nums">{genProgress ? `${genPct}%` : t("generatingBtn")}</span>
+                    </>
+                  ) : result && activeModel ? (
+                    <>
+                      <RefreshCw size={14} className="mr-1.5" />
+                      {locale === "zh" ? `再出纯画面 (${effectiveDuration}s)` : `Re-roll clip (${effectiveDuration}s)`}
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={14} className="mr-1.5" />
+                      {locale === "zh" ? `快出纯画面 (${effectiveDuration}s)` : `Quick clip (${effectiveDuration}s)`}
+                    </>
+                  )}
+                </Button>
+              </div>
+            )}
           </div>
+          {mobile && (
+            <Button
+              variant="outline"
+              className="mt-2.5 w-full"
+              disabled={anyBusy || uploadingRefVideo}
+              onClick={() => {
+                if (!activeModel) chooseModel();
+                else void handleGenerate();
+              }}
+            >
+              <Sparkles size={15} className="mr-1.5" />
+              {locale === "zh" ? `快出纯画面 (${effectiveDuration}s)` : `Quick visual clip (${effectiveDuration}s)`}
+            </Button>
+          )}
 
           {/* Result Preview Card */}
           {result && (
