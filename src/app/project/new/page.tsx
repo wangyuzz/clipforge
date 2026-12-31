@@ -44,6 +44,7 @@ const categoryOptions = [
 const durationOptions = [
   { value: "15", label: "15s" },
   { value: "30", label: "30s" },
+  { value: "45", label: "45s" },
   { value: "60", label: "60s" },
 ];
 
@@ -1067,7 +1068,7 @@ export default function NewProjectPage() {
 
               {/* target duration */}
               <Label className="text-sm font-medium mb-3 block">{t("durationLabel")}</Label>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {durationOptions.map((opt) => (
                   <button
                     key={opt.value}

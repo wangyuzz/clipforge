@@ -25,8 +25,9 @@ const narrationStyleValues = ["knowledge", "story", "lifestyle", "inspiration", 
 // duration options (label is a plain unit string, no translation needed)
 const durationOptions = [
   { value: "15", label: "15s" },
-  { value: "25", label: "25s" },
-  { value: "40", label: "40s" },
+  { value: "30", label: "30s" },
+  { value: "45", label: "45s" },
+  { value: "60", label: "60s" },
 ];
 
 // topic inspiration examples (zero-barrier trial for beginners); copy resolved per locale; key order matches the render below
@@ -40,7 +41,7 @@ export default function TopicProjectPage() {
 
   const [topic, setTopic] = useState("");
   const [narrationStyle, setNarrationStyle] = useState("knowledge");
-  const [duration, setDuration] = useState("25");
+  const [duration, setDuration] = useState("30");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

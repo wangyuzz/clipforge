@@ -102,7 +102,9 @@ function NextStepStudio({ result, editablePrompt, generating, setGenerating, con
   const [writtenChars, setWrittenChars] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const project = useRef<string | null>(null);
-  const targetDuration = Math.max(15, Math.min(30, Math.round(result.metadata.duration || 15)));
+  const [targetDuration, setTargetDuration] = useState<number>(() =>
+    (result.metadata.duration || 0) >= 40 ? 45 : 30,
+  );
   const steps = [
     { id: "prepare", label: en ? "Prepare images" : "准备商品图" },
     { id: "analyze", label: en ? "Analyze product" : "分析商品" },
@@ -268,6 +270,27 @@ function NextStepStudio({ result, editablePrompt, generating, setGenerating, con
             <textarea rows={3} className={field} value={sellingPoints} onChange={event => setSellingPoints(event.target.value)}
               placeholder={en ? "What makes this product stand out?" : "介绍商品的特点、使用场景或优势"} />
           </label>
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">
+              {en ? "Target duration (30–45s recommended)" : "目标时长（推荐 30–45s）"}
+            </p>
+            <div className="grid grid-cols-4 gap-1.5">
+              {([15, 30, 45, 60] as const).map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => setTargetDuration(sec)}
+                  className={`h-8 rounded-lg border text-xs font-medium transition-colors ${
+                    targetDuration === sec
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border/60 bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground"
+                  }`}
+                >
+                  {sec}s
+                </button>
+              ))}
+            </div>
+          </div>
           <Button className={action + " w-full"} onClick={generate}
             disabled={generating || !configured || !productName.trim() || !images.length}>
             <LuFileVideo />{en ? "Generate matching sales script" : "生成同款带货脚本"} · {targetDuration}s

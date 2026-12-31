@@ -80,7 +80,7 @@ const VIDEO_MODE_OPTIONS = [
   { value: "graphic_montage", zh: "图文混剪", en: "Montage" },
 ] as const;
 
-const DURATION_OPTIONS = ["15", "30"] as const;
+const DURATION_OPTIONS = ["15", "30", "45", "60"] as const;
 
 const STYLE_LABELS_ZH: Record<string, string> = {
   pain_point: "痛点种草",
@@ -121,7 +121,7 @@ export default function BatchPage() {
   const [selectedProducts, setSelectedProducts] = useState<Set<string>>(new Set());
   const [videoMode, setVideoMode] = useState<string>("product_closeup");
   const [scriptStyle, setScriptStyle] = useState<string>("auto");
-  const [duration, setDuration] = useState<string>("15");
+  const [duration, setDuration] = useState<string>("45");
   const [autoCompose, setAutoCompose] = useState(false);
   const [productCard, setProductCard] = useState(true);
   const [antiHomogeneity, setAntiHomogeneity] = useState(true);
@@ -377,7 +377,7 @@ export default function BatchPage() {
           productName: product.name,
           category: product.category,
           productDescription: product.description ?? "",
-          targetDuration: Math.max(15, parseInt(ctx.duration) + (slot?.durationOffset ?? 0)),
+          targetDuration: Math.min(60, Math.max(15, parseInt(ctx.duration) + (slot?.durationOffset ?? 0))),
           styleType: slot?.styleType ?? ctx.scriptStyle ?? "auto",
           ...(slot?.hookId ? { preferredHookId: slot.hookId } : {}),
           videoMode: ctx.videoMode,
@@ -1111,8 +1111,10 @@ export default function BatchPage() {
 
               {/* Duration */}
               <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground">{zh ? "目标时长" : "Duration"}</span>
-                <div className="grid grid-cols-2 gap-2">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {zh ? "目标时长（推荐 30–45s）" : "Duration (30–45s recommended)"}
+                </span>
+                <div className="grid grid-cols-4 gap-1.5">
                   {DURATION_OPTIONS.map((sec) => (
                     <button
                       key={sec}
@@ -1125,7 +1127,7 @@ export default function BatchPage() {
                           : "border-border/60 text-muted-foreground hover:bg-muted/40"
                       }`}
                     >
-                      {sec}s {sec === "15" ? (zh ? "· 推荐" : "· Recommended") : ""}
+                      {sec}s
                     </button>
                   ))}
                 </div>

@@ -670,10 +670,10 @@ export default function StartPage() {
 
   const resolveTargetDuration = () => {
     if (typeof targetDuration === "number") return targetDuration;
-    // Smart default: let scripts breathe with varied 5–7 shot pacing instead of locking everything to 3×5s=15s
-    if (form === "drama") return 30;
-    if (form === "montage") return 20;
-    return 25;
+    // Smart default (30–45s commerce sweet spot): gives room for full spoken pitch + multi-scene continuity
+    if (form === "drama") return 45;
+    if (form === "montage") return 30;
+    return 40;
   };
 
   const startTopic = async () => {
@@ -1113,7 +1113,7 @@ export default function StartPage() {
                   className={`cf-fchip${targetDuration === dur ? " on" : ""}`}
                   onClick={() => setTargetDuration(dur)}
                 >
-                  {dur === "auto" ? (locale === "zh" ? "智能（20-30s）" : "Auto (20-30s)") : `${dur}s`}
+                  {dur === "auto" ? (locale === "zh" ? "智能（30-45s）" : "Auto (30-45s)") : `${dur}s`}
                 </button>
               ))}
             </div>
