@@ -372,9 +372,9 @@ function formatViralAssText(wrappedText: string, baseFs: number): string {
  * - Subtle warm-gold accent on numeric hooks/prices
  */
 export function buildFilmViralAss(cues: FilmSubtitleCue[], width: number, height: number): string {
-  const fontSize = Math.max(26, Math.round(width * 0.058));
-  const outline = Number(Math.max(2.4, fontSize * 0.085).toFixed(1));
-  const shadow = Number(Math.max(1.2, fontSize * 0.04).toFixed(1));
+  const fontSize = Math.max(28, Math.round(width * 0.062));
+  const outline = Number(Math.max(2.6, fontSize * 0.088).toFixed(1));
+  const shadow = Number(Math.max(1.4, fontSize * 0.042).toFixed(1));
   const marginV = Math.round(height * CAPTION_SAFE_BOTTOM_RATIO_NOCARD);
   const marginH = Math.max(24, Math.round(width * 0.06));
   const fontName = resolveChineseFontFamily();

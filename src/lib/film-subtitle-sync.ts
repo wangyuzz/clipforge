@@ -172,9 +172,154 @@ function pieceSpeakWeight(text: string): number {
 }
 
 /**
+ * Align a single shot's short caption chunks onto its own slice of real speech intervals
+ * `[shotWinStart, shotWinEnd]` (segment-relative seconds).
+ */
+function alignSingleShotToIntervals(
+  pieces: SpeechPiece[],
+  shotRegions: SpeechInterval[],
+  shotWinStart: number,
+  shotWinEnd: number,
+  windowStartSec: number,
+  absWinEnd: number,
+  prevAbsEnd: number,
+): AlignedCue[] {
+  if (!pieces.length) return [];
+
+  // Fallback inside this shot if no speech island landed inside its window: proportional inside shot bounds.
+  const totalSpeech = shotRegions.reduce((sum, r) => sum + (r.endSec - r.startSec), 0);
+  if (!shotRegions.length || totalSpeech < 0.18) {
+    const shotDur = Math.max(0.1, shotWinEnd - shotWinStart);
+    const pad = Math.min(0.06, shotDur * 0.05);
+    const innerStart = shotWinStart + pad;
+    const innerDur = Math.max(0.1, shotDur - pad * 2);
+    const totalW = pieces.reduce((sum, p) => sum + p.weight, 0);
+    let cursor = innerStart;
+    const out: AlignedCue[] = [];
+    for (let i = 0; i < pieces.length; i++) {
+      const s = Number(Math.max(prevAbsEnd, windowStartSec + cursor).toFixed(3));
+      const d = (pieces[i].weight / totalW) * innerDur;
+      const e = Number(Math.min(absWinEnd, windowStartSec + (i === pieces.length - 1 ? innerStart + innerDur : cursor + d)).toFixed(3));
+      cursor += d;
+      if (e > s + 0.05) out.push({ text: pieces[i].text, startTime: s, endTime: e });
+    }
+    return out;
+  }
+
+  // Build compressed speech axis for this shot only.
+  const axis: Array<{ vStart: number; vEnd: number; rStart: number; rEnd: number; gapAfter: number }> = [];
+  let vCursor = 0;
+  for (let i = 0; i < shotRegions.length; i++) {
+    const r = shotRegions[i];
+    const len = r.endSec - r.startSec;
+    const next = shotRegions[i + 1];
+    axis.push({
+      vStart: vCursor,
+      vEnd: vCursor + len,
+      rStart: r.startSec,
+      rEnd: r.endSec,
+      gapAfter: next ? Math.max(0, next.startSec - r.endSec) : 0,
+    });
+    vCursor += len;
+  }
+
+  const mapVToReal = (v: number, side: "start" | "end"): number => {
+    const clampedV = Math.max(0, Math.min(totalSpeech, v));
+    for (let i = 0; i < axis.length; i++) {
+      const seg = axis[i];
+      const eps = 1e-4;
+      if (side === "start") {
+        if (clampedV < seg.vEnd - eps || i === axis.length - 1) {
+          return seg.rStart + Math.max(0, clampedV - seg.vStart);
+        }
+      } else {
+        if (clampedV <= seg.vEnd + eps || i === axis.length - 1) {
+          return seg.rStart + Math.min(seg.vEnd - seg.vStart, Math.max(0, clampedV - seg.vStart));
+        }
+      }
+    }
+    return axis[axis.length - 1].rEnd;
+  };
+
+  const totalWeight = pieces.reduce((sum, p) => sum + p.weight, 0);
+  const boundaries: number[] = [0];
+  let accW = 0;
+  for (let i = 0; i < pieces.length; i++) {
+    accW += pieces[i].weight;
+    boundaries.push(i === pieces.length - 1 ? totalSpeech : (accW / totalWeight) * totalSpeech);
+  }
+
+  // Snap internal sentence boundaries onto real pause seams inside this shot.
+  const pauseSeams = axis
+    .slice(0, -1)
+    .filter((seg) => seg.gapAfter >= 0.22)
+    .map((seg) => ({ vPos: seg.vEnd, gap: seg.gapAfter }))
+    .sort((a, b) => b.gap - a.gap);
+
+  const minPieceDur = 0.2;
+  const usedBoundary = new Set<number>();
+  for (const seam of pauseSeams) {
+    let bestIdx = -1;
+    let bestScore = Infinity;
+    for (let bIdx = 1; bIdx < boundaries.length - 1; bIdx++) {
+      if (usedBoundary.has(bIdx)) continue;
+      const dist = Math.abs(boundaries[bIdx] - seam.vPos);
+      const maxSnap = seam.gap >= 0.6 ? 1.1 : 0.7;
+      if (dist > maxSnap) continue;
+      if (seam.vPos - boundaries[bIdx - 1] < minPieceDur || boundaries[bIdx + 1] - seam.vPos < minPieceDur) continue;
+      const bonus = pieces[bIdx - 1].isStrongPunct ? 0.15 : 0;
+      const score = dist - bonus;
+      if (score < bestScore) {
+        bestScore = score;
+        bestIdx = bIdx;
+      }
+    }
+    if (bestIdx !== -1) {
+      boundaries[bestIdx] = seam.vPos;
+      usedBoundary.add(bestIdx);
+    }
+  }
+
+  const cues: AlignedCue[] = [];
+  for (let i = 0; i < pieces.length; i++) {
+    const vStart = boundaries[i];
+    const vEnd = boundaries[i + 1];
+    if (vEnd <= vStart + 0.02) continue;
+
+    let rStart = mapVToReal(vStart, "start");
+    let rEnd = mapVToReal(vEnd, "end");
+    const lastAbs = cues.length > 0 ? cues[cues.length - 1].endTime : prevAbsEnd;
+    if (windowStartSec + rStart - lastAbs > 0.12) {
+      rStart = Math.max(shotWinStart, rStart - 0.03);
+    }
+    const nextRealStart = i + 1 < pieces.length ? mapVToReal(boundaries[i + 1], "start") : shotWinEnd;
+    if (nextRealStart - rEnd > 0.12) {
+      rEnd = Math.min(nextRealStart - 0.04, rEnd + 0.08);
+    }
+
+    let absStart = Number((windowStartSec + rStart).toFixed(3));
+    const absEnd = Number(Math.min(absWinEnd, windowStartSec + Math.min(shotWinEnd, rEnd)).toFixed(3));
+    if (absStart < lastAbs) absStart = lastAbs;
+
+    if (absEnd - absStart < 0.16 && cues.length > 0) {
+      const prev = cues[cues.length - 1];
+      prev.text = CJK_RE.test(prev.text) ? `${prev.text}${pieces[i].text}` : `${prev.text} ${pieces[i].text}`;
+      prev.endTime = Math.max(prev.endTime, absEnd);
+    } else if (absEnd > absStart) {
+      cues.push({ text: pieces[i].text, startTime: absStart, endTime: absEnd });
+    }
+  }
+  return cues;
+}
+
+/**
  * Map a single segment's shot voiceover chunks onto the segment's real detected
- * `speechIntervals`, skipping silent openings, mid-scene effect pauses, and tail silence,
- * and snapping sentence boundaries onto nearby real speech pauses.
+ * `speechIntervals`:
+ *  1. First lock each shot-to-shot cut boundary onto the strongest nearby real silence gap
+ *     (within ±1.4s of the planned shot cut) so lines from Shot K NEVER bleed across a
+ *     hard visual cut into Shot K+1!
+ *  2. Then map each shot's short caption chunks onto that shot's own active speech islands
+ *     with pause-boundary snapping, skipping leading breaths, mid-shot silent effects, and tail gaps.
  *
  * Returns `null` when speech intervals are absent or implausible (<12% active speech) so
  * callers safely fall back to proportional timing.
@@ -203,12 +348,60 @@ export function alignWindowCuesToSpeechIntervals(
     return null;
   }
 
-  // Flatten spoken chunks across shots in order.
-  const pieces: SpeechPiece[] = [];
-  for (const shot of shots) {
-    const raw = (shot.voiceover ?? "").trim();
+  // Compute planned shot cut boundaries in segment-relative seconds.
+  const planned = shots.map((s) => (Number.isFinite(s.duration) && s.duration > 0 ? s.duration : 4));
+  const rawTotal = planned.reduce((a, b) => a + b, 0) || shots.length;
+  const scale = windowDurationSec / rawTotal;
+  const shotBounds: number[] = [0];
+  let acc = 0;
+  for (let i = 0; i < shots.length; i++) {
+    acc = i === shots.length - 1 ? windowDurationSec : Math.min(windowDurationSec, acc + planned[i] * scale);
+    shotBounds.push(acc);
+  }
+
+  // Collect real silence gaps between speech islands for snapping shot boundaries.
+  const gaps: Array<{ start: number; end: number; dur: number; mid: number }> = [];
+  for (let i = 0; i < cleanRegions.length - 1; i++) {
+    const start = cleanRegions[i].endSec;
+    const end = cleanRegions[i + 1].startSec;
+    const dur = end - start;
+    if (dur >= 0.2) {
+      gaps.push({ start, end, dur, mid: (start + end) / 2 });
+    }
+  }
+
+  // Snap each internal shot boundary to the strongest real silence gap near the planned cut,
+  // preventing Shot K's voiceover from spilling into Shot K+1's visual scene!
+  for (let b = 1; b < shotBounds.length - 1; b++) {
+    const target = shotBounds[b];
+    const minAllowed = shotBounds[b - 1] + 0.8;
+    const maxAllowed = shotBounds[b + 1] - 0.8;
+    let bestSnap: number | null = null;
+    let bestScore = -Infinity;
+    for (const g of gaps) {
+      // Snap to the end of the silence (right where the next shot's speaker begins) if inside tolerance.
+      const snapPos = g.end;
+      const dist = Math.min(Math.abs(target - g.mid), Math.abs(target - g.end), Math.abs(target - g.start));
+      if (dist > 1.5 || snapPos < minAllowed || snapPos > maxAllowed) continue;
+      // Favor wider silence pauses close to the planned shot cut.
+      const score = g.dur * 1.8 - dist;
+      if (score > bestScore) {
+        bestScore = score;
+        bestSnap = snapPos;
+      }
+    }
+    if (bestSnap !== null) {
+      shotBounds[b] = bestSnap;
+    }
+  }
+
+  const cues: AlignedCue[] = [];
+  const absWinEnd = windowStartSec + windowDurationSec;
+  for (let i = 0; i < shots.length; i++) {
+    const raw = (shots[i].voiceover ?? "").trim();
     if (!raw) continue;
     const chunks = splitFn(raw);
+    const pieces: SpeechPiece[] = [];
     chunks.forEach((chunk, idx) => {
       const text = chunk.trim();
       if (!text) return;
@@ -219,128 +412,20 @@ export function alignWindowCuesToSpeechIntervals(
         isStrongPunct: /[？！?!。]$/.test(text),
       });
     });
-  }
-  if (!pieces.length) return [];
+    if (!pieces.length) continue;
 
-  // Build compressed speech-axis segments: each real region occupies [vStart, vEnd].
-  const axis: Array<{ vStart: number; vEnd: number; rStart: number; rEnd: number; gapAfter: number }> = [];
-  let vCursor = 0;
-  for (let i = 0; i < cleanRegions.length; i++) {
-    const r = cleanRegions[i];
-    const len = r.endSec - r.startSec;
-    const next = cleanRegions[i + 1];
-    const gapAfter = next ? Math.max(0, next.startSec - r.endSec) : 0;
-    axis.push({
-      vStart: vCursor,
-      vEnd: vCursor + len,
-      rStart: r.startSec,
-      rEnd: r.endSec,
-      gapAfter,
-    });
-    vCursor += len;
-  }
+    const sStart = shotBounds[i];
+    const sEnd = shotBounds[i + 1];
+    // Slice speech regions intersecting [sStart, sEnd].
+    const shotRegions = cleanRegions
+      .map((r) => ({
+        startSec: Math.max(sStart, r.startSec),
+        endSec: Math.min(sEnd, r.endSec),
+      }))
+      .filter((r) => r.endSec - r.startSec >= 0.12);
 
-  // Map compressed speech coordinate v -> real segment-relative time.
-  // `side: "start"` chooses the start of the next speech island when landing right on a pause seam;
-  // `side: "end"` chooses the end of the preceding speech island so captions vanish during silent gaps!
-  const mapVToReal = (v: number, side: "start" | "end"): number => {
-    const clampedV = Math.max(0, Math.min(totalSpeech, v));
-    for (let i = 0; i < axis.length; i++) {
-      const seg = axis[i];
-      const eps = 1e-4;
-      if (side === "start") {
-        if (clampedV < seg.vEnd - eps || i === axis.length - 1) {
-          return seg.rStart + Math.max(0, clampedV - seg.vStart);
-        }
-      } else {
-        if (clampedV <= seg.vEnd + eps || i === axis.length - 1) {
-          return seg.rStart + Math.min(seg.vEnd - seg.vStart, Math.max(0, clampedV - seg.vStart));
-        }
-      }
-    }
-    return axis[axis.length - 1].rEnd;
-  };
-
-  // Initial boundary positions on the compressed speech axis (length = pieces.length + 1).
-  const totalWeight = pieces.reduce((sum, p) => sum + p.weight, 0);
-  const boundaries: number[] = [0];
-  let accW = 0;
-  for (let i = 0; i < pieces.length; i++) {
-    accW += pieces[i].weight;
-    boundaries.push(i === pieces.length - 1 ? totalSpeech : (accW / totalWeight) * totalSpeech);
-  }
-
-  // Pause-boundary snapping: pull internal sentence boundaries onto real pause seams
-  // (>= 0.26s silence) when close enough so captions never straddle a silent effect beat.
-  const pauseSeams = axis
-    .slice(0, -1)
-    .filter((seg) => seg.gapAfter >= 0.26)
-    .map((seg) => ({ vPos: seg.vEnd, gap: seg.gapAfter }));
-
-  const minPieceDur = 0.22;
-  const usedBoundary = new Set<number>();
-  // Snap strongest pauses first so long visual-effect silences always get clean sentence breaks.
-  const sortedSeams = [...pauseSeams].sort((a, b) => b.gap - a.gap);
-  for (const seam of sortedSeams) {
-    let bestIdx = -1;
-    let bestScore = Infinity;
-    for (let bIdx = 1; bIdx < boundaries.length - 1; bIdx++) {
-      if (usedBoundary.has(bIdx)) continue;
-      const dist = Math.abs(boundaries[bIdx] - seam.vPos);
-      const maxSnap = seam.gap >= 0.7 ? 1.15 : 0.65;
-      if (dist > maxSnap) continue;
-      // Ensure snapping does not crush neighboring chunks below minPieceDur.
-      const prevB = boundaries[bIdx - 1];
-      const nextB = boundaries[bIdx + 1];
-      if (seam.vPos - prevB < minPieceDur || nextB - seam.vPos < minPieceDur) continue;
-      // Prefer shot endings & strong punctuation boundaries.
-      const pieceBefore = pieces[bIdx - 1];
-      const bonus = (pieceBefore.isShotEnd ? 0.22 : 0) + (pieceBefore.isStrongPunct ? 0.12 : 0);
-      const score = dist - bonus;
-      if (score < bestScore) {
-        bestScore = score;
-        bestIdx = bIdx;
-      }
-    }
-    if (bestIdx !== -1) {
-      boundaries[bestIdx] = seam.vPos;
-      usedBoundary.add(bestIdx);
-    }
-  }
-
-  // Emit strictly monotonic, non-overlapping cues in absolute timeline coordinates.
-  const cues: AlignedCue[] = [];
-  const winEnd = windowStartSec + windowDurationSec;
-  for (let i = 0; i < pieces.length; i++) {
-    const vStart = boundaries[i];
-    const vEnd = boundaries[i + 1];
-    if (vEnd <= vStart + 0.02) continue;
-
-    let rStart = mapVToReal(vStart, "start");
-    let rEnd = mapVToReal(vEnd, "end");
-    // Tiny visual anticipation (-0.03s) feels snappier on screen without popping early.
-    if (i === 0 || (cues.length > 0 && windowStartSec + rStart - cues[cues.length - 1].endTime > 0.15)) {
-      rStart = Math.max(0, rStart - 0.03);
-    }
-    // Slight hold (+0.08s) into trailing silence so short punchy lines remain readable.
-    const nextRealStart = i + 1 < pieces.length ? mapVToReal(boundaries[i + 1], "start") : windowDurationSec;
-    if (nextRealStart - rEnd > 0.12) {
-      rEnd = Math.min(nextRealStart - 0.04, rEnd + 0.08);
-    }
-
-    let absStart = Number((windowStartSec + rStart).toFixed(3));
-    const absEnd = Number(Math.min(winEnd, windowStartSec + rEnd).toFixed(3));
-    if (cues.length > 0 && absStart < cues[cues.length - 1].endTime) {
-      absStart = cues[cues.length - 1].endTime;
-    }
-
-    if (absEnd - absStart < 0.16 && cues.length > 0) {
-      const prev = cues[cues.length - 1];
-      prev.text = CJK_RE.test(prev.text) ? `${prev.text}${pieces[i].text}` : `${prev.text} ${pieces[i].text}`;
-      prev.endTime = Math.max(prev.endTime, absEnd);
-    } else if (absEnd > absStart) {
-      cues.push({ text: pieces[i].text, startTime: absStart, endTime: absEnd });
-    }
+    const prevAbsEnd = cues.length > 0 ? cues[cues.length - 1].endTime : windowStartSec;
+    cues.push(...alignSingleShotToIntervals(pieces, shotRegions, sStart, sEnd, windowStartSec, absWinEnd, prevAbsEnd));
   }
 
   return cues;

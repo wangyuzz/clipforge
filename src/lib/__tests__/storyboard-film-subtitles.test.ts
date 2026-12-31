@@ -171,6 +171,30 @@ describe("storyboard-film subtitles", () => {
     expect(fallback.length).toBeGreaterThan(0);
   });
 
+  it("locks shot-to-shot cut boundaries to nearby real pauses so Shot 1 never bleeds into Shot 2's scene", () => {
+    // Reproduces the exact real E2E SEG 1 timing: Shot 1 (5s) finishes at 3.57s, hard cut at 4.60s, Shot 2 (5s) speaks 4.63-10.08s
+    const intervals = [
+      { startSec: 0.427, endSec: 1.541 },
+      { startSec: 2.406, endSec: 3.566 },
+      { startSec: 4.627, endSec: 6.932 },
+      { startSec: 7.309, endSec: 8.408 },
+      { startSec: 8.823, endSec: 10.08 },
+    ];
+    const seg1Shots = [
+      shot(1, 5, "你们管这叫樱桃？我扫到一半就想走。"),
+      shot(2, 5, "上周那盒，打开一半是软的，果柄全黄了。"),
+    ];
+    const aligned = alignWindowCuesToSpeechIntervals(seg1Shots, 0, 10.08, intervals, splitViralCaptionChunks)!;
+    expect(aligned.length).toBe(5);
+    // Both lines of Shot 1 MUST finish before the 4.63s cut into Shot 2!
+    expect(aligned[0].text).toBe("你们管这叫樱桃？");
+    expect(aligned[1].text).toBe("我扫到一半就想走");
+    expect(aligned[1].endTime).toBeLessThanOrEqual(4.63);
+    // Shot 2's opening line starts right at 4.60s when Shot 2 begins
+    expect(aligned[2].text).toBe("上周那盒");
+    expect(aligned[2].startTime).toBeGreaterThanOrEqual(4.55);
+  });
+
   it("aligns script chunks to ASR word timestamps while preserving exact script spelling", () => {
     const cues = alignPiecesToAsrWords(
       ["这盒樱桃29.9元", "果柄还是青的"],

@@ -166,9 +166,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           !isVisual &&
           (!mainSceneId || !shotSceneId || shotSceneId === mainSceneId);
 
+        const isBadExampleCutaway =
+          isCutaway &&
+          /(普通|劣质|踩坑|发黄|干枯|起皱|软斑|坏果|上周那|以前买|别人|假货|烂|塌|瘪|差评)/i.test(
+            `${shot.description ?? ""} ${shot.voiceover ?? ""}`,
+          );
+        const isStandaloneProductMacro =
+          isProductShot &&
+          Boolean(mainSceneId && shotSceneId && shotSceneId !== mainSceneId) &&
+          !(shot.visibleCharacterIds && shot.visibleCharacterIds.length > 0);
+
         const wantsCharacterAnchor =
           !isCutaway &&
           !isVisual &&
+          !isStandaloneProductMacro &&
           Boolean(sheetRemote || (idx !== mainAnchorShotIdx && mainAnchorRemote)) &&
           (Boolean(shot.characterId) ||
             Boolean(shot.visibleCharacterIds?.length) ||
@@ -182,14 +193,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             : (sheetRemote ?? mainAnchorRemote)
           : undefined;
 
-        // Attach product photo on product/visualization/main/cta shots; skip on pure cutaway pain-point B-roll
-        // unless the shot explicitly mentions the product so bad-example cutaways don't show the hero product.
+        // Attach product photo on product/visualization/main/cta shots; skip on negative pain-point
+        // cutaways (e.g. showing spoiled/inferior store fruit) so our hero product never overrides the bad example.
         const attachProduct =
           Boolean(productRemote) &&
+          !isBadExampleCutaway &&
           (isProductShot ||
             isVisual ||
             !isCutaway ||
-            /(商品|产品|包装|礼盒|原图|本品|这盒|这瓶|这碗|这袋)/i.test(shot.description ?? ""));
+            /(商品|产品|包装|礼盒|原图|本品|这盒|这瓶|这碗|这袋|仓库|冷链|发货)/i.test(shot.description ?? ""));
 
         const refs = [
           ...(chosenCharacterRef ? [chosenCharacterRef] : []),
