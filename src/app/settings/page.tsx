@@ -316,9 +316,6 @@ export default function SettingsPage() {
                       {diagnostics}
                     </pre>
                   )}
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    {t("diagnosticsHint")}
-                  </p>
                 </div>
               </details>
             </div>

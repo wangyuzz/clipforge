@@ -248,16 +248,14 @@ export function SettingsUpdateCard() {
               {isZh ? "版本与在线更新" : "Version & Online Updates"}
             </h3>
             <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-mono text-muted-foreground tabular-nums">
-              v{state?.currentVersion || "0.16.1"}
+              v{state?.currentVersion || "0.16.2"}
             </span>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {bridgeAvailable
-              ? (isZh
-                  ? "更新源：阿里云 OSS（mamamafeng.oss-cn-shanghai.aliyuncs.com/pianxiaoer）优先，GitHub Release 自动兜底；升级保留所有项目与设置。"
-                  : "Feed: Aliyun OSS primary with GitHub Releases fallback; upgrades preserve all local projects and settings.")
-              : (isZh ? "当前在浏览器模式下运行；在线更新功能仅在片小二桌面客户端内可用。" : "Running in browser mode; in-app updater is available in the desktop app.")}
-          </p>
+          {!bridgeAvailable && (
+            <p className="text-xs text-muted-foreground">
+              {isZh ? "当前在浏览器模式下运行；在线更新功能仅在片小二桌面客户端内可用。" : "Running in browser mode; in-app updater is available in the desktop app."}
+            </p>
+          )}
         </div>
 
         {bridgeAvailable && state && (
