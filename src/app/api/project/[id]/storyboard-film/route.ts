@@ -15,6 +15,7 @@ import { ProviderError } from "@/lib/providers/base";
 import { GRID_MAX_SHOTS } from "@/lib/storyboard-grid";
 import {
   buildStoryboardFilmPrompt,
+  buildSegmentedAudioFilter,
   dialogueDensityWarnings,
   filmTotalSeconds,
   filmDurationFit,
@@ -1496,14 +1497,9 @@ async function persistSegmentedFilm(
       const videoMap = withSubtitles && subStage ? "[vsub]" : "[vout]";
       const subSuffix = withSubtitles && subStage ? `;${subStage.filter}` : "";
       if (anyHasAudio) {
-        const aFilters = segPaths.map((_, i) => {
-          const dur = Math.max(0.1, probes[i]?.duration ?? 5);
-          if (probes[i]?.hasAudio !== true) {
-            return `anullsrc=r=48000:cl=stereo,atrim=duration=${dur.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`;
-          }
-          const fadeOut = dur > 0.1 ? `,afade=t=out:st=${Math.max(0, dur - 0.02).toFixed(3)}:d=0.02` : "";
-          return `[${i}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=duration=${dur.toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.02${fadeOut}[a${i}]`;
-        });
+        const aFilters = segPaths.map((_, i) =>
+          buildSegmentedAudioFilter(i, probes[i]?.duration ?? 5, probes[i]?.hasAudio === true),
+        );
         const concatInputs = segPaths.map((_, i) => `[v${i}][a${i}]`).join("");
         const filterComplex = `${vFilters.join(";")};${aFilters.join(";")};${concatInputs}concat=n=${n}:v=1:a=1[vout][aout]${subSuffix}`;
         await writeFile(filterPath, filterComplex, "utf8");

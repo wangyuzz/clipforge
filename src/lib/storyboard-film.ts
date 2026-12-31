@@ -523,8 +523,8 @@ export function buildStoryboardFilmPrompt(
   // as what the image IS, not what to avoid). Skin stays at "natural, pores kept" — no flaw
   // stacking (the two-round A/B lesson: listed blemishes produce off-putting faces).
   const realism = opts?.realism !== false;
-  const realismZh = `画质与质感：真实手机直出质感，色彩自然未调色、带混合色温；人物肤质自然真实、保留毛孔细节不磨皮；构图带轻微手持感。`;
-  const realismEn = `Texture: raw ungraded phone-footage look with mixed color temperature; natural realistic skin with visible pores, no beauty smoothing; framing carries a slight handheld feel.`;
+  const realismZh = `画质与质感：真实手机直出质感，色彩自然未调色、带混合色温；前中后景层次分明，背景元素保持自然生活微动；人物肤质自然真实、保留毛孔细节不磨皮，表情与手部动作呈现自然起承过程而非僵硬定格；构图带轻微手持感。`;
+  const realismEn = `Texture: raw ungraded phone-footage look with mixed color temperature; clear foreground/midground/background depth with subtle natural background life; natural realistic skin with visible pores, no beauty smoothing, facial expressions and hand gestures unfold progressively rather than snapping to poses; framing carries a slight handheld feel.`;
 
   // cast identity block: every character's name + appearance as the cross-shot anchor;
   // the direction convention kills the #1 two-hander confusion ("left" = whose left?)
@@ -549,7 +549,7 @@ export function buildStoryboardFilmPrompt(
         ? `@图片${sheetIdx} 是${soloName || "出镜人物"}的四视图定妆照——全片人物的脸型、发型、体型与服装必须与其完全一致（定妆照只作人物参考，不作为任何分镜画面）。${sheetStripZh}`
         : "",
       productIdx
-        ? `@图片${productIdx} 是商品实拍图——仅提取商品本体并保持其外观、颜色、包装与印字完全不变，去除参考图里可能存在的促销字条或水印，自然融入真实场景光影。`
+        ? `@图片${productIdx} 是商品实拍图——仅提取商品本体并 1:1 严格还原其外观、配色、比例、包装与原有印字（无穿模变形、无偏色），去除参考图里可能存在的促销字条或水印，自然融入真实场景光影；商品拆封、拿取与演示严格符合物理逻辑。`
         : "",
       multiCast
         ? `有台词的镜头：由该镜标注的角色自然说出台词，原声逐字说出，口型与语速对齐，语气像日常聊天而不是播音腔；无台词的镜头不要出现说话声。`
@@ -561,7 +561,7 @@ export function buildStoryboardFilmPrompt(
       // captions and audio: on-screen text is AI video's #1 tell, and bgm belongs to the
       // composer's own mixing stage, not the generation
       `画面中不出现任何字幕、文字、编号或水印。不要字幕。`,
-      `无bgm，只生成台词人声、环境音与动作音。`,
+      `无bgm，只生成台词人声、环境音与动作音；所有拿取、拆封、倾倒、触碰等物理动作同步带有自然克制的真实接触声，开口说话时环境音自然退让、停顿处由现场微弱环境声衔接不断档。`,
       `分镜（@图片N 是对应镜头的画面基准，人物、场景与构图以其为准）：`,
       ...segments,
     ]
@@ -577,7 +577,7 @@ export function buildStoryboardFilmPrompt(
       ? `@Image${sheetIdx} is the four-view reference sheet of ${soloName || "the presenter"} — the person's face, hair, build and outfit must match it exactly throughout (identity reference only, never a shot frame). ${sheetStripEn}`
       : "",
     productIdx
-      ? `@Image${productIdx} is the hero product photo — preserve its exact shape, colors, packaging and printed text in every shot, naturally integrated into the real scene lighting without any promo stickers or watermarks.`
+      ? `@Image${productIdx} is the hero product photo — preserve its exact 1:1 shape, colors, proportions, packaging and printed text with zero morphing or color drift, naturally integrated into the real scene lighting without any promo stickers or watermarks, with physically coherent handling.`
       : "",
     // non-Chinese dialogue needs an explicit language declaration (official 2.5 guidance)
     shots.some((s) => (s.voiceover ?? "").trim()) ? `Dialogue language: English.` : "",
@@ -586,10 +586,33 @@ export function buildStoryboardFilmPrompt(
       : `Shots with dialogue: ${speaker} talks to the camera naturally and speaks the lines verbatim with matching lip sync, casual everyday tone rather than announcer voice; shots without dialogue must contain no speech.`,
     realism ? realismEn : "",
     `No captions, on-screen text, numbers or watermarks anywhere in the frame. No subtitles.`,
-    `No bgm — only the spoken dialogue, ambient and action sounds.`,
+    `No bgm — only the spoken dialogue, ambient and action sounds; sync subtle natural physical contact sounds to hand/product interactions, letting room tone duck under speech and bridge natural pauses.`,
     `Shot list (@ImageN anchors the corresponding shot's framing — person, scene and composition follow it):`,
     ...segments,
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+/**
+ * Build the per-segment FFmpeg audio filter graph for multi-scene continuous film stitching.
+ *
+ * Each scene is generated independently by the video model and often comes back with noticeably
+ * different speech volume (e.g. Scene 1 at -12 LUFS, Scene 2 at -20 LUFS). Applying per-segment
+ * EBU R128 loudness normalization (`loudnorm=I=-14:TP=-1.5:LRA=9`, standard short-video target)
+ * BEFORE `aresample=48000` (since single-pass loudnorm upsamples internally to 192 kHz) levels all
+ * scenes cleanly while preserving seamless 20 ms boundary fades to prevent splice clicks.
+ */
+export function buildSegmentedAudioFilter(
+  index: number,
+  durationSec: number,
+  hasAudio: boolean,
+): string {
+  const dur = Math.max(0.1, Number.isFinite(durationSec) ? durationSec : 5);
+  if (!hasAudio) {
+    return `anullsrc=r=48000:cl=stereo,atrim=duration=${dur.toFixed(3)},asetpts=PTS-STARTPTS[a${index}]`;
+  }
+  const loudnorm = dur >= 0.5 ? ",loudnorm=I=-14:TP=-1.5:LRA=9" : "";
+  const fadeOut = dur > 0.1 ? `,afade=t=out:st=${Math.max(0, dur - 0.02).toFixed(3)}:d=0.02` : "";
+  return `[${index}:a]atrim=duration=${dur.toFixed(3)},asetpts=PTS-STARTPTS${loudnorm},aresample=48000,aformat=channel_layouts=stereo,afade=t=in:st=0:d=0.02${fadeOut}[a${index}]`;
 }

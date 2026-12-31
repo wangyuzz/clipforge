@@ -94,29 +94,30 @@ function analysisPrompt(
     mediaType === "video"
       ? "IMPORTANT: The supplied image is a horizontal multi-frame contact sheet stitched from sampled frames of the video (with an optional audio waveform strip below). Judge composition, framing, and aspect ratio strictly from each INDIVIDUAL video frame and the original source resolution above—NEVER misread the stitched contact sheet's wide strip as a horizontal widescreen composition."
       : "";
-  return `You are a senior commercial video art director. Analyze the supplied ${mediaType} visual${mediaType === "video" ? " contact sheet" : ""} and return ONLY one JSON object. Write all values in ${language}.
+  return `You are a senior e-commerce & commercial video director trained in the S-A-C-S-C reverse-deconstruction method (Subject, Action sequence, Context/lighting, Shot/camera, Color/mood). Analyze the supplied ${mediaType} visual${mediaType === "video" ? " contact sheet" : ""} and return ONLY one JSON object. Write all values in ${language}.
 ${aspectNote}
 ${sampleContext ? `Sampling context: ${sampleContext}` : ""}
 ${sheetNote}
-Do not identify real people. Describe observable visual facts, production techniques, and reusable creative direction.
+Do not identify real people. Describe observable visual facts, concrete physics/texture/material details (never vague adjectives like "nice" or "cinematic" alone), and reusable Seedance/AI-video-ready creative direction.
+For video contact sheets: identify whether the traffic style leans toward organic native-feel UGC (自然流种草) or high-contrast paid-ad pacing (付费流千川), capture the opening 3-second hook mechanism, and break down shot transitions & action progression clearly.
 JSON schema:
 {
-  "summary": "concise content and creative-intent description",
-  "subjects": ["main subject or object"],
+  "summary": "concise content, hook mechanism, organic-vs-paid style judgment, and creative-intent description",
+  "subjects": ["main subject or object with observable material/color/outfit details"],
   "visualStyle": {
-    "lighting": "light direction, quality and contrast",
-    "palette": "dominant colors and color relationship",
-    "composition": "framing, depth and visual hierarchy",
-    "camera": "shot size, lens feel and viewpoint"
+    "lighting": "light direction, quality, color temperature and contrast",
+    "palette": "dominant colors, saturation and mood relationship",
+    "composition": "foreground/midground/background depth, framing and visual hierarchy",
+    "camera": "shot size, viewpoint, lens feel and depth of field"
   },
   "motion": {
-    "pacing": "video pace; empty string for an image",
-    "cameraMoves": ["observable or strongly implied movement"],
-    "sceneRhythm": "cut rhythm and progression; empty string for an image"
+    "pacing": "video pace and organic-vs-paid rhythm; empty string for an image",
+    "cameraMoves": ["observable or strongly implied camera movement"],
+    "sceneRhythm": "shot-by-shot progression, hook-to-demo-to-CTA structure and cut rhythm; empty string for an image"
   },
-  "reusablePrompt": "a production-ready generation prompt that recreates the visual language without copying names, logos, text or identity",
-  "negativePrompt": "failures and artifacts to avoid",
-  "suggestedUses": ["specific downstream creation use"]
+  "reusablePrompt": "a production-ready S-A-C-S-C generation prompt (subject + continuous action steps + scene/lighting + shot/camera + color/mood + product fidelity constraints) that recreates the visual language without copying brand names, logos, text or personal identity",
+  "negativePrompt": "concrete visual failures and artifacts to avoid (e.g. morphing, warped text/logo, plastic skin, sudden scene jump, on-screen captions/watermarks)",
+  "suggestedUses": ["specific downstream e-commerce or short-video creation use"]
 }`;
 }
 

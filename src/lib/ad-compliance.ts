@@ -6,7 +6,7 @@
  * Pure function, unit-testable, zero external keys, decoupled from the compose pipeline.
  */
 
-export type AdViolationCategory = "绝对化用语" | "医疗/虚假功效" | "需认证宣称" | "虚假紧迫";
+export type AdViolationCategory = "绝对化用语" | "医疗/虚假功效" | "需认证宣称" | "虚假紧迫" | "虚假价格/限单";
 
 export interface AdViolation {
   term: string;
@@ -17,6 +17,7 @@ export interface AdViolation {
 
 interface Rule {
   terms: string[];
+  patterns?: RegExp[];
   category: AdViolationCategory;
   severity: "high" | "med";
   suggestion: string;
@@ -64,6 +65,21 @@ const RULES: Rule[] = [
     severity: "med",
     suggestion: "虚假限时限量属平台违规营销（限流+处罚）；若非真实可举证的活动请删除，真实活动请保留凭证",
   },
+  {
+    // Qianchuan / Douyin commerce ad-review redlines: unverified price-comparison or fabricated order quotas
+    // are the #1 rejection cause on e-commerce ads without an official price-commitment filing.
+    terms: [
+      "恢复原价", "弹回原价", "立回原价", "原价",
+      "发完涨价", "抢完涨价", "明天涨价", "亏本卖", "赔本卖", "亏本冲量",
+      "市场价", "专柜价", "吊牌价",
+    ],
+    patterns: [
+      /(?:限量|仅限|只有|一共就放|只剩|库存仅剩|最后)\s*(?:\d+|[一二三四五六七八九十百千万两]+|几十|几百)\s*(?:单|件|份|箱|瓶|盒|名|个)/g,
+    ],
+    category: "虚假价格/限单",
+    severity: "high",
+    suggestion: "抖音/千川无价格承诺资质严禁「原价/涨价/专柜价/亏本卖/限量XX单」；改用「趁现在页面有活动，点左下角看活动价」等合规表达",
+  },
 ];
 
 /** Scans a text string and returns matched ad-law risk terms (deduplicated by term, high-severity first). */
@@ -77,6 +93,18 @@ export function checkAdCompliance(text: string): AdViolation[] {
       if (!seen.has(term) && clean.includes(term)) {
         seen.add(term);
         out.push({ term, category: rule.category, severity: rule.severity, suggestion: rule.suggestion });
+      }
+    }
+    if (rule.patterns) {
+      for (const re of rule.patterns) {
+        re.lastIndex = 0;
+        for (const m of clean.matchAll(re)) {
+          const hit = m[0]?.trim();
+          if (hit && !seen.has(hit)) {
+            seen.add(hit);
+            out.push({ term: hit, category: rule.category, severity: rule.severity, suggestion: rule.suggestion });
+          }
+        }
       }
     }
   }

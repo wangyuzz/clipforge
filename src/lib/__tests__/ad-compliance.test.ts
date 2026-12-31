@@ -94,3 +94,27 @@ describe("2026-07 增补词表（价格绝对化 + 虚假紧迫）", () => {
     expect(checkAdCompliance("这款很受欢迎，活动到本周日结束")).toEqual([]);
   });
 });
+
+describe("千川/抖音虚假价格与虚假限单红线", () => {
+  it("命中原价/涨价/专柜价/亏本卖（high 级）", () => {
+    const hits = checkAdCompliance("专柜价199，今天亏本卖，明天恢复原价，发完涨价");
+    const priceHits = hits.filter((x) => x.category === "虚假价格/限单");
+    const terms = priceHits.map((x) => x.term);
+    expect(terms).toEqual(expect.arrayContaining(["专柜价", "亏本卖", "发完涨价"]));
+    expect(terms).not.toContain("原价"); // 被更长词「明天恢复原价」覆盖去重
+    for (const h of priceHits) {
+      expect(h.severity).toBe("high");
+      expect(h.suggestion).toContain("活动价");
+    }
+  });
+
+  it("正则命中动态虚假限单数字（限量100单/最后几十单/只剩30箱）", () => {
+    const hits = checkAdCompliance("今天一共就放100单，只剩三十箱，限量50份，最后几十单");
+    const terms = hits.map((x) => x.term);
+    expect(terms).toEqual(expect.arrayContaining(["一共就放100单", "只剩三十箱", "限量50份", "最后几十单"]));
+  });
+
+  it("合规安全收口话术零误报", () => {
+    expect(checkAdCompliance("今天源头直发顺丰包邮到家，趁现在页面有活动，点左下角看看活动价合适就带一单")).toEqual([]);
+  });
+});

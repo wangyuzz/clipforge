@@ -159,8 +159,8 @@ export function pickBehaviorBeats(seed: number, lang: "zh" | "en"): string[] {
 
 /** Product-fidelity constraint (printed text & logos are the first thing i2v models destroy). */
 const PRODUCT_CONSTRAINT = {
-  zh: "商品的外观、包装、颜色、logo 与文字必须保持完全不变，文字清晰不扭曲变形",
-  en: "the product's appearance, packaging, colors, logo and printed text must remain exactly unchanged, text stays sharp and undistorted",
+  zh: "商品的外观、包装、颜色、比例、logo 与文字必须保持完全不变（1:1还原参考图，无穿模无偏色），文字清晰不扭曲变形",
+  en: "the product's appearance, packaging, colors, proportions, logo and printed text must remain exactly unchanged (1:1 faithful to reference, no morphing or color drift), text stays sharp and undistorted",
 };
 
 /**
@@ -323,8 +323,8 @@ const SINGLE_SHOT = {
  * ambient-only, since the composer surfaces native audio on shots WITHOUT a voice-over track.
  */
 const SOUND_DIRECTION = {
-  zh: "音效：自然环境音与动作音效贴合画面，无人声说话，环境底噪保持同一空间的延续感",
-  en: "sound: natural ambient and action sound effects matching the scene, no speech, the ambient noise floor stays continuous as one space",
+  zh: "音效：自然环境音与贴合物理接触的细微动作音效（如拿放、拆封、倾倒、触碰声），无人声说话，环境底噪保持同一空间的延续感",
+  en: "sound: natural ambient room tone and subtle physical contact sound effects matching the action, no speech, the ambient noise floor stays continuous as one space",
 };
 
 /** Camera amplitude wording per intensity tier ("normal" keeps the baseline prompt unchanged). */

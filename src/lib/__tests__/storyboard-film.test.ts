@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildStoryboardFilmPrompt,
+  buildSegmentedAudioFilter,
   dialogueDensityWarnings,
   filmTotalSeconds,
   filmRequestSeconds,
@@ -400,5 +401,33 @@ describe("一键整片：花费预估", () => {
     expect(parseUnitUsd(undefined)).toBeUndefined();
     expect(parseUnitUsd("")).toBeUndefined();
     expect(parseUnitUsd("免费")).toBeUndefined();
+  });
+});
+
+describe("多场次连贯拼接音频响度拉平与写实声音引导", () => {
+  it("buildSegmentedAudioFilter：正常有声段在 aresample=48000 之前做 -14 LUFS 响度均衡", () => {
+    const f = buildSegmentedAudioFilter(1, 12.5, true);
+    expect(f).toContain("loudnorm=I=-14:TP=-1.5:LRA=9");
+    expect(f.indexOf("loudnorm=I=-14:TP=-1.5:LRA=9")).toBeLessThan(f.indexOf("aresample=48000"));
+    expect(f).toContain("aformat=channel_layouts=stereo");
+    expect(f).toContain("afade=t=in:st=0:d=0.02");
+    expect(f).toContain("afade=t=out:st=12.480:d=0.02");
+    expect(f.endsWith("[a1]")).toBe(true);
+  });
+
+  it("buildSegmentedAudioFilter：无声段补 48k 立体声静音轨，极短段(<0.5s)跳过 loudnorm", () => {
+    expect(buildSegmentedAudioFilter(0, 5, false)).toBe(
+      "anullsrc=r=48000:cl=stereo,atrim=duration=5.000,asetpts=PTS-STARTPTS[a0]",
+    );
+    const short = buildSegmentedAudioFilter(2, 0.3, true);
+    expect(short).not.toContain("loudnorm");
+    expect(short).toContain("aresample=48000");
+  });
+
+  it("buildStoryboardFilmPrompt：包含物理接触声引导与前中后景写实层次", () => {
+    const p = buildStoryboardFilmPrompt(zhShots, undefined, { productImage: true });
+    expect(p).toContain("物理动作同步带有自然克制的真实接触声");
+    expect(p).toContain("前中后景层次分明");
+    expect(p).toContain("1:1 严格还原");
   });
 });
