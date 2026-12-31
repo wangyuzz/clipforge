@@ -44,8 +44,9 @@ const categories = {
   crossborder: ["跨境电商", "Cross-border"],
 } satisfies Record<InspirationCategoryId, string[]>;
 
-// Lead with the 6 flagship templates bundled with real 720p vertical sample videos.
+// Lead with flagship templates bundled with real 720p vertical sample videos.
 const featured = [
+  "drama-alien-science", "drama-table-reversal", "hot-trunk-haul", "hot-warehouse-direct",
   "hot-color-palette", "remix-super-absorbent", "remix-tsunami-coming",
   "commerce-elevator-pose", "store-hotpot-tour", "crossborder-foundation-ugc",
   "womenswear-road-high-angle", "hot-wardrobe-carry", "beauty-skincare-ugc",
