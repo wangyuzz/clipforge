@@ -41,6 +41,123 @@ const CINEMATIC_CUES_RE =
   /(外星|科幻|全息|飞船|光束|反转|电影|霓虹|悬疑|微距光|轮廓光|冷暖对比|金色|粒子|实验室|alien|sci-fi|hologram|cinematic|neon|dramatic lighting)/i;
 
 /**
+ * Detect whether a script spans multiple visual spaces (distinct sceneIds, explicit
+ * cutaway/visualization B-roll shots, hard cuts, or >9 shots). Multi-scene scripts
+ * should generate isolated full-resolution 9:16 keyframes per shot instead of squeezing
+ * different locations into one 3x3 grid (where neighboring cells bleed the same room/curtain).
+ */
+export function isMultiSceneStoryboard(shots: Shot[]): boolean {
+  if (shots.length > GRID_MAX_SHOTS) return true;
+  const distinctSceneIds = new Set(
+    shots.map((s) => (s.sceneId ?? "").trim()).filter(Boolean),
+  );
+  if (distinctSceneIds.size > 1) return true;
+  return shots.some(
+    (s) => s.sceneRole === "cutaway" || s.sceneRole === "visualization",
+  );
+}
+
+/** Detect whether a script calls for cinematic commercial lighting rather than raw phone texture. */
+export function isCinematicStoryboard(
+  shots: Shot[],
+  characters?: ScriptCharacter[] | null,
+): boolean {
+  const combinedText = [
+    ...shots.map((s) => `${s.description ?? ""} ${s.prompt ?? ""}`),
+    ...(characters ?? []).map((c) => `${c.name ?? ""} ${c.appearance ?? ""}`),
+  ].join(" ");
+  if (CINEMATIC_CUES_RE.test(combinedText)) return true;
+  return shots.some((s) => s.sceneRole === "visualization" || s.sceneRole === "cutaway");
+}
+
+/**
+ * Build an isolated full-resolution 9:16 keyframe prompt for a single shot inside a
+ * multi-scene storyboard. Keeps protagonist likeness & product appearance strictly locked
+ * while allowing cutaway / visualization / new-scene shots to break completely free from
+ * the main room's backdrop and lighting.
+ */
+export function buildStandaloneShotKeyframePrompt(
+  shot: Shot,
+  index: number,
+  total: number,
+  characters?: ScriptCharacter[] | null,
+  refs?: {
+    characterAnchor?: boolean;
+    productImage?: boolean;
+    sameSpaceAsAnchor?: boolean;
+    isCinematic?: boolean;
+  },
+): string {
+  const label = SHOT_TYPE_LABELS[String(shot.type)] ?? "分镜";
+  const roleLabel = shot.sceneRole ? (SCENE_ROLE_LABELS[shot.sceneRole] ?? shot.sceneRole) : "";
+  const isCutaway = shot.sceneRole === "cutaway";
+  const isVisual = shot.sceneRole === "visualization";
+  const isProductMacro = shot.sceneRole === "product";
+  const isCinematic = refs?.isCinematic ?? isCinematicStoryboard([shot], characters);
+
+  const visibleIds = shot.visibleCharacterIds?.length
+    ? new Set(shot.visibleCharacterIds)
+    : shot.characterId && !isCutaway && !isVisual
+      ? new Set([shot.characterId])
+      : null;
+  const relevantCast = (characters ?? []).filter((c) => {
+    if (!c.name) return false;
+    if (visibleIds) return visibleIds.has(c.id);
+    if (isCutaway || isVisual) return false;
+    return true;
+  });
+  const castText = relevantCast
+    .map((c) => `${c.name}（${c.appearance ?? ""}）`)
+    .filter(Boolean)
+    .join("；");
+
+  const refLines: string[] = [];
+  let refIdx = 0;
+  if (refs?.characterAnchor) {
+    refIdx += 1;
+    refLines.push(
+      refs.sameSpaceAsAnchor
+        ? `第 ${refIdx} 张参考图是本片主角与主场景参考——请严格锁定同一人物脸型、发型、服装以及该主场景的空间布置与光影基调，但按本镜景别与机位重新构图（绝不要把参考图的灰底、分格或静态摆拍直接照搬）。`
+        : `第 ${refIdx} 张参考图仅作主角身份参考——请严格锁定同一人物脸型、发型与服装，但必须彻底更换为本镜描述的新场景空间与新光线氛围，严禁把参考图的旧房间背景、窗帘或桌子带入本画面！`,
+    );
+  }
+  if (refs?.productImage) {
+    refIdx += 1;
+    refLines.push(
+      `第 ${refIdx} 张参考图是核心商品实拍原图——画面中出现的商品必须 1:1 严格还原其外观、配色、包装与原有品牌印字；彻底去除原图中可能存在的电商促销贴纸、价格文字或边框，让商品自然融入本镜的真实场景与光线。`,
+    );
+  }
+
+  const sceneIsolationRule = isCutaway
+    ? `跨场景反差插播硬要求：这是一张独立现实场景的反差案例/B-roll 画面，必须呈现全新的地点、人物/环境与强烈电影感氛围，绝不要出现其他镜头的书桌或旧房间！`
+    : isVisual
+      ? `视觉冲击/特效隐喻硬要求：大胆运用电影级戏剧光影、微距景深、动态粒子/全息或对比构图制造第一眼冲击力，不要平淡无奇的固定桌拍！`
+      : isProductMacro
+        ? `商品实证特写硬要求：以高清晰度微距/近景展现商品真实质感、纹理、水珠/光泽与可信细节，采用中性准确商品主光确保颜色完全真实不偏色。`
+        : "";
+
+  const qualityLine = isCinematic
+    ? `电影级商业广告摄影质感：清晰通透的电影调色与冷暖光影对比，轮廓光与浅景深层次分明，暗部有细节高光自然过渡，绝不发灰发雾或显廉价感。`
+    : relevantCast.length > 0
+      ? `${REAL_FACE_CONSTRAINT.zh}。${UGC_FIRST_FRAME_RULES}`
+      : `真实商业实拍质感：光线立体通透、材质纹理与阴影物理准确，绝无抠图悬浮感。`;
+
+  return [
+    `竖屏 9:16 电影级高清单帧分镜关键帧（第 ${index + 1}/${total} 镜 · ${label}${roleLabel ? ` · ${roleLabel}` : ""}${shot.sceneId ? ` · 场景:${shot.sceneId}` : ""}），画面为动作即将展开前一瞬充满张力的定格。`,
+    ...refLines,
+    sceneIsolationRule,
+    castText ? `本镜出镜人物：${castText}。` : "",
+    `中文画面内容：${shot.description ?? ""}`,
+    shot.camera ? `机位与景别：${shot.camera}` : "",
+    shot.prompt ? `英文构图与细节参考：${shot.prompt}` : "",
+    qualityLine,
+    `硬性要求：单幅完整 9:16 竖屏画面（绝不画多格拼图）；画面纯净，绝不出现任何字幕、文字、价格标签、箭头、水印或边框。`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
  * Build the one-shot 3x3 storyboard-grid image prompt: identity/product lock +
  * per-cell scene-aware directives (supports multi-scene jump cuts & B-roll cutaways
  * when the script uses distinct sceneIds/sceneRoles, while keeping legacy single-room

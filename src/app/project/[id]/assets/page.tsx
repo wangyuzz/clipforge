@@ -1302,7 +1302,13 @@ export default function AssetsPage() {
       if (!res.ok) throw new Error(data.error || t("gridFailed"));
       await reloadAssets();
       window.dispatchEvent(new Event("randian:refresh-quota"));
-      setGridNotice(t("gridDone").replace("{n}", String(data.count ?? "")));
+      setGridNotice(
+        data.mode === "multi_scene"
+          ? (locale === "zh"
+              ? `多场景高清分镜已完成：${data.count ?? ""} 个独立 9:16 关键帧已就位（含 ${data.sceneCount ?? 2} 个不同场景 · 角色与商品已锁定）`
+              : `Multi-scene HD keyframes ready: ${data.count ?? ""} shots across ${data.sceneCount ?? 2} distinct scenes`)
+          : t("gridDone").replace("{n}", String(data.count ?? "")),
+      );
       return true;
     } catch (e) {
       setGridNotice(e instanceof Error ? e.message : t("gridFailed"));
@@ -1672,7 +1678,7 @@ export default function AssetsPage() {
     setFilmNotice(null);
     const allHaveKeyframes = assets.length >= 2 && assets.every(hasUsableKeyframe);
     if (!allHaveKeyframes) {
-      if (!modelTarget || assets.length > 9) {
+      if (!modelTarget || assets.length > FILM_MAX_SHOTS) {
         setFilmNotice({
           text:
             locale === "zh"
@@ -1734,7 +1740,7 @@ export default function AssetsPage() {
         setFilmNotice({ text: t("errorNoImageModel") });
         return;
       }
-      if (assets.length <= 9) {
+      if (assets.length <= FILM_MAX_SHOTS) {
         const startedAt = Date.now();
         setFilmNowMs(startedAt);
         setFilmProgress({
@@ -1959,7 +1965,7 @@ export default function AssetsPage() {
     const withinDurationCap = totalSec <= FILM_SEGMENTED_MAX_SECONDS;
     const allKeyframesReady = assets.every(hasUsableKeyframe);
     const canOneClick =
-      supportsMultiRefFilm && withinDurationCap && (allKeyframesReady || (Boolean(modelTarget) && assets.length <= 9));
+      supportsMultiRefFilm && withinDurationCap && (allKeyframesReady || (Boolean(modelTarget) && assets.length <= FILM_MAX_SHOTS));
     return {
       shown: true,
       totalSec,
@@ -2457,7 +2463,7 @@ export default function AssetsPage() {
             : 0;
           const stageLabel = filmProgress
             ? filmProgress.stage === "grid"
-              ? (locale === "zh" ? "第 1 步 · 正在生成九宫格统一分镜图，锁定人物/场景/光影/商品…" : "Step 1 · Generating unified 3x3 storyboard grid…")
+              ? (locale === "zh" ? "第 1 步 · 正在按场景生成高清分镜关键帧（锁角色/商品 · 隔离多场景）…" : "Step 1 · Generating HD multi-scene storyboard keyframes…")
               : filmProgress.stage === "extracting_tail"
                 ? (locale === "zh" ? `第 ${filmProgress.segmentIndex}/${filmProgress.segmentCount} 场已完成 · 正在提取真实尾帧衔接下一场…` : `Scene ${filmProgress.segmentIndex}/${filmProgress.segmentCount} done · extracting tail frame…`)
                 : filmProgress.stage === "stitching"
@@ -2489,17 +2495,13 @@ export default function AssetsPage() {
                         ? (locale === "zh"
                             ? `当前脚本总时长 ${totalSec}s（超过 ${FILM_SEGMENTED_MAX_SECONDS}s 整片上限），请缩短单镜时长或使用下方逐镜首尾帧生成。`
                             : `Script is ${totalSec}s (over ${FILM_SEGMENTED_MAX_SECONDS}s film cap). Shorten shots or use per-shot chaining below.`)
-                        : !allKeyframesReady && assets.length > 9
-                          ? (locale === "zh"
-                              ? `当前共 ${assets.length} 个分镜（超过九宫格 9 镜上限），请先点击右上角补齐全部分镜图，再点击右侧一键直出连贯整片。`
-                              : `${assets.length} shots exceed the 9-cell grid cap — generate the keyframes first, then launch the continuous film.`)
                         : plannedScenes.length <= 1
                           ? (locale === "zh"
-                              ? `${assets.length} 个分镜 · 约 ${totalSec}s · ${allKeyframesReady ? "分镜图已就绪" : "自动先出九宫格统一分镜"} → 单次调用 ${videoModelTarget.model} 原生直出整片（0 拼接缝${filmBurnSubtitles ? " · 自动烧录同步字幕" : ""}）`
+                              ? `${assets.length} 个分镜 · 约 ${totalSec}s · ${allKeyframesReady ? "分镜图已就绪" : "自动先出高清分镜关键帧"} → 单次调用 ${videoModelTarget.model} 原生直出整片（0 拼接缝${filmBurnSubtitles ? " · 自动烧录同步字幕" : ""}）`
                               : `${assets.length} shots · ~${totalSec}s · single native pass via ${videoModelTarget.model} (zero splice seams${filmBurnSubtitles ? " · auto subtitles" : ""})`)
                           : (locale === "zh"
-                              ? `${assets.length} 个分镜 · 约 ${totalSec}s · ${allKeyframesReady ? "分镜图已就绪" : "自动先出九宫格统一分镜"} → 按 ${plannedScenes.length} 个连续场次（${plannedScenes.map((s) => `${s.duration}s`).join(" + ")}）真实尾帧接力直出${filmBurnSubtitles ? "并自动烧录同步字幕" : ""}`
-                              : `${assets.length} shots · ~${totalSec}s · ${plannedScenes.length} tail-chained scenes (${plannedScenes.map((s) => `${s.duration}s`).join(" + ")})${filmBurnSubtitles ? " with synced subtitles" : ""}`)}
+                              ? `${assets.length} 个分镜 · 约 ${totalSec}s · ${allKeyframesReady ? "分镜图已就绪" : "自动按多场景先出高清关键帧"} → 按 ${plannedScenes.length} 个连续场次（${plannedScenes.map((s) => `${s.duration}s`).join(" + ")}）智能衔接直出${filmBurnSubtitles ? "并自动烧录音画同步字幕" : ""}`
+                              : `${assets.length} shots · ~${totalSec}s · ${plannedScenes.length} chained scenes (${plannedScenes.map((s) => `${s.duration}s`).join(" + ")})${filmBurnSubtitles ? " with audio-synced subtitles" : ""}`)}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -2517,7 +2519,7 @@ export default function AssetsPage() {
                     <span className={`h-1.5 w-1.5 rounded-full ${filmBurnSubtitles ? "bg-[var(--studio-accent)]" : "bg-muted-foreground/40"}`} />
                     {locale === "zh" ? `自动字幕·${filmBurnSubtitles ? "开" : "关"}` : `Subtitles: ${filmBurnSubtitles ? "On" : "Off"}`}
                   </button>
-                  {assets.length <= 9 && modelTarget && (
+                  {assets.length <= FILM_MAX_SHOTS && modelTarget && (
                     <Button
                       type="button"
                       variant="outline"
@@ -2532,7 +2534,7 @@ export default function AssetsPage() {
                           {t("gridRunning")}
                         </>
                       ) : (
-                        <>{allKeyframesReady ? (locale === "zh" ? "重做九宫格分镜" : "Redo 3x3 grid") : (locale === "zh" ? "先出九宫格定妆分镜" : "Generate 3x3 grid first")}</>
+                        <>{allKeyframesReady ? (locale === "zh" ? "重做分镜关键帧" : "Redo keyframes") : (locale === "zh" ? "先出高清分镜图" : "Generate keyframes first")}</>
                       )}
                     </Button>
                   )}

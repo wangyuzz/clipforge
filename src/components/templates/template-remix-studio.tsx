@@ -867,14 +867,19 @@ export function TemplateRemixStudio({
         return slot?.label ?? key;
       });
       const templateBrief = [
-        `【必须按此灵感模板的爆款玩法与叙事结构展开为 ${scriptDuration} 秒完整带货脚本】`,
+        `【必须按此灵感模板的爆款人设与核心钩子，拓展为 ${scriptDuration} 秒电影级多场景带货脚本】`,
         `- 模板玩法：${template.title}（${template.subtitle}）`,
-        `- 核心画面与人设设定：${readablePrompt}`,
+        `- 主场景人设与核心钩子参考（仅用于主场景 s1_main 与主角设定，严禁整条 ${scriptDuration} 秒全死锁在这一个房间/一张桌子上！）：${readablePrompt}`,
         template.beatOutline.length > 0
-          ? `- 核心节奏推进（请按 ${scriptDuration} 秒完整拉长并细化为连贯分镜）：\n  ${template.beatOutline.join("\n  ")}`
+          ? `- 核心剧情主线参考（请按 ${scriptDuration} 秒扩写为多场景跳切结构）：\n  ${template.beatOutline.join("\n  ")}`
           : "",
+        `- 【强制多场景跳切结构（必须满足，否则脚本不合格）】：`,
+        `  1. 全片至少设计 ${scriptDuration >= 60 ? 4 : 3} 个截然不同的 sceneId 场景空间，绝不连续超过 2 镜停留在同一张桌子上！`,
+        `  2. 主线推进（sceneId: "s1_main", sceneRole: "main"）：保留模板的爆款主角人设与互动张力（如外星人/餐桌反转/闺蜜惊呼等），用冷暖对比电影光影。`,
+        `  3. 至少安排 ${scriptDuration >= 60 ? 2 : 1} 个跨地点反差案例/踩坑现场插播（sceneId: "s2_cutaway_...", sceneRole: "cutaway", continuity: "hard_cut"）：例如切到普通门店/网购踩雷现场/别人吐槽/源头仓库发货/深夜真实痛点，由主角画外音连贯解说。`,
+        `  4. 至少安排 1–2 个高冲击商品实证/微距/特效可视化镜（sceneId: "s3_macro_...", sceneRole: "visualization" 或 "product", continuity: "hard_cut"）：用极具冲击力的微距质地/对比实测/全息扫描特写把卖点可视化，再切回主场景真香反转与促单。`,
         customPrompt.trim() ? `- 用户额外画面/剧情要求：${customPrompt.trim()}` : "",
-        `- 转化要求：每个分镜必须写自然口语化的中文口播台词（供后续短剧级连贯整片原生语音与自动字幕使用），前3秒商品入画抓人停留，中段用该模板的核心反转/验货/科普演示打消顾虑，结尾自然合规促单。`,
+        `- 转化要求：每个分镜必须写自然口语化的中文口播台词（供后续原生语音与同步字幕使用），前3秒商品入画抓人停留，结尾自然合规促单。`,
       ]
         .filter(Boolean)
         .join("\n");

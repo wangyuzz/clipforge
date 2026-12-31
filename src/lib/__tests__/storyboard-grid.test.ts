@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { buildStoryboardGridPrompt, computeGridCells, GRID_MAX_SHOTS } from "@/lib/storyboard-grid";
+import {
+  buildStandaloneShotKeyframePrompt,
+  buildStoryboardGridPrompt,
+  computeGridCells,
+  GRID_MAX_SHOTS,
+  isMultiSceneStoryboard,
+} from "@/lib/storyboard-grid";
 import type { Shot, ScriptCharacter } from "@/lib/db/schema";
 
 const shot = (shotId: number, type: string, description: string) =>
@@ -53,6 +59,35 @@ describe("buildStoryboardGridPrompt", () => {
     expect(p).toContain("场景:s2_shop / 案例插播/切换新场景");
     expect(p).toContain("电影级摄影质感");
     expect(p).not.toContain("同一房间、同一光线方向与色调");
+  });
+
+  it("isMultiSceneStoryboard 与独立高清关键帧 prompt：多场景/反差插播自动物理隔离旧房间背景", () => {
+    expect(isMultiSceneStoryboard(shots)).toBe(false);
+    const multiSceneShots: Shot[] = [
+      { ...shot(1, "hook", "外星人在冷蓝光书房扫描樱桃"), sceneId: "s1_main", sceneRole: "main", continuity: "hard_cut" },
+      { ...shot(2, "pain_point", "暖光水果店顾客挑到大果却捏瘪"), sceneId: "s2_shop", sceneRole: "cutaway", continuity: "hard_cut" },
+      { ...shot(3, "demo", "深色微距光下的樱桃爆汁横截面"), sceneId: "s3_macro", sceneRole: "visualization", continuity: "hard_cut" },
+    ];
+    expect(isMultiSceneStoryboard(multiSceneShots)).toBe(true);
+
+    const cutawayPrompt = buildStandaloneShotKeyframePrompt(multiSceneShots[1], 1, 3, cast, {
+      characterAnchor: false,
+      productImage: false,
+      isCinematic: true,
+    });
+    expect(cutawayPrompt).toContain("跨场景反差插播硬要求");
+    expect(cutawayPrompt).toContain("绝不要出现其他镜头的书桌或旧房间");
+    expect(cutawayPrompt).toContain("绝不画多格拼图");
+    expect(cutawayPrompt).not.toContain("小美"); // cutaway doesn't force protagonist into pain-point shop B-roll
+
+    const newRoomHeroPrompt = buildStandaloneShotKeyframePrompt(multiSceneShots[0], 0, 3, cast, {
+      characterAnchor: true,
+      productImage: true,
+      sameSpaceAsAnchor: false,
+      isCinematic: true,
+    });
+    expect(newRoomHeroPrompt).toContain("严禁把参考图的旧房间背景、窗帘或桌子带入本画面");
+    expect(newRoomHeroPrompt).toContain("1:1 严格还原");
   });
 });
 

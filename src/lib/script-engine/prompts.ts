@@ -771,6 +771,28 @@ export interface ScriptGenerationInput {
 }
 
 /**
+ * Mandatory multi-scene director block appended at the VERY END of >= 30s user prompts
+ * (highest LLM recency-attention position) so scripts never collapse into 8 shots sitting
+ * at the same desk/table.
+ */
+function buildMultiSceneMandatoryBlock(targetDuration: number, isTopic = false): string {
+  if (targetDuration < 30) return "";
+  const minScenes = targetDuration >= 60 ? 4 : 3;
+  const minCutaways = targetDuration >= 60 ? 2 : 1;
+  return isTopic
+    ? `\n【多场景电影级跳切硬性要求（本片 ${targetDuration} 秒，必须严格遵守）】
+- 绝不允许全片死锁在同一个房间/同一张桌子上！本片必须设计至少 ${minScenes} 个完全不同的 sceneId 场景空间，并交替切换景别与冷暖光影。
+- 必须包含至少 ${minCutaways} 个跨地点/跨时间的反差案例插播镜（sceneRole: "cutaway", continuity: "hard_cut"，使用全新的 sceneId 与独立环境光影）以及至少 1 个视觉冲击/隐喻特写镜（sceneRole: "visualization", continuity: "hard_cut"）。
+- 严禁连续超过 2 个分镜停留在同一个 sceneId 与同一机位构图。
+- 每个分镜必须填写 sceneId、sceneRole、continuity 三个字段（例："sceneId": "s2_cutaway_street", "sceneRole": "cutaway", "continuity": "hard_cut"）。`
+    : `\n【多场景电影级跳切硬性要求（本片 ${targetDuration} 秒，必须严格遵守）】
+- 绝不允许全片所有镜头都死锁在同一张桌子/同一个房间里干聊！本片必须设计至少 ${minScenes} 个完全不同的 sceneId 场景空间（例如：主场景对话 s1_main + 跨地点踩坑/现实反差案例 s2_cutaway_shop 或 s2_cutaway_warehouse + 商品微距/全息或对比实测视觉冲击 s3_macro_product + 返回主场景反转 s1_main）。
+- 必须包含至少 ${minCutaways} 个跨地点反差案例/现实痛点插播镜（sceneRole: "cutaway", continuity: "hard_cut"，彻底换新场地和新布光，可用主角画外音解说）以及至少 1 个高冲击商品实证/可视化镜（sceneRole: "product" 或 "visualization", continuity: "hard_cut"）。
+- 严禁连续超过 2 个分镜停留在同一个 sceneId 与同一坐姿机位；剧情/科幻/反转题材使用电影级冷暖光影对比与浅景深，绝不要全片都是平淡的白窗帘桌拍。
+- 每个分镜必须明确输出 sceneId、sceneRole、continuity 字段，且不同 sceneId 的英文 prompt 必须写出截然不同的环境背景与光线！`;
+}
+
+/**
  * Assembles the full user prompt
  * Combines all templates, strategies, and constraints into a single generation instruction
  */
@@ -908,6 +930,8 @@ export function buildUserPrompt(input: ScriptGenerationInput): string {
   // append output format constraints
   parts.push(`\n${OUTPUT_FORMAT_PROMPT}`);
   parts.push(`\n${CHINESE_DIRECTOR_RULES}`);
+  const multiSceneRule = buildMultiSceneMandatoryBlock(targetDuration, false);
+  if (multiSceneRule) parts.push(multiSceneRule);
 
   return parts.join("\n");
 }
@@ -1121,6 +1145,8 @@ export function buildTopicPrompt(input: TopicScriptInput): string {
 
   parts.push(`\n${TOPIC_OUTPUT_FORMAT_PROMPT}`);
   parts.push(`\n${CHINESE_DIRECTOR_RULES}`);
+  const multiSceneRule = buildMultiSceneMandatoryBlock(targetDuration, true);
+  if (multiSceneRule) parts.push(multiSceneRule);
 
   return parts.join("\n");
 }
