@@ -228,7 +228,7 @@ export function TemplateRemixStudio({
   const [isGenerating, setIsGenerating] = useState(
     () => Boolean(useDraftStore.getState().remixDrafts[template.id]?.activeJob),
   );
-  const [scriptDuration, setScriptDuration] = useState<number>(25);
+  const [scriptDuration, setScriptDuration] = useState<number>(45);
   const [scriptBusy, setScriptBusy] = useState(false);
   const [scriptStage, setScriptStage] = useState(0);
   const [scriptThinking, setScriptThinking] = useState("");
@@ -1426,9 +1426,13 @@ export function TemplateRemixStudio({
               onChange={(e) => setScriptDuration(Number(e.target.value))}
               className={styles.selectPill}
             >
-              {[20, 25, 30, 45].map((sec) => (
+              {[25, 30, 45, 60].map((sec) => (
                 <option key={sec} value={sec}>
-                  {sec === 25 ? (locale === "en" ? "25s (Recommended)" : "25s 推荐") : `${sec}s`}
+                  {sec === 45
+                    ? (locale === "en" ? "45s (Recommended)" : "45s 推荐")
+                    : sec === 60
+                      ? (locale === "en" ? "60s Deep Pitch" : "60s 深度带货")
+                      : `${sec}s`}
                 </option>
               ))}
             </select>

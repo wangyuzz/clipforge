@@ -274,7 +274,7 @@ function launchPersistedFilmJob(
     await writeFilmJob(job);
   };
 
-  const planSegmentRefs = (shotCount: number, hasTailSlot: boolean) => {
+  const planSegmentRefs = (shotCount: number, hasTailSlot: boolean, hasOpeningAnchorSlot: boolean) => {
     const sheetCount = job.characterSheetUrl ? 1 : 0;
     let used = sheetCount + shotCount;
     const includeTail = hasTailSlot && referenceQuotaCheck(used + 1, job.model, job.provider).ok;
@@ -282,7 +282,10 @@ function launchPersistedFilmJob(
     const includeProduct =
       Boolean(job.productImageUrl) && referenceQuotaCheck(used + 1, job.model, job.provider).ok;
     if (includeProduct) used += 1;
-    return { includeTail, includeProduct, totalRefs: used };
+    const includeAnchor =
+      hasOpeningAnchorSlot && referenceQuotaCheck(used + 1, job.model, job.provider).ok;
+    if (includeAnchor) used += 1;
+    return { includeTail, includeProduct, includeAnchor, totalRefs: used };
   };
 
   const pollCloudTask = async (taskId: string, rowId: string | null): Promise<string> => {
@@ -343,11 +346,22 @@ function launchPersistedFilmJob(
       const segmentBuffers: Buffer[] = [];
       const taskIds: string[] = [];
       let lastModelId = job.model;
+      let openingAnchorDataUri: string | undefined;
       let previousTailDataUri: string | undefined;
 
       for (let segIdx = 0; segIdx < job.segments.length; segIdx++) {
         const seg = job.segments[segIdx];
         const segShots = seg.shotIndices.map((idx) => shots[idx]).filter((s): s is Shot => Boolean(s));
+        const prevSegShots =
+          segIdx > 0
+            ? job.segments[segIdx - 1].shotIndices.map((idx) => shots[idx]).filter((s): s is Shot => Boolean(s))
+            : [];
+        const nextSegShots =
+          segIdx + 1 < job.segments.length
+            ? job.segments[segIdx + 1].shotIndices.map((idx) => shots[idx]).filter((s): s is Shot => Boolean(s))
+            : [];
+        const prevLastShot = prevSegShots[prevSegShots.length - 1];
+        const nextFirstShot = nextSegShots[0];
         job.segmentIndex = segIdx + 1;
         job.segmentDuration = seg.duration;
 
@@ -379,6 +393,9 @@ function launchPersistedFilmJob(
               } catch {
                 // best-effort continuity anchor
               }
+            }
+            if (segIdx === 0 && previousTailDataUri) {
+              openingAnchorDataUri = previousTailDataUri;
             }
           }
           continue;
@@ -416,22 +433,37 @@ function launchPersistedFilmJob(
           const segShotRefs = seg.shotIndices
             .map((idx) => keyframeRemotes[idx])
             .filter((u): u is string => Boolean(u));
-          const refPlan = planSegmentRefs(segShotRefs.length, Boolean(previousTailDataUri));
+          const hasAnchor = segIdx >= 2 && Boolean(openingAnchorDataUri);
+          const refPlan = planSegmentRefs(segShotRefs.length, Boolean(previousTailDataUri), hasAnchor);
           const canAttachTail = refPlan.includeTail && Boolean(previousTailDataUri);
           const canAttachProduct = refPlan.includeProduct && Boolean(productRemote);
+          const canAttachAnchor = refPlan.includeAnchor && hasAnchor;
           const segPrompt = buildStoryboardFilmPrompt(
             segShots,
             characters,
             {
               characterSheet: !!sheetRemote,
               productImage: canAttachProduct,
+              openingAnchor: canAttachAnchor,
               previousTail: canAttachTail,
             },
-            { targetSeconds: seg.duration },
+            {
+              targetSeconds: seg.duration,
+              ...(job.segments.length > 1 && {
+                sceneContext: {
+                  sceneIndex: segIdx + 1,
+                  sceneCount: job.segments.length,
+                  previousShotSummary: prevLastShot?.description,
+                  previousLastLine: prevLastShot?.voiceover,
+                  nextSceneHint: nextFirstShot?.description,
+                },
+              }),
+            },
           );
           const segRefs = [
             ...(sheetRemote ? [sheetRemote] : []),
             ...(canAttachProduct && productRemote ? [productRemote] : []),
+            ...(canAttachAnchor && openingAnchorDataUri ? [openingAnchorDataUri] : []),
             ...(canAttachTail && previousTailDataUri ? [previousTailDataUri] : []),
             ...segShotRefs,
           ];
@@ -527,6 +559,9 @@ function launchPersistedFilmJob(
               seg.tailFileName = tailFile;
               const tailBytes = await readFile(join(jobDir, tailFile));
               previousTailDataUri = `data:image/jpeg;base64,${tailBytes.toString("base64")}`;
+              if (segIdx === 0) {
+                openingAnchorDataUri = previousTailDataUri;
+              }
             }
           } catch {
             // best-effort continuity anchor
@@ -960,7 +995,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // Unified reference-slot planner shared by dryRun preview, quota checks, prompt compilation,
     // and actual submission. Continuity (previous scene tail) takes priority over the optional
     // product photo whenever reference slots are tight.
-    const planSegmentRefs = (shotCount: number, hasTailSlot: boolean) => {
+    const planSegmentRefs = (shotCount: number, hasTailSlot: boolean, hasOpeningAnchorSlot: boolean) => {
       const sheetCount = characterSheetUrl ? 1 : 0;
       let used = sheetCount + shotCount;
       const includeTail =
@@ -970,16 +1005,23 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         Boolean(resolvedProductImageUrl) &&
         referenceQuotaCheck(used + 1, choice.model, providerName).ok;
       if (includeProduct) used += 1;
-      return { includeTail, includeProduct, totalRefs: used };
+      const includeAnchor =
+        hasOpeningAnchorSlot && referenceQuotaCheck(used + 1, choice.model, providerName).ok;
+      if (includeAnchor) used += 1;
+      return { includeTail, includeProduct, includeAnchor, totalRefs: used };
     };
-    const singlePlan = !autoSegmented ? planSegmentRefs(shots.length, false) : null;
+    const singlePlan = !autoSegmented ? planSegmentRefs(shots.length, false, false) : null;
     const segmentRefPlans = autoSegmented
-      ? segments.map((seg, idx) => planSegmentRefs(seg.shots.length, idx > 0))
+      ? segments.map((seg, idx) => planSegmentRefs(seg.shots.length, idx > 0, idx >= 2))
       : [];
     const prompt = autoSegmented
       ? segments
           .map((seg, idx) => {
             const refPlan = segmentRefPlans[idx];
+            const prevShots = idx > 0 ? segments[idx - 1].shots : [];
+            const nextShots = idx + 1 < segments.length ? segments[idx + 1].shots : [];
+            const prevLast = prevShots[prevShots.length - 1];
+            const nextFirst = nextShots[0];
             return (
               `=== 第 ${idx + 1}/${segments.length} 场（${seg.duration} 秒）===\n` +
               buildStoryboardFilmPrompt(
@@ -988,9 +1030,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
                 {
                   characterSheet: !!characterSheetUrl,
                   productImage: refPlan.includeProduct,
+                  openingAnchor: refPlan.includeAnchor,
                   previousTail: refPlan.includeTail,
                 },
-                { targetSeconds: seg.duration },
+                {
+                  targetSeconds: seg.duration,
+                  sceneContext: {
+                    sceneIndex: idx + 1,
+                    sceneCount: segments.length,
+                    previousShotSummary: prevLast?.description,
+                    previousLastLine: prevLast?.voiceover,
+                    nextSceneHint: nextFirst?.description,
+                  },
+                },
               )
             );
           })

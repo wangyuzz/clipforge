@@ -414,7 +414,7 @@ export function referenceQuotaCheck(
 export function buildStoryboardFilmPrompt(
   shots: Shot[],
   characters?: ScriptCharacter[] | null,
-  refs?: { characterSheet?: boolean; productImage?: boolean; previousTail?: boolean },
+  refs?: { characterSheet?: boolean; productImage?: boolean; openingAnchor?: boolean; previousTail?: boolean },
   opts?: {
     /**
      * Raw phone-shot texture block (default on — the film chain is UGC by design).
@@ -424,6 +424,14 @@ export function buildStoryboardFilmPrompt(
     realism?: boolean;
     /** Override total seconds stated in the prompt (used for auto-segmented generation) */
     targetSeconds?: number;
+    /** Cross-scene continuity metadata for 3–4 segment (45–60s) continuous films */
+    sceneContext?: {
+      sceneIndex: number;
+      sceneCount: number;
+      previousShotSummary?: string;
+      previousLastLine?: string;
+      nextSceneHint?: string;
+    };
   }
 ): string {
   const zh = shots.some((s) => CJK_RE.test(`${s.description ?? ""}${s.voiceover ?? ""}`));
@@ -446,10 +454,11 @@ export function buildStoryboardFilmPrompt(
   const charById = new Map(cast.map((c) => [c.id, c]));
   const shortAnchor = (c: ScriptCharacter): string =>
     (c.appearance ?? "").split(/[，、；,;]/)[0].trim().slice(0, 14);
-  // shot keyframes start after optional [characterSheet?, productImage?, previousTail?]
+  // shot keyframes start after optional [characterSheet?, productImage?, openingAnchor?, previousTail?]
   let cursorIdx = 0;
   const sheetIdx = refs?.characterSheet ? ++cursorIdx : 0;
   const productIdx = refs?.productImage ? ++cursorIdx : 0;
+  const anchorIdx = refs?.openingAnchor ? ++cursorIdx : 0;
   const tailIdx = refs?.previousTail ? ++cursorIdx : 0;
   const offset = cursorIdx;
 
@@ -508,11 +517,13 @@ export function buildStoryboardFilmPrompt(
   const prefixBindingsZh = [
     sheetIdx ? `@图片${sheetIdx} 是出镜人物定妆照（仅作身份参考）` : "",
     productIdx ? `@图片${productIdx} 是核心商品实拍原图（所有出现商品的镜头必须严格锁定其外观、配色、包装与原有印字）` : "",
+    anchorIdx ? `@图片${anchorIdx} 是第1场真实成片视觉锚点（用于锁定长视频全程同一人物外貌、服装、场景布置与色温光影，防止多场接力漂移）` : "",
     tailIdx ? `@图片${tailIdx} 是上一场成片的真实尾帧（本场 0 秒开场必须直接延续其光影、色调、人物姿态与空间环境）` : "",
   ].filter(Boolean);
   const prefixBindingsEn = [
     sheetIdx ? `@Image${sheetIdx} is the presenter's reference sheet (identity only)` : "",
     productIdx ? `@Image${productIdx} is the hero product reference photo (keep its exact shape, color, packaging and print across every shot)` : "",
+    anchorIdx ? `@Image${anchorIdx} is Scene 1's real visual anchor frame (lock the exact same person, outfit, room and lighting across the full 45-60s film to prevent multi-scene drift)` : "",
     tailIdx ? `@Image${tailIdx} is the previous scene's final frame (open frame 0 seamlessly continuing its lighting, tone, posture and space)` : "",
   ].filter(Boolean);
   const bindingZh = `素材对应：${prefixBindingsZh.length ? `${prefixBindingsZh.join("；")}；` : ""}@图片${firstShotImg} 至 @图片${lastImg} 依次为镜头1至镜头${shots.length}的关键帧，以此顺序作为各镜头的画面基准。`;
@@ -539,11 +550,39 @@ export function buildStoryboardFilmPrompt(
   const sheetStripZh = `人物需自然融入各分镜自身的场景与光线，不得把定妆照的浅灰影棚背景、四格分格或边框带进任何镜头画面。`;
   const sheetStripEn = `Blend the person naturally into each shot's own scene and lighting — never carry the sheet's plain gray studio backdrop, its 2x2 split or borders into any shot.`;
 
+  const sc = opts?.sceneContext;
+  const multiScene = Boolean(sc && sc.sceneCount > 1);
+  const sceneHandoffZh = multiScene && sc
+    ? [
+        sc.sceneIndex > 1
+          ? `跨场连贯接拍（第 ${sc.sceneIndex}/${sc.sceneCount} 场）：本场紧接上一场末尾无缝继续，严禁重启场景、严禁换脸换装、严禁改变说话人声线与语速！${sc.previousShotSummary ? `严格承接上一场末尾状态（${sc.previousShotSummary.slice(0, 60)}）` : ""}${sc.previousLastLine ? `，语气与人声自然接续上一句台词「${stripPauseMarks(sc.previousLastLine).slice(0, 36)}」` : ""}，保持同一空间布置、光线色温与同一人声质感。`
+          : "",
+        sc.sceneIndex < sc.sceneCount
+          ? `场尾衔接要求（第 ${sc.sceneIndex}/${sc.sceneCount} 场）：本场结尾保持动作自然连贯与稳定画面，顺势引向下一场${sc.nextSceneHint ? `（${sc.nextSceneHint.slice(0, 50)}）` : ""}，不要黑屏、不要突然定格或提前结束感。`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : "";
+  const sceneHandoffEn = multiScene && sc
+    ? [
+        sc.sceneIndex > 1
+          ? `Multi-scene continuity (Scene ${sc.sceneIndex}/${sc.sceneCount}): continue seamlessly from the previous scene with zero scene reset, face/outfit change, or voice timbre shift.${sc.previousShotSummary ? ` Match the previous ending state (${sc.previousShotSummary.slice(0, 70)})` : ""}${sc.previousLastLine ? ` and keep the same speaker voice continuing naturally after "${stripPauseMarks(sc.previousLastLine).slice(0, 45)}".` : "."}`
+          : "",
+        sc.sceneIndex < sc.sceneCount
+          ? `Scene ending handoff (Scene ${sc.sceneIndex}/${sc.sceneCount}): end on smooth, stable motion leading naturally into the next scene${sc.nextSceneHint ? ` (${sc.nextSceneHint.slice(0, 60)})` : ""} — no fade to black, no sudden freeze or premature finale.`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : "";
+
   if (zh) {
     return [
       `竖屏 9:16 电影级短剧感连续实拍短视频，总时长约 ${total} 秒，共 ${shots.length} 个镜头；在同一时空与统一光影下通过自然运镜、动作承接与流畅切镜按下面时间段推进，一次生成完整连贯成片。`,
       bindingZh,
       castZh,
+      sceneHandoffZh,
       `全局一致性：所有镜头是同一支连贯短片——同一人物、同一发型与同一身衣服、同一主场景与光线方向、一致的色温色调；商品外观在所有镜头中保持完全一致，镜头间动作与视线顺滑承接，绝不突然跳换画风或无关场景。`,
       refs?.characterSheet
         ? `@图片${sheetIdx} 是${soloName || "出镜人物"}的四视图定妆照——全片人物的脸型、发型、体型与服装必须与其完全一致（定妆照只作人物参考，不作为任何分镜画面）。${sheetStripZh}`
@@ -572,6 +611,7 @@ export function buildStoryboardFilmPrompt(
     `Vertical 9:16 continuous drama-style short video, about ${total} seconds total, ${shots.length} shots flowing smoothly across the timecodes below with natural camera transitions and matched action, generated as one cohesive continuous film.`,
     bindingEn,
     castEn,
+    sceneHandoffEn,
     `Global consistency: every shot belongs to the same continuous film — same person, same hair and outfit, same primary location, light direction and color grading; the product looks identical in every shot with seamless visual continuity.`,
     refs?.characterSheet
       ? `@Image${sheetIdx} is the four-view reference sheet of ${soloName || "the presenter"} — the person's face, hair, build and outfit must match it exactly throughout (identity reference only, never a shot frame). ${sheetStripEn}`

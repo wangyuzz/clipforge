@@ -430,4 +430,38 @@ describe("多场次连贯拼接音频响度拉平与写实声音引导", () => {
     expect(p).toContain("前中后景层次分明");
     expect(p).toContain("1:1 严格还原");
   });
+
+  it("45-60s 多场次连贯接拍：第 3/4 场同时锁定开篇锚点 + 上场尾帧 + 跨场声线与衔接词", () => {
+    const shots60 = Array.from({ length: 9 }, (_, i) =>
+      mkShot({ shotId: i + 1, duration: i < 6 ? 7 : 6, description: `第${i + 1}镜画面`, voiceover: `第${i + 1}句台词` }),
+    );
+    const segs = planFilmSegments(shots60, 15);
+    expect(segs.length).toBeGreaterThanOrEqual(4);
+    expect(segs.every((s) => s.duration >= 4 && s.duration <= 15)).toBe(true);
+
+    const p = buildStoryboardFilmPrompt(
+      segs[2].shots,
+      undefined,
+      { productImage: true, openingAnchor: true, previousTail: true },
+      {
+        targetSeconds: segs[2].duration,
+        sceneContext: {
+          sceneIndex: 3,
+          sceneCount: segs.length,
+          previousShotSummary: "主角刚拆开包装递向镜头",
+          previousLastLine: "你看看这个分量实不实在",
+          nextSceneHint: "结尾笑着指左下角小黄车",
+        },
+      },
+    );
+    expect(p).toContain("@图片1 是核心商品实拍原图");
+    expect(p).toContain("@图片2 是第1场真实成片视觉锚点");
+    expect(p).toContain("@图片3 是上一场成片的真实尾帧");
+    expect(p).toContain("跨场连贯接拍（第 3/");
+    expect(p).toContain("严禁改变说话人声线与语速");
+    expect(p).toContain("你看看这个分量实不实在");
+    expect(p).toContain("场尾衔接要求");
+    expect(p).toContain("结尾笑着指左下角小黄车");
+    expect(p).toContain("画面以 @图片4 为基准");
+  });
 });
