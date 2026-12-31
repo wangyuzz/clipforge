@@ -78,8 +78,9 @@ async function checkedFetch(url: string, init: RequestInit, fallback: string) {
   return response;
 }
 
-function ActionStudio({ result, generating, setGenerating, configured }: {
+function NextStepStudio({ result, editablePrompt, generating, setGenerating, configured }: {
   result: AnalysisResponse;
+  editablePrompt: string;
   generating: boolean;
   setGenerating: (busy: boolean) => void;
   configured: boolean;
@@ -87,11 +88,8 @@ function ActionStudio({ result, generating, setGenerating, configured }: {
   const router = useRouter();
   const locale = useLocale();
   const en = locale === "en";
-  const t = useT("mediaLab");
   const llm = useSettingsStore(state => state.llm);
   const products = useProductLibraryStore(state => state.products);
-  const [editablePrompt, setEditablePrompt] = useState(result.reusablePrompt);
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [open, setOpen] = useState(false);
   const [productId, setProductId] = useState("");
   const [productName, setProductName] = useState("");
@@ -214,102 +212,72 @@ function ActionStudio({ result, generating, setGenerating, configured }: {
   }
 
   return (
-    <>
-      <div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label htmlFor="reuse-prompt" className="text-sm font-semibold">{t("prompt")}</label>
-          <div className="flex gap-1">
-            <Button variant="ghost" size="sm" disabled={generating || editablePrompt === result.reusablePrompt}
-              onClick={() => { setEditablePrompt(result.reusablePrompt); setCopyState("idle"); }}>
-              <LuRotateCcw />{en ? "Reset" : "重置"}
-            </Button>
-            <Button variant="secondary" size="sm" disabled={!editablePrompt.trim()} onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(editablePrompt);
-                setCopyState("copied");
-              } catch {
-                setCopyState("failed");
-              }
-            }}>
-              {copyState === "copied" ? <LuCheck /> : <LuClipboard />}
-              {t(copyState === "copied" ? "copied" : "copy")}
-            </Button>
-          </div>
-        </div>
-        <textarea id="reuse-prompt" rows={6} className={field + " resize-y leading-6"} value={editablePrompt}
-          disabled={generating} onChange={event => { setEditablePrompt(event.target.value); setCopyState("idle"); }} />
-        {copyState === "failed" && <p role="alert" className="text-xs text-destructive">{en ? "Select the prompt and copy it manually." : "请选中提示词手动复制。"}</p>}
-        {result.negativePrompt && <p className="mt-2 text-xs leading-5 text-muted-foreground">
-          <span className="mr-2 font-medium text-foreground">{t("negativePrompt")}</span>{result.negativePrompt}
-        </p>}
+    <section className="rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:p-5">
+      <h3 className="mb-3.5 text-sm font-semibold">{en ? "Next step: Create with this style" : "下一步：直接用它创作"}</h3>
+      <div className="grid gap-2">
+        <Button className={action + " w-full"} disabled={generating || !editablePrompt.trim()} onClick={() => {
+          useDraftStore.getState().setActiveRemixTemplateId(null);
+          useDraftStore.getState().patchStartDraft({ mode: "topic", topic: editablePrompt });
+          router.push("/start?from=media-lab");
+        }}>
+          {en ? "Use prompt on Home" : "带入首页继续创作"}<LuArrowUpRight />
+        </Button>
+        <Button variant="outline" className={action + " w-full"} aria-expanded={open} aria-controls="product-drawer"
+          disabled={generating} onClick={() => setOpen(!open)}>
+          {en ? "Apply style to my product" : "套用此风格拍我的商品"}
+          <LuChevronDown className={`motion-safe:transition-transform ${open ? "rotate-180" : ""}`} />
+        </Button>
       </div>
-      <section className="rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:p-5">
-        <h3 className="mb-4 font-semibold">{en ? "Next step: Create with this style" : "下一步：直接用它创作"}</h3>
-        <div className="grid gap-2 xl:grid-cols-2">
-          <Button className={action} disabled={generating || !editablePrompt.trim()} onClick={() => {
-            useDraftStore.getState().setActiveRemixTemplateId(null);
-            useDraftStore.getState().patchStartDraft({ mode: "topic", topic: editablePrompt });
-            router.push("/start?from=media-lab");
-          }}>
-            {en ? "Use prompt on Home" : "带入首页继续创作"}<LuArrowUpRight />
-          </Button>
-          <Button variant="outline" className={action} aria-expanded={open} aria-controls="product-drawer"
-            disabled={generating} onClick={() => setOpen(!open)}>
-            {en ? "Apply style to my product" : "套用此风格拍我的商品"}
-            <LuChevronDown className={`motion-safe:transition-transform ${open ? "rotate-180" : ""}`} />
-          </Button>
-        </div>
-        <div id="product-drawer" hidden={!open}>
-          <fieldset disabled={generating} className="mt-5 min-w-0 space-y-4 border-t border-primary/15 pt-4 text-sm font-medium">
-            {products.length > 0 && (
-              <label className="block">{en ? "Product library" : "商品库"}
-                <select value={productId} onChange={event => selectProduct(event.target.value)} className={field}>
-                  <option value="">{en ? "New product" : "上传新商品"}</option>
-                  {products.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
-              </label>
-            )}
-            <div>
-              <p>{en ? "Product images" : "商品图"} <span className="text-xs text-muted-foreground">{images.length} / 5</span></p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {thumbnails.map((thumbnail, index) => (
-                  <div key={index} className="relative size-16 overflow-hidden rounded-xl border bg-background sm:size-20">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img ref={thumbnail} alt={en ? `Product ${index + 1}` : `商品图 ${index + 1}`} className="size-full object-contain" />
-                    <button type="button" aria-label={en ? `Remove image ${index + 1}` : `移除图片 ${index + 1}`}
-                      className="absolute top-0 right-0 grid size-7 place-items-center rounded-bl-xl bg-black/65 text-white hover:bg-black"
-                      onClick={() => { setImages(images.filter((_, i) => i !== index)); setError(""); }}>
-                      <LuX />
-                    </button>
-                  </div>
-                ))}
-                <input ref={fileInput} hidden multiple type="file" accept={imageTypes.join(",")} onChange={event => {
-                  addImages(Array.from(event.target.files ?? []));
-                  event.target.value = "";
-                }} />
-                {images.length < 5 && <Button variant="outline" className="h-16 rounded-xl border-dashed sm:h-20" onClick={() => fileInput.current?.click()}>
-                  <LuUpload />{en ? "Add images" : "添加图片"}
-                </Button>}
-              </div>
+      <div id="product-drawer" hidden={!open}>
+        <fieldset disabled={generating} className="mt-4 min-w-0 space-y-4 border-t border-primary/15 pt-4 text-sm font-medium">
+          {products.length > 0 && (
+            <label className="block">{en ? "Product library" : "商品库"}
+              <select value={productId} onChange={event => selectProduct(event.target.value)} className={field}>
+                <option value="">{en ? "New product" : "上传新商品"}</option>
+                {products.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+          )}
+          <div>
+            <p>{en ? "Product images" : "商品图"} <span className="text-xs text-muted-foreground">{images.length} / 5</span></p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {thumbnails.map((thumbnail, index) => (
+                <div key={index} className="relative size-16 overflow-hidden rounded-xl border bg-background sm:size-20">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img ref={thumbnail} alt={en ? `Product ${index + 1}` : `商品图 ${index + 1}`} className="size-full object-contain" />
+                  <button type="button" aria-label={en ? `Remove image ${index + 1}` : `移除图片 ${index + 1}`}
+                    className="absolute top-0 right-0 grid size-7 place-items-center rounded-bl-xl bg-black/65 text-white hover:bg-black"
+                    onClick={() => { setImages(images.filter((_, i) => i !== index)); setError(""); }}>
+                    <LuX />
+                  </button>
+                </div>
+              ))}
+              <input ref={fileInput} hidden multiple type="file" accept={imageTypes.join(",")} onChange={event => {
+                addImages(Array.from(event.target.files ?? []));
+                event.target.value = "";
+              }} />
+              {images.length < 5 && <Button variant="outline" className="h-16 rounded-xl border-dashed sm:h-20" onClick={() => fileInput.current?.click()}>
+                <LuUpload />{en ? "Add images" : "添加图片"}
+              </Button>}
             </div>
-            <label className="block">{en ? "Product name" : "商品名称"}
-              <input className={field} value={productName} onChange={event => setProductName(event.target.value)} />
-            </label>
-            <label className="block">{en ? "Selling points" : "商品卖点"}
-              <textarea rows={3} className={field} value={sellingPoints} onChange={event => setSellingPoints(event.target.value)}
-                placeholder={en ? "What makes this product stand out?" : "介绍商品的特点、使用场景或优势"} />
-            </label>
-            <Button className={action + " w-full"} onClick={generate}
-              disabled={generating || !configured || !productName.trim() || !images.length}>
-              <LuFileVideo />{en ? "Generate matching sales script" : "生成同款带货脚本"} · {targetDuration}s
-            </Button>
-          </fieldset>
-          {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
-          {generating && <ThinkingProgress active locale={locale} className="mt-4" steps={steps}
-            activeStepIndex={stage} stageLabel={steps[stage].label} thinkingText={thinkingText} writtenChars={writtenChars} />}
-        </div>
-      </section>
-    </>
+          </div>
+          <label className="block">{en ? "Product name" : "商品名称"}
+            <input className={field} value={productName} onChange={event => setProductName(event.target.value)} />
+          </label>
+          <label className="block">{en ? "Selling points" : "商品卖点"}
+            <textarea rows={3} className={field} value={sellingPoints} onChange={event => setSellingPoints(event.target.value)}
+              placeholder={en ? "What makes this product stand out?" : "介绍商品的特点、使用场景或优势"} />
+          </label>
+          <Button className={action + " w-full"} onClick={generate}
+            disabled={generating || !configured || !productName.trim() || !images.length}>
+            <LuFileVideo />{en ? "Generate matching sales script" : "生成同款带货脚本"} · {targetDuration}s
+          </Button>
+        </fieldset>
+        {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
+        {generating && <ThinkingProgress active locale={locale} className="mt-4" steps={steps}
+          activeStepIndex={stage} stageLabel={steps[stage].label} thinkingText={thinkingText} writtenChars={writtenChars} />}
+      </div>
+    </section>
   );
 }
 
@@ -339,7 +307,10 @@ export default function MediaLabPage() {
   const [sheetCaption, setSheetCaption] = useState("");
   const [dragging, setDragging] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [editablePrompt, setEditablePrompt] = useState("");
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const busy = loading || generating;
+  const en = locale === "en";
   const configured = Boolean(llm.baseUrl && llm.apiKey && llm.model);
   const isVideo = file?.type.startsWith("video/") ?? false;
 
@@ -357,6 +328,8 @@ export default function MediaLabPage() {
     }
     setFile(next);
     setResult(null);
+    setEditablePrompt("");
+    setCopyState("idle");
     setError("");
     setThinkingText("");
     setWrittenChars(0);
@@ -370,6 +343,8 @@ export default function MediaLabPage() {
     setLoading(true);
     setError("");
     setResult(null);
+    setEditablePrompt("");
+    setCopyState("idle");
     setThinkingText("");
     setWrittenChars(0);
     setContactSheetUrl("");
@@ -417,6 +392,8 @@ export default function MediaLabPage() {
         setContactSheetUrl(current => current || url);
       }
       setResult(finalResult);
+      setEditablePrompt(finalResult.reusablePrompt);
+      setCopyState("idle");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("failed"));
     } finally {
@@ -435,8 +412,8 @@ export default function MediaLabPage() {
         <p className="mt-3 text-sm leading-6 text-muted-foreground sm:text-base">{t("subtitle")}</p>
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(300px,0.8fr)_minmax(0,1.2fr)]">
-        <section aria-label={t("choose")} className="min-w-0 space-y-4">
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(300px,0.8fr)_minmax(0,1.2fr)]">
+        <section aria-label={t("choose")} className="min-w-0 space-y-4 lg:sticky lg:top-6">
           <div
             onDragOver={event => {
               event.preventDefault();
@@ -538,6 +515,15 @@ export default function MediaLabPage() {
             previewImageUrl={contactSheetUrl || undefined}
             previewCaption={sheetCaption || undefined}
           />
+          {result && (
+            <NextStepStudio
+              result={result}
+              editablePrompt={editablePrompt}
+              generating={generating}
+              setGenerating={setGenerating}
+              configured={configured}
+            />
+          )}
         </section>
 
         <section aria-labelledby="analysis-heading" className="min-w-0 [overflow-wrap:anywhere] rounded-2xl border border-border/60 bg-card/45 p-4 sm:p-6">
@@ -589,7 +575,34 @@ export default function MediaLabPage() {
                 </div>
               )}
 
-              <ActionStudio result={result} generating={generating} setGenerating={setGenerating} configured={configured} />
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="reuse-prompt" className="text-sm font-semibold">{t("prompt")}</label>
+                  <div className="flex gap-1">
+                    <Button variant="ghost" size="sm" disabled={generating || editablePrompt === result.reusablePrompt}
+                      onClick={() => { setEditablePrompt(result.reusablePrompt); setCopyState("idle"); }}>
+                      <LuRotateCcw />{en ? "Reset" : "重置"}
+                    </Button>
+                    <Button variant="secondary" size="sm" disabled={!editablePrompt.trim()} onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(editablePrompt);
+                        setCopyState("copied");
+                      } catch {
+                        setCopyState("failed");
+                      }
+                    }}>
+                      {copyState === "copied" ? <LuCheck /> : <LuClipboard />}
+                      {t(copyState === "copied" ? "copied" : "copy")}
+                    </Button>
+                  </div>
+                </div>
+                <textarea id="reuse-prompt" rows={6} className={field + " resize-y leading-6"} value={editablePrompt}
+                  disabled={generating} onChange={event => { setEditablePrompt(event.target.value); setCopyState("idle"); }} />
+                {copyState === "failed" && <p role="alert" className="text-xs text-destructive">{en ? "Select the prompt and copy it manually." : "请选中提示词手动复制。"}</p>}
+                {result.negativePrompt && <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                  <span className="mr-2 font-medium text-foreground">{t("negativePrompt")}</span>{result.negativePrompt}
+                </p>}
+              </div>
 
               {result.suggestedUses.length > 0 && (
                 <div>

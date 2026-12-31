@@ -549,7 +549,7 @@ export function buildStoryboardFilmPrompt(
         ? `@图片${sheetIdx} 是${soloName || "出镜人物"}的四视图定妆照——全片人物的脸型、发型、体型与服装必须与其完全一致（定妆照只作人物参考，不作为任何分镜画面）。${sheetStripZh}`
         : "",
       productIdx
-        ? `@图片${productIdx} 是商品实拍图——仅提取商品本体并 1:1 严格还原其外观、配色、比例、包装与原有印字（无穿模变形、无偏色），去除参考图里可能存在的促销字条或水印，自然融入真实场景光影；商品拆封、拿取与演示严格符合物理逻辑。`
+        ? `@图片${productIdx} 是商品实拍图——仅提取商品本体并 1:1 严格还原其外观、配色、比例、包装与原有印字（无穿模变形、无偏色），去除参考图里可能存在的促销字条或水印，自然融入真实场景光影；商品拆封、拿取与演示严格符合物理逻辑，人物手持商品时双手真实承重且不遮挡脸部眼嘴。`
         : "",
       multiCast
         ? `有台词的镜头：由该镜标注的角色自然说出台词，原声逐字说出，口型与语速对齐，语气像日常聊天而不是播音腔；无台词的镜头不要出现说话声。`
@@ -577,7 +577,7 @@ export function buildStoryboardFilmPrompt(
       ? `@Image${sheetIdx} is the four-view reference sheet of ${soloName || "the presenter"} — the person's face, hair, build and outfit must match it exactly throughout (identity reference only, never a shot frame). ${sheetStripEn}`
       : "",
     productIdx
-      ? `@Image${productIdx} is the hero product photo — preserve its exact 1:1 shape, colors, proportions, packaging and printed text with zero morphing or color drift, naturally integrated into the real scene lighting without any promo stickers or watermarks, with physically coherent handling.`
+      ? `@Image${productIdx} is the hero product photo — preserve its exact 1:1 shape, colors, proportions, packaging and printed text with zero morphing or color drift, naturally integrated into the real scene lighting without any promo stickers or watermarks, with physically coherent weight-bearing grip that never blocks the presenter's eyes or mouth.`
       : "",
     // non-Chinese dialogue needs an explicit language declaration (official 2.5 guidance)
     shots.some((s) => (s.voiceover ?? "").trim()) ? `Dialogue language: English.` : "",
