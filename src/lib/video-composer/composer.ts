@@ -103,6 +103,7 @@ export interface DrawtextOpts {
   borderW?: number;
   lineSpacing?: number;
   box?: { color: string; borderW: number };
+  shadow?: { color: string; x: number; y: number };
   x: string;
   y: string;
   /** full enable expression, e.g. enable='between(t,0,3)' (optional) */
@@ -127,6 +128,11 @@ export function buildDrawtext(o: DrawtextOpts): string {
     p.push("box=1");
     p.push(`boxcolor=${o.box.color}`);
     p.push(`boxborderw=${o.box.borderW}`);
+  }
+  if (o.shadow) {
+    p.push(`shadowcolor=${o.shadow.color}`);
+    p.push(`shadowx=${o.shadow.x}`);
+    p.push(`shadowy=${o.shadow.y}`);
   }
   p.push(`x=${o.x}`);
   p.push(`y=${o.y}`);

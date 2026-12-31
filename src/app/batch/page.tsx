@@ -80,7 +80,7 @@ const VIDEO_MODE_OPTIONS = [
   { value: "graphic_montage", zh: "图文混剪", en: "Montage" },
 ] as const;
 
-const DURATION_OPTIONS = ["15", "30", "45", "60"] as const;
+const DURATION_OPTIONS = ["15", "30", "45", "60", "90"] as const;
 
 const STYLE_LABELS_ZH: Record<string, string> = {
   pain_point: "痛点种草",
@@ -377,7 +377,7 @@ export default function BatchPage() {
           productName: product.name,
           category: product.category,
           productDescription: product.description ?? "",
-          targetDuration: Math.min(60, Math.max(15, parseInt(ctx.duration) + (slot?.durationOffset ?? 0))),
+          targetDuration: Math.min(90, Math.max(15, parseInt(ctx.duration) + (slot?.durationOffset ?? 0))),
           styleType: slot?.styleType ?? ctx.scriptStyle ?? "auto",
           ...(slot?.hookId ? { preferredHookId: slot.hookId } : {}),
           videoMode: ctx.videoMode,
@@ -1114,7 +1114,7 @@ export default function BatchPage() {
                 <span className="text-xs font-medium text-muted-foreground">
                   {zh ? "目标时长（推荐 30–45s）" : "Duration (30–45s recommended)"}
                 </span>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-5 gap-1.5">
                   {DURATION_OPTIONS.map((sec) => (
                     <button
                       key={sec}

@@ -5,7 +5,7 @@ import type { TemplateResolution } from "@/lib/inspiration-templates";
 
 export type StartDraftMode = "upload" | "topic" | "link";
 export type StartDraftForm = "auto" | "presenter" | "drama" | "montage";
-export type StartDraftDuration = "auto" | 15 | 20 | 30 | 45 | 60;
+export type StartDraftDuration = "auto" | 15 | 20 | 30 | 45 | 60 | 90;
 
 export interface StartDraft {
   mode: StartDraftMode;

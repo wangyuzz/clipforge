@@ -208,11 +208,20 @@ function validateShot(shot: Partial<Shot>, index: number): Shot {
   const validSources: Shot["visualSource"][] = ["ai_generate", "product_image", "user_upload"];
 
   const validMotions: NonNullable<Shot["motion"]>[] = ["zoom_in_slow", "pan_left", "pan_right", "ken_burns", "static"];
+  const validSceneRoles: NonNullable<Shot["sceneRole"]>[] = ["main", "cutaway", "product", "visualization", "reaction"];
+  const validContinuities: NonNullable<Shot["continuity"]>[] = ["continue", "hard_cut", "match_cut", "return"];
 
   // Parse LLM-generated English stock-search terms (field name searchTerms or stockKeywords), keep first 3 non-empty strings
   const rawTerms = (shot as Record<string, unknown>).searchTerms ?? shot.stockKeywords;
   const stockKeywords = Array.isArray(rawTerms)
     ? rawTerms.filter((t): t is string => typeof t === "string" && t.trim().length > 0).map((t) => t.trim()).slice(0, 3)
+    : undefined;
+  const sceneId = typeof shot.sceneId === "string" && shot.sceneId.trim() ? shot.sceneId.trim().slice(0, 40) : undefined;
+  const visibleCharacterIds = Array.isArray(shot.visibleCharacterIds)
+    ? shot.visibleCharacterIds
+        .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+        .map((id) => id.trim())
+        .slice(0, 4)
     : undefined;
 
   return {
@@ -230,6 +239,10 @@ function validateShot(shot: Partial<Shot>, index: number): Shot {
     // Pass through LLM-generated extended fields (video mode) so they are not silently dropped
     ...(stockKeywords?.length && { stockKeywords }),
     ...(shot.characterId && { characterId: shot.characterId }),
+    ...(sceneId && { sceneId }),
+    ...(validSceneRoles.includes(shot.sceneRole as NonNullable<Shot["sceneRole"]>) && { sceneRole: shot.sceneRole }),
+    ...(validContinuities.includes(shot.continuity as NonNullable<Shot["continuity"]>) && { continuity: shot.continuity }),
+    ...(visibleCharacterIds?.length && { visibleCharacterIds }),
     ...(validMotions.includes(shot.motion as NonNullable<Shot["motion"]>) && { motion: shot.motion }),
     ...(shot.textOverlay?.text && {
       textOverlay: {

@@ -22,6 +22,7 @@ import {
   planFilmSegments,
   referenceQuotaCheck,
   resolveFilmModel,
+  shouldUsePreviousTail,
   FILM_MAX_SECONDS,
   FILM_SEGMENTED_MAX_SECONDS,
   FILM_MAX_SHOTS,
@@ -59,10 +60,12 @@ import { ffmpegBin, filterScriptFlag } from "@/lib/ffmpeg-path";
 import { probeMedia } from "@/lib/media-probe";
 import { extractLastFrame } from "@/lib/video-composer/frame-extract";
 import {
-  buildFilmSubtitleCuesForWindow,
+  buildFilmDrawtextChain,
   buildFilmSubtitleFilterStage,
   buildSegmentedFilmSubtitleCues,
+  buildSyncedFilmSubtitleCuesForWindow,
 } from "@/lib/storyboard-film-subtitles";
+import { detectSpeechIntervals } from "@/lib/film-subtitle-sync";
 import type { ScriptCharacter, Shot } from "@/lib/db/schema";
 import { recordAiTask, updateAiTask } from "@/lib/ai-tasks";
 import { apiError, errText } from "@/lib/api-error";
@@ -237,6 +240,42 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
+ * Shared reference-slot planner used by both dryRun preview and background segment submission
+ * so preview counts, prompt `@ImageN` indices, and submitted images stay 100% identical.
+ */
+function planSegmentRefsForModel(params: {
+  shotCount: number;
+  hasCharacterSheet: boolean;
+  hasProductImage: boolean;
+  hasTailSlot: boolean;
+  hasOpeningAnchorSlot: boolean;
+  model: string;
+  provider?: string;
+}) {
+  let used = (params.hasCharacterSheet ? 1 : 0) + params.shotCount;
+  const includeTail =
+    params.hasTailSlot && referenceQuotaCheck(used + 1, params.model, params.provider).ok;
+  if (includeTail) used += 1;
+  const includeProduct =
+    params.hasProductImage && referenceQuotaCheck(used + 1, params.model, params.provider).ok;
+  if (includeProduct) used += 1;
+  const includeAnchor =
+    params.hasOpeningAnchorSlot && referenceQuotaCheck(used + 1, params.model, params.provider).ok;
+  if (includeAnchor) used += 1;
+  return { includeTail, includeProduct, includeAnchor, totalRefs: used };
+}
+
+/** Decide whether a segment should reuse Scene 1's visual anchor (returning/staying in main scene, not cutaway B-roll). */
+function shouldAttachOpeningAnchor(segIdx: number, segFirstShot: Shot | undefined, openingSceneId: string | undefined): boolean {
+  if (segIdx < 2 || !segFirstShot) return false;
+  if (segFirstShot.sceneRole === "cutaway" || segFirstShot.sceneRole === "visualization") return false;
+  if (segFirstShot.continuity === "return") return true;
+  const currScene = (segFirstShot.sceneId ?? "").trim();
+  if (openingSceneId && currScene && currScene !== openingSceneId) return false;
+  return true;
+}
+
+/**
  * Execute a persisted continuous film job in a detached background worker.
  * - Never aborts on HTTP client disconnect (page switches keep running!).
  * - Persists every segment's cloud `taskId` BEFORE polling and caches downloaded MP4s + tail frames on disk.
@@ -274,19 +313,16 @@ function launchPersistedFilmJob(
     await writeFilmJob(job);
   };
 
-  const planSegmentRefs = (shotCount: number, hasTailSlot: boolean, hasOpeningAnchorSlot: boolean) => {
-    const sheetCount = job.characterSheetUrl ? 1 : 0;
-    let used = sheetCount + shotCount;
-    const includeTail = hasTailSlot && referenceQuotaCheck(used + 1, job.model, job.provider).ok;
-    if (includeTail) used += 1;
-    const includeProduct =
-      Boolean(job.productImageUrl) && referenceQuotaCheck(used + 1, job.model, job.provider).ok;
-    if (includeProduct) used += 1;
-    const includeAnchor =
-      hasOpeningAnchorSlot && referenceQuotaCheck(used + 1, job.model, job.provider).ok;
-    if (includeAnchor) used += 1;
-    return { includeTail, includeProduct, includeAnchor, totalRefs: used };
-  };
+  const planSegmentRefs = (shotCount: number, hasTailSlot: boolean, hasOpeningAnchorSlot: boolean) =>
+    planSegmentRefsForModel({
+      shotCount,
+      hasCharacterSheet: Boolean(job.characterSheetUrl),
+      hasProductImage: Boolean(job.productImageUrl),
+      hasTailSlot,
+      hasOpeningAnchorSlot,
+      model: job.model,
+      provider: job.provider,
+    });
 
   const pollCloudTask = async (taskId: string, rowId: string | null): Promise<string> => {
     const deadline = Date.now() + 14 * 60 * 1000;
@@ -433,9 +469,19 @@ function launchPersistedFilmJob(
           const segShotRefs = seg.shotIndices
             .map((idx) => keyframeRemotes[idx])
             .filter((u): u is string => Boolean(u));
-          const hasAnchor = segIdx >= 2 && Boolean(openingAnchorDataUri);
-          const refPlan = planSegmentRefs(segShotRefs.length, Boolean(previousTailDataUri), hasAnchor);
-          const canAttachTail = refPlan.includeTail && Boolean(previousTailDataUri);
+          const openingSceneId = (shots[0]?.sceneId ?? "").trim() || undefined;
+          const currFirstShot = segShots[0];
+          const wantsTail = segIdx > 0 && shouldUsePreviousTail(prevLastShot, currFirstShot);
+          const isSceneCut = segIdx > 0 && !wantsTail;
+          const hasAnchor =
+            shouldAttachOpeningAnchor(segIdx, currFirstShot, openingSceneId) &&
+            Boolean(openingAnchorDataUri);
+          const refPlan = planSegmentRefs(
+            segShotRefs.length,
+            wantsTail && Boolean(previousTailDataUri),
+            hasAnchor,
+          );
+          const canAttachTail = refPlan.includeTail && wantsTail && Boolean(previousTailDataUri);
           const canAttachProduct = refPlan.includeProduct && Boolean(productRemote);
           const canAttachAnchor = refPlan.includeAnchor && hasAnchor;
           const segPrompt = buildStoryboardFilmPrompt(
@@ -453,6 +499,7 @@ function launchPersistedFilmJob(
                 sceneContext: {
                   sceneIndex: segIdx + 1,
                   sceneCount: job.segments.length,
+                  isSceneCut,
                   previousShotSummary: prevLastShot?.description,
                   previousLastLine: prevLastShot?.voiceover,
                   nextSceneHint: nextFirstShot?.description,
@@ -993,26 +1040,32 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         : { ...rawSize, resolution: undefined };
     const size = { width: fittedSize.width, height: fittedSize.height };
     // Unified reference-slot planner shared by dryRun preview, quota checks, prompt compilation,
-    // and actual submission. Continuity (previous scene tail) takes priority over the optional
-    // product photo whenever reference slots are tight.
-    const planSegmentRefs = (shotCount: number, hasTailSlot: boolean, hasOpeningAnchorSlot: boolean) => {
-      const sheetCount = characterSheetUrl ? 1 : 0;
-      let used = sheetCount + shotCount;
-      const includeTail =
-        hasTailSlot && referenceQuotaCheck(used + 1, choice.model, providerName).ok;
-      if (includeTail) used += 1;
-      const includeProduct =
-        Boolean(resolvedProductImageUrl) &&
-        referenceQuotaCheck(used + 1, choice.model, providerName).ok;
-      if (includeProduct) used += 1;
-      const includeAnchor =
-        hasOpeningAnchorSlot && referenceQuotaCheck(used + 1, choice.model, providerName).ok;
-      if (includeAnchor) used += 1;
-      return { includeTail, includeProduct, includeAnchor, totalRefs: used };
-    };
+    // and actual submission. Continuity (previous scene tail) is attached only when adjacent segments
+    // actually continue the same scene rather than hard-cutting into a new location/cutaway.
+    const planSegmentRefs = (shotCount: number, hasTailSlot: boolean, hasOpeningAnchorSlot: boolean) =>
+      planSegmentRefsForModel({
+        shotCount,
+        hasCharacterSheet: Boolean(characterSheetUrl),
+        hasProductImage: Boolean(resolvedProductImageUrl),
+        hasTailSlot,
+        hasOpeningAnchorSlot,
+        model: choice.model,
+        provider: providerName,
+      });
+    const openingSceneId = (shots[0]?.sceneId ?? "").trim() || undefined;
     const singlePlan = !autoSegmented ? planSegmentRefs(shots.length, false, false) : null;
     const segmentRefPlans = autoSegmented
-      ? segments.map((seg, idx) => planSegmentRefs(seg.shots.length, idx > 0, idx >= 2))
+      ? segments.map((seg, idx) => {
+          const prevShots = idx > 0 ? segments[idx - 1].shots : [];
+          const prevLast = prevShots[prevShots.length - 1];
+          const currFirst = seg.shots[0];
+          const wantsTail = idx > 0 && shouldUsePreviousTail(prevLast, currFirst);
+          const wantsAnchor = shouldAttachOpeningAnchor(idx, currFirst, openingSceneId);
+          return {
+            ...planSegmentRefs(seg.shots.length, wantsTail, wantsAnchor),
+            isSceneCut: idx > 0 && !wantsTail,
+          };
+        })
       : [];
     const prompt = autoSegmented
       ? segments
@@ -1038,6 +1091,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
                   sceneContext: {
                     sceneIndex: idx + 1,
                     sceneCount: segments.length,
+                    isSceneCut: refPlan.isSceneCut,
                     previousShotSummary: prevLast?.description,
                     previousLastLine: prevLast?.voiceover,
                     nextSceneHint: nextFirst?.description,
@@ -1407,7 +1461,10 @@ async function persistFilmFromBuffer(
   let subtitleWarning: string | undefined;
   if (subtitleOpts?.burnSubtitles !== false && subtitleOpts?.shots?.length) {
     const actualDuration = probe?.duration ?? filmTotalSeconds(subtitleOpts.shots);
-    const cues = buildFilmSubtitleCuesForWindow(subtitleOpts.shots, 0, actualDuration);
+    const speechIntervals = probe?.hasAudio === true
+      ? await detectSpeechIntervals(outputPath, actualDuration).catch(() => [])
+      : [];
+    const cues = buildSyncedFilmSubtitleCuesForWindow(subtitleOpts.shots, 0, actualDuration, speechIntervals);
     if (cues.length > 0) {
       const w = Math.max(2, Math.round((probe?.width ?? size?.width ?? 720) / 2) * 2);
       const h = Math.max(2, Math.round((probe?.height ?? size?.height ?? 1280) / 2) * 2);
@@ -1428,23 +1485,33 @@ async function persistFilmFromBuffer(
         if (stage) {
           createdAss = stage.createdAssPath;
           await writeFile(rawPath, buf);
-          await writeFile(filterPath, stage.filter, "utf8");
-          const scriptFlag = await filterScriptFlag();
-          await execFileAsync(
-            ffmpegBin(),
-            [
-              "-y",
-              "-i", rawPath,
-              scriptFlag, filterPath,
-              "-map", "[vsub]",
-              "-map", "0:a?",
-              "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
-              "-c:a", "copy",
-              "-movflags", "+faststart",
-              outputPath,
-            ],
-            { maxBuffer: 50 * 1024 * 1024, timeout: 10 * 60 * 1000 },
-          );
+          const runBurn = async (filterStr: string) => {
+            await writeFile(filterPath, filterStr, "utf8");
+            const scriptFlag = await filterScriptFlag();
+            await execFileAsync(
+              ffmpegBin(),
+              [
+                "-y",
+                "-i", rawPath,
+                scriptFlag, filterPath,
+                "-map", "[vsub]",
+                "-map", "0:a?",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
+                "-c:a", "copy",
+                "-movflags", "+faststart",
+                outputPath,
+              ],
+              { maxBuffer: 50 * 1024 * 1024, timeout: 10 * 60 * 1000 },
+            );
+          };
+          try {
+            await runBurn(stage.filter);
+          } catch (assErr) {
+            const fallbackChain = createdAss ? buildFilmDrawtextChain(cues, w, h) : "";
+            if (!fallbackChain) throw assErr;
+            console.warn("[storyboard-film] ASS burn-in failed, retrying with clean drawtext:", assErr);
+            await runBurn(`[0:v]${fallbackChain}[vsub]`);
+          }
           subtitlesBurned = true;
           probe = await probeMedia(outputPath).catch(() => probe);
         }
@@ -1525,11 +1592,18 @@ async function persistSegmentedFilm(
       (_, i) => `[${i}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,fps=30[v${i}]`,
     );
 
-    // Build optional subtitle cues aligned to each segment's exact probed duration so there is zero drift across cuts.
+    // Build optional subtitle cues aligned to each segment's exact probed duration AND real
+    // detected speech intervals so captions never pop early during silent beats or lag behind speech.
     let subStage: { filter: string; createdAssPath?: string } | null = null;
+    let fallbackDrawtextFilter: string | null = null;
     if (subtitleOpts?.burnSubtitles !== false && subtitleOpts?.segmentShots?.length === n) {
       const realDurations = probes.map((p, i) => p?.duration ?? subtitleOpts.segmentPlannedDurations?.[i] ?? 10);
-      const cues = buildSegmentedFilmSubtitleCues(subtitleOpts.segmentShots, realDurations);
+      const speechPerSeg = await Promise.all(
+        segPaths.map((p, i) =>
+          probes[i]?.hasAudio === true ? detectSpeechIntervals(p, realDurations[i]).catch(() => []) : Promise.resolve([]),
+        ),
+      );
+      const cues = buildSegmentedFilmSubtitleCues(subtitleOpts.segmentShots, realDurations, speechPerSeg);
       if (cues.length > 0) {
         subStage = await buildFilmSubtitleFilterStage({
           inputLabel: "vout",
@@ -1541,13 +1615,18 @@ async function persistSegmentedFilm(
           writeAss: (p, content) => writeFile(p, content, "utf8"),
         });
         createdAss = subStage?.createdAssPath;
+        if (createdAss) {
+          const dtChain = buildFilmDrawtextChain(cues, w, h);
+          if (dtChain) fallbackDrawtextFilter = `[vout]${dtChain}[vsub]`;
+        }
       }
     }
 
     const scriptFlag = await filterScriptFlag();
-    const runStitch = async (withSubtitles: boolean) => {
-      const videoMap = withSubtitles && subStage ? "[vsub]" : "[vout]";
-      const subSuffix = withSubtitles && subStage ? `;${subStage.filter}` : "";
+    const runStitch = async (subFilterOverride?: string | null) => {
+      const activeSubFilter = subFilterOverride === undefined ? subStage?.filter : subFilterOverride;
+      const videoMap = activeSubFilter ? "[vsub]" : "[vout]";
+      const subSuffix = activeSubFilter ? `;${activeSubFilter}` : "";
       if (anyHasAudio) {
         const aFilters = segPaths.map((_, i) =>
           buildSegmentedAudioFilter(i, probes[i]?.duration ?? 5, probes[i]?.hasAudio === true),
@@ -1563,7 +1642,7 @@ async function persistSegmentedFilm(
             scriptFlag, filterPath,
             "-map", videoMap,
             "-map", "[aout]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "128k",
             "-movflags", "+faststart",
             outputPath,
@@ -1581,7 +1660,7 @@ async function persistSegmentedFilm(
             ...inputArgs,
             scriptFlag, filterPath,
             "-map", videoMap,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
             outputPath,
           ],
@@ -1592,15 +1671,27 @@ async function persistSegmentedFilm(
 
     if (subStage) {
       try {
-        await runStitch(true);
+        await runStitch(subStage.filter);
         subtitlesBurned = true;
       } catch (err) {
-        console.warn("[storyboard-film] segmented subtitle burn-in failed, retrying without subtitles:", err);
-        subtitleWarning = "字幕烧录未成功，已完整保留拼接好的连贯整片（不会重新扣费）。";
-        await runStitch(false);
+        if (fallbackDrawtextFilter) {
+          try {
+            console.warn("[storyboard-film] segmented ASS subtitle failed, retrying with clean drawtext:", err);
+            await runStitch(fallbackDrawtextFilter);
+            subtitlesBurned = true;
+          } catch (dtErr) {
+            console.warn("[storyboard-film] segmented subtitle burn-in failed, retrying without subtitles:", dtErr);
+            subtitleWarning = "字幕烧录未成功，已完整保留拼接好的连贯整片（不会重新扣费）。";
+            await runStitch(null);
+          }
+        } else {
+          console.warn("[storyboard-film] segmented subtitle burn-in failed, retrying without subtitles:", err);
+          subtitleWarning = "字幕烧录未成功，已完整保留拼接好的连贯整片（不会重新扣费）。";
+          await runStitch(null);
+        }
       }
     } else {
-      await runStitch(false);
+      await runStitch(null);
     }
   } finally {
     await Promise.all([

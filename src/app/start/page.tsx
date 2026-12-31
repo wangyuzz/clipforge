@@ -1106,7 +1106,7 @@ export default function StartPage() {
             {/* target duration: flexible shot pacing (never hardcoded to 3×5s) */}
             <div className="cf-formrow">
               <span className="cf-form-lbl">{locale === "zh" ? "目标时长" : "Duration"}</span>
-              {(["auto", 15, 20, 30, 45, 60] as const).map((dur) => (
+              {(["auto", 15, 20, 30, 45, 60, 90] as const).map((dur) => (
                 <button
                   key={String(dur)}
                   type="button"

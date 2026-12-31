@@ -28,6 +28,7 @@ const durationOptions = [
   { value: "30", label: "30s" },
   { value: "45", label: "45s" },
   { value: "60", label: "60s" },
+  { value: "90", label: "90s" },
 ];
 
 // topic inspiration examples (zero-barrier trial for beginners); copy resolved per locale; key order matches the render below

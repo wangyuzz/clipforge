@@ -274,8 +274,8 @@ function NextStepStudio({ result, editablePrompt, generating, setGenerating, con
             <p className="text-xs font-medium text-muted-foreground">
               {en ? "Target duration (30–45s recommended)" : "目标时长（推荐 30–45s）"}
             </p>
-            <div className="grid grid-cols-4 gap-1.5">
-              {([15, 30, 45, 60] as const).map((sec) => (
+            <div className="grid grid-cols-5 gap-1.5">
+              {([15, 30, 45, 60, 90] as const).map((sec) => (
                 <button
                   key={sec}
                   type="button"

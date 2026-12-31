@@ -9,6 +9,8 @@ import { CAPTION_SAFE_BOTTOM_RATIO, CAPTION_SAFE_BOTTOM_RATIO_NOCARD } from "./s
 // Some bundled Linux builds include libass and the subtitles filter, but
 // omit drawtext. Detect the actual executable, including user-installed builds.
 const capabilities = new Map<string, Promise<boolean>>();
+const libassCapabilities = new Map<string, Promise<boolean>>();
+
 export function needsAssFallback(binary = ffmpegBin()) {
   let result = capabilities.get(binary);
   if (!result) {
@@ -16,6 +18,18 @@ export function needsAssFallback(binary = ffmpegBin()) {
       .then(({ stdout }) => !/^\s*\S+\s+drawtext\s+V->V/m.test(stdout) && /^\s*\S+\s+subtitles\s+V->V/m.test(stdout));
     capabilities.set(binary, result);
     result.catch(() => capabilities.delete(binary));
+  }
+  return result;
+}
+
+/** Detect whether the FFmpeg binary supports libass (`subtitles` V->V filter) for crisp animated ASS subtitles. */
+export function hasLibassSubtitles(binary = ffmpegBin()) {
+  let result = libassCapabilities.get(binary);
+  if (!result) {
+    result = promisify(execFile)(binary, ["-hide_banner", "-filters"], { timeout: 5000, maxBuffer: 2_000_000 })
+      .then(({ stdout }) => /^\s*\S+\s+subtitles\s+V->V/m.test(stdout))
+      .catch(() => false);
+    libassCapabilities.set(binary, result);
   }
   return result;
 }

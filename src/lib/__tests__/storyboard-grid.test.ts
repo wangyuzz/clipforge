@@ -40,6 +40,20 @@ describe("buildStoryboardGridPrompt", () => {
     const none = buildStoryboardGridPrompt(shots, cast);
     expect(none).not.toContain("参考图");
   });
+
+  it("多场景科幻/反差插播脚本解除单房间死锁，同时锁定人物服装并启用电影级摄影质感", () => {
+    const multiSceneShots: Shot[] = [
+      { ...shot(1, "hook", "外星人在冷蓝光飞船扫描樱桃"), sceneId: "s1_ship", sceneRole: "main", continuity: "hard_cut" },
+      { ...shot(2, "pain_point", "暖光水果店顾客挑到大果却发软"), sceneId: "s2_shop", sceneRole: "cutaway", continuity: "hard_cut" },
+      { ...shot(3, "demo", "深色背景樱桃果皮微距全息光束"), sceneId: "s3_macro", sceneRole: "visualization", continuity: "hard_cut" },
+    ];
+    const p = buildStoryboardGridPrompt(multiSceneShots, cast, { productImage: true });
+    expect(p).toContain("分层一致性");
+    expect(p).toContain("多场景大胆切换");
+    expect(p).toContain("场景:s2_shop / 案例插播/切换新场景");
+    expect(p).toContain("电影级摄影质感");
+    expect(p).not.toContain("同一房间、同一光线方向与色调");
+  });
 });
 
 describe("computeGridCells", () => {

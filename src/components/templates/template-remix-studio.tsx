@@ -1436,13 +1436,15 @@ export function TemplateRemixStudio({
               onChange={(e) => setScriptDuration(Number(e.target.value))}
               className={styles.selectPill}
             >
-              {[25, 30, 45, 60].map((sec) => (
+              {[25, 30, 45, 60, 90].map((sec) => (
                 <option key={sec} value={sec}>
                   {sec === 45
                     ? (locale === "en" ? "45s (Recommended)" : "45s 推荐")
                     : sec === 60
                       ? (locale === "en" ? "60s Deep Pitch" : "60s 深度带货")
-                      : `${sec}s`}
+                      : sec === 90
+                        ? (locale === "en" ? "90s Full Drama" : "90s 完整剧情")
+                        : `${sec}s`}
                 </option>
               ))}
             </select>

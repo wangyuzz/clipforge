@@ -425,6 +425,14 @@ export interface Shot {
   stockKeywords?: string[];
   /** On-screen character ID, references the characters table (optional) */
   characterId?: string;
+  /** Physical scene space identifier (e.g. "s1_living_room", "s2_fruit_shop", "s3_macro_scan"); same sceneId shares space/lighting, different sceneId allows hard-cut scene switching */
+  sceneId?: string;
+  /** Narrative role of this shot for director-level pacing (main story / cutaway B-roll / product detail / visual metaphor / reaction) */
+  sceneRole?: "main" | "cutaway" | "product" | "visualization" | "reaction";
+  /** How this shot enters relative to the previous shot; only "continue" forces tail-frame continuity */
+  continuity?: "continue" | "hard_cut" | "match_cut" | "return";
+  /** Characters physically visible on camera (decoupled from characterId speaker so off-camera voiceover can play over B-roll cutaways) */
+  visibleCharacterIds?: string[];
   /** Motion effect, only used for the product_image type */
   motion?: "zoom_in_slow" | "pan_left" | "pan_right" | "ken_burns" | "static";
   /** Text overlay (graphic montage mode) */

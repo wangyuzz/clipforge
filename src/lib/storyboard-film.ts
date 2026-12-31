@@ -23,10 +23,54 @@ const RANDIAN_VIDEO_MODEL_RE =
 /** Seedance 2.5 single-call duration bounds (schema: integer 4-30 seconds) */
 export const FILM_MIN_SECONDS = 4;
 export const FILM_MAX_SECONDS = 30;
-/** Multi-segment drama-grade film ceiling (supports 45-60s scripts with +5s tolerance for LLM rounding) */
-export const FILM_SEGMENTED_MAX_SECONDS = 65;
+/** Target ceiling exposed in creation UI (Plan A: up to 90s deep commerce / mini-drama) */
+export const FILM_TARGET_MAX_SECONDS = 90;
+/** Multi-segment drama-grade film ceiling (90s target + 5s tolerance for LLM rounding) */
+export const FILM_SEGMENTED_MAX_SECONDS = 95;
 /** Max shots accepted by multi-segment film mode (beyond 9-cell grid, per-shot keyframes still work) */
 export const FILM_MAX_SHOTS = 12;
+
+const CINEMATIC_STYLE_RE =
+  /(外星|科幻|全息|飞船|光束|反转|电影|霓虹|悬疑|轮廓光|冷暖对比|金色|粒子|实验室|短剧|大片|alien|sci-fi|hologram|cinematic|neon|dramatic)/i;
+
+/**
+ * Decide whether the transition from `previousShot` into `currentShot` should carry over
+ * the previous segment's physical tail frame (`previousTail`).
+ *
+ * - Legacy scripts without `sceneId` / `continuity` keep tail-frame chaining for backwards compatibility.
+ * - Director-mode scripts with explicit `hard_cut` / `cutaway` / `visualization` or a sceneId switch
+ *   intentionally jump to a fresh visual space instead of dragging the old room/table across cuts.
+ */
+export function shouldUsePreviousTail(
+  previousShot: Shot | undefined,
+  currentShot: Shot | undefined,
+): boolean {
+  if (!previousShot || !currentShot) return false;
+  if (currentShot.continuity === "hard_cut" || currentShot.continuity === "match_cut") return false;
+  if (currentShot.sceneRole === "cutaway" || currentShot.sceneRole === "visualization") return false;
+  if (currentShot.continuity === "return") return false;
+  const prevScene = (previousShot.sceneId ?? "").trim();
+  const currScene = (currentShot.sceneId ?? "").trim();
+  if (prevScene && currScene && prevScene !== currScene) return false;
+  return true;
+}
+
+/**
+ * Infer whether a script should use cinematic lighting/color grading (sci-fi, mini-drama,
+ * visual metaphors, luxury macro) instead of raw ungraded phone-footage texture.
+ */
+export function detectFilmVisualStyle(
+  shots: Shot[],
+  characters?: ScriptCharacter[] | null,
+): "cinematic" | "ugc" {
+  const sample = [
+    ...shots.map((s) => `${s.description ?? ""} ${s.prompt ?? ""} ${s.sceneRole ?? ""}`),
+    ...(characters ?? []).map((c) => `${c.name ?? ""} ${c.appearance ?? ""} ${c.persona ?? ""}`),
+  ].join(" ");
+  if (CINEMATIC_STYLE_RE.test(sample)) return "cinematic";
+  if (shots.some((s) => s.sceneRole === "visualization" || s.sceneRole === "cutaway")) return "cinematic";
+  return "ugc";
+}
 
 /** Shot-type labels for segment lines, zh/en */
 const SHOT_TYPE_LABELS: Record<string, { zh: string; en: string }> = {
@@ -176,7 +220,15 @@ export function planFilmSegments(
   for (let i = 0; i < shots.length; i++) {
     const dur = shotDur(shots[i]);
     const current = buckets[buckets.length - 1];
-    if (current && current.rawSeconds + dur <= cap) {
+    const prevShot = i > 0 ? shots[i - 1] : undefined;
+    // When the current bucket already holds a substantial scene (>= 9s) and the next shot is an
+    // explicit hard-cut / scene switch, prefer starting a fresh segment on that natural cut boundary
+    // so the cut aligns cleanly with a segment boundary instead of splitting mid-scene.
+    const naturalCutBoundary =
+      Boolean(current) &&
+      current.rawSeconds >= Math.max(8, Math.round(cap * 0.6)) &&
+      !shouldUsePreviousTail(prevShot, shots[i]);
+    if (current && !naturalCutBoundary && current.rawSeconds + dur <= cap) {
       current.shots.push(shots[i]);
       current.shotIndices.push(i);
       current.rawSeconds += dur;
@@ -424,10 +476,14 @@ export function buildStoryboardFilmPrompt(
     realism?: boolean;
     /** Override total seconds stated in the prompt (used for auto-segmented generation) */
     targetSeconds?: number;
-    /** Cross-scene continuity metadata for 3–4 segment (45–60s) continuous films */
+    /** Override visual aesthetic: "cinematic" (high-contrast film lighting), "ugc" (raw phone), or "auto" (infer from script) */
+    visualStyle?: "auto" | "cinematic" | "ugc";
+    /** Cross-scene continuity metadata for multi-segment (45–90s) continuous films */
     sceneContext?: {
       sceneIndex: number;
       sceneCount: number;
+      /** True when this segment opens on a deliberate scene switch / cutaway B-roll instead of continuing the previous room */
+      isSceneCut?: boolean;
       previousShotSummary?: string;
       previousLastLine?: string;
       nextSceneHint?: string;
@@ -494,11 +550,15 @@ export function buildStoryboardFilmPrompt(
     const continuationPrefixZh =
       i === 0 && tailIdx
         ? `从 @图片${tailIdx} 的尾帧状态顺滑接续开场，自然运镜推进到 @图片${imgN} 展开画面：`
-        : "";
+        : i > 0 && (s.continuity === "hard_cut" || s.sceneRole === "cutaway" || s.sceneRole === "visualization")
+          ? `干脆硬切入新场景/视觉切镜，以 @图片${imgN} 为基准展开画面：`
+          : "";
     const continuationPrefixEn =
       i === 0 && tailIdx
         ? `Open seamlessly from @Image${tailIdx}'s ending state and flow smoothly into @Image${imgN}: `
-        : "";
+        : i > 0 && (s.continuity === "hard_cut" || s.sceneRole === "cutaway" || s.sceneRole === "visualization")
+          ? `Crisp hard cut to a fresh visual scene anchored by @Image${imgN}: `
+          : "";
     if (zh) {
       const dialogue = line ? `台词（逐字说出${whoZh}）：{${line}}` : "（无台词，只保留环境音与动作声）";
       const camPart = cam ? `运镜：${cam}。` : "";
@@ -534,8 +594,18 @@ export function buildStoryboardFilmPrompt(
   // as what the image IS, not what to avoid). Skin stays at "natural, pores kept" — no flaw
   // stacking (the two-round A/B lesson: listed blemishes produce off-putting faces).
   const realism = opts?.realism !== false;
-  const realismZh = `画质与质感：真实手机直出质感，色彩自然未调色、带混合色温；前中后景层次分明，背景元素保持自然生活微动；人物肤质自然真实、保留毛孔细节不磨皮，表情与手部动作呈现自然起承过程而非僵硬定格；构图带轻微手持感。`;
-  const realismEn = `Texture: raw ungraded phone-footage look with mixed color temperature; clear foreground/midground/background depth with subtle natural background life; natural realistic skin with visible pores, no beauty smoothing, facial expressions and hand gestures unfold progressively rather than snapping to poses; framing carries a slight handheld feel.`;
+  const resolvedStyle =
+    opts?.visualStyle && opts.visualStyle !== "auto"
+      ? opts.visualStyle
+      : detectFilmVisualStyle(shots, characters);
+  const realismZh =
+    resolvedStyle === "cinematic"
+      ? `画质与光影：电影级商业广告摄影质感，克制高级的电影调色，冷暖光影对比鲜明、主体轮廓光锐利、大光圈浅景深层次分明、暗部有细节高光通透不发灰；人物表情与手部动作连贯自然不僵硬；商品镜头采用中性准确主光，确保真实材质与色泽不偏色。`
+      : `画质与质感：真实手机直出质感，画面通透清晰不发雾；前中后景层次分明，背景元素保持自然生活微动；人物肤质自然真实、保留毛孔细节不磨皮，表情与手部动作呈现自然起承过程而非僵硬定格；构图带轻微手持感。`;
+  const realismEn =
+    resolvedStyle === "cinematic"
+      ? `Cinematography: commercial film-grade lighting and restrained cinematic color grading with crisp warm-cool contrast, defined rim light, rich foreground/midground/background depth, clean shadows and natural highlight rolloff; expressive natural acting and progressive hand motion; neutral accurate key light on product shots so true colors and textures hold.`
+      : `Texture: clean natural-light live footage with crisp clarity; clear foreground/midground/background depth with subtle natural background life; natural realistic skin with visible pores, no beauty smoothing, facial expressions and hand gestures unfold progressively rather than snapping to poses; slight handheld feel.`;
 
   // cast identity block: every character's name + appearance as the cross-shot anchor;
   // the direction convention kills the #1 two-hander confusion ("left" = whose left?)
@@ -552,10 +622,16 @@ export function buildStoryboardFilmPrompt(
 
   const sc = opts?.sceneContext;
   const multiScene = Boolean(sc && sc.sceneCount > 1);
+  const isSceneCut = Boolean(sc?.isSceneCut);
+  const hasInternalSceneCuts =
+    new Set(shots.map((s) => (s.sceneId ?? "").trim()).filter(Boolean)).size > 1 ||
+    shots.some((s) => s.continuity === "hard_cut" || s.sceneRole === "cutaway" || s.sceneRole === "visualization");
   const sceneHandoffZh = multiScene && sc
     ? [
         sc.sceneIndex > 1
-          ? `跨场连贯接拍（第 ${sc.sceneIndex}/${sc.sceneCount} 场）：本场紧接上一场末尾无缝继续，严禁重启场景、严禁换脸换装、严禁改变说话人声线与语速！${sc.previousShotSummary ? `严格承接上一场末尾状态（${sc.previousShotSummary.slice(0, 60)}）` : ""}${sc.previousLastLine ? `，语气与人声自然接续上一句台词「${stripPauseMarks(sc.previousLastLine).slice(0, 36)}」` : ""}，保持同一空间布置、光线色温与同一人声质感。`
+          ? isSceneCut
+            ? `跨场跳切叙事（第 ${sc.sceneIndex}/${sc.sceneCount} 场）：本场以干脆电影感硬切进入新场景/案例插播/视觉冲击画面，大胆展现新环境与新光影层次，严禁把上一场旧房间强行拖进新画面！同时严格锁定同一主角外貌与服装（若主角入画）、同一商品外观，并保持与上一句台词${sc.previousLastLine ? `「${stripPauseMarks(sc.previousLastLine).slice(0, 36)}」` : ""}一致的人声声线与连贯语气。`
+            : `跨场连贯接拍（第 ${sc.sceneIndex}/${sc.sceneCount} 场）：本场紧接上一场末尾无缝继续，严禁重启场景、严禁换脸换装、严禁改变说话人声线与语速！${sc.previousShotSummary ? `严格承接上一场末尾状态（${sc.previousShotSummary.slice(0, 60)}）` : ""}${sc.previousLastLine ? `，语气与人声自然接续上一句台词「${stripPauseMarks(sc.previousLastLine).slice(0, 36)}」` : ""}，保持同一空间布置、光线色温与同一人声质感。`
           : "",
         sc.sceneIndex < sc.sceneCount
           ? `场尾衔接要求（第 ${sc.sceneIndex}/${sc.sceneCount} 场）：本场结尾保持动作自然连贯与稳定画面，顺势引向下一场${sc.nextSceneHint ? `（${sc.nextSceneHint.slice(0, 50)}）` : ""}，不要黑屏、不要突然定格或提前结束感。`
@@ -567,7 +643,9 @@ export function buildStoryboardFilmPrompt(
   const sceneHandoffEn = multiScene && sc
     ? [
         sc.sceneIndex > 1
-          ? `Multi-scene continuity (Scene ${sc.sceneIndex}/${sc.sceneCount}): continue seamlessly from the previous scene with zero scene reset, face/outfit change, or voice timbre shift.${sc.previousShotSummary ? ` Match the previous ending state (${sc.previousShotSummary.slice(0, 70)})` : ""}${sc.previousLastLine ? ` and keep the same speaker voice continuing naturally after "${stripPauseMarks(sc.previousLastLine).slice(0, 45)}".` : "."}`
+          ? isSceneCut
+            ? `Multi-scene jump cut (Scene ${sc.sceneIndex}/${sc.sceneCount}): open with a crisp cinematic hard cut into the new location/cutaway/visual centerpiece without dragging the old backdrop in, while locking the exact same protagonist likeness/outfit (when visible), exact hero product, and same speaker voice timbre continuing smoothly after ${sc.previousLastLine ? `"${stripPauseMarks(sc.previousLastLine).slice(0, 45)}"` : "the previous line"}.`
+            : `Multi-scene continuity (Scene ${sc.sceneIndex}/${sc.sceneCount}): continue seamlessly from the previous scene with zero scene reset, face/outfit change, or voice timbre shift.${sc.previousShotSummary ? ` Match the previous ending state (${sc.previousShotSummary.slice(0, 70)})` : ""}${sc.previousLastLine ? ` and keep the same speaker voice continuing naturally after "${stripPauseMarks(sc.previousLastLine).slice(0, 45)}".` : "."}`
           : "",
         sc.sceneIndex < sc.sceneCount
           ? `Scene ending handoff (Scene ${sc.sceneIndex}/${sc.sceneCount}): end on smooth, stable motion leading naturally into the next scene${sc.nextSceneHint ? ` (${sc.nextSceneHint.slice(0, 60)})` : ""} — no fade to black, no sudden freeze or premature finale.`
@@ -579,11 +657,15 @@ export function buildStoryboardFilmPrompt(
 
   if (zh) {
     return [
-      `竖屏 9:16 电影级短剧感连续实拍短视频，总时长约 ${total} 秒，共 ${shots.length} 个镜头；在同一时空与统一光影下通过自然运镜、动作承接与流畅切镜按下面时间段推进，一次生成完整连贯成片。`,
+      hasInternalSceneCuts || isSceneCut
+        ? `竖屏 9:16 电影级高节奏短剧/带货短视频，总时长约 ${total} 秒，共 ${shots.length} 个镜头；按下面时间段在主场景、反差案例插播与商品视觉冲击特写之间干脆跳切推进，景别与光影富有变化，一次生成完整成片。`
+        : `竖屏 9:16 电影级短剧感连续实拍短视频，总时长约 ${total} 秒，共 ${shots.length} 个镜头；在同一时空与统一光影下通过自然运镜、动作承接与流畅切镜按下面时间段推进，一次生成完整连贯成片。`,
       bindingZh,
       castZh,
       sceneHandoffZh,
-      `全局一致性：所有镜头是同一支连贯短片——同一人物、同一发型与同一身衣服、同一主场景与光线方向、一致的色温色调；商品外观在所有镜头中保持完全一致，镜头间动作与视线顺滑承接，绝不突然跳换画风或无关场景。`,
+      hasInternalSceneCuts || isSceneCut
+        ? `全局一致性：全片主角外貌/发型/服装与核心商品外观保持完全一致、说话人声线连贯；同时按各镜头参考图干脆切换不同场景空间、景别尺度与电影感冷暖光影，保持每 2–3 秒都有鲜活的画面动态与视角变化。`
+        : `全局一致性：所有镜头是同一支连贯短片——同一人物、同一发型与同一身衣服、同一主场景与光线方向、一致的色温色调；商品外观在所有镜头中保持完全一致，镜头间动作与视线顺滑承接，绝不突然跳换画风或无关场景。`,
       refs?.characterSheet
         ? `@图片${sheetIdx} 是${soloName || "出镜人物"}的四视图定妆照——全片人物的脸型、发型、体型与服装必须与其完全一致（定妆照只作人物参考，不作为任何分镜画面）。${sheetStripZh}`
         : "",

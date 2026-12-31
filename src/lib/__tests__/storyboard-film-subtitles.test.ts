@@ -18,9 +18,18 @@ import {
   buildFilmDrawtextChain,
   buildFilmSubtitleCuesForWindow,
   buildFilmSubtitleFilterStage,
+  buildFilmViralAss,
   buildSegmentedFilmSubtitleCues,
+  buildSyncedFilmSubtitleCuesForWindow,
+  cleanCaptionDisplay,
   splitCaptionSentences,
+  splitViralCaptionChunks,
 } from "@/lib/storyboard-film-subtitles";
+import {
+  alignPiecesToAsrWords,
+  alignWindowCuesToSpeechIntervals,
+  speechIntervalsFromSilences,
+} from "@/lib/film-subtitle-sync";
 
 const execFileAsync = promisify(execFile);
 
@@ -85,15 +94,19 @@ describe("storyboard-film subtitles", () => {
         inputPath,
       ]);
       const cues = buildFilmSubtitleCuesForWindow([shot(1, 2, "樱桃一碰就软、果梗发干？")], 0, 2);
+      const assPath = join(dir, "sub.ass");
       const stage = await buildFilmSubtitleFilterStage({
         inputLabel: "0:v",
         outputLabel: "vsub",
         cues,
         width: 360,
         height: 640,
+        assFilePath: assPath,
+        writeAss: (p, content) => writeFile(p, content, "utf8"),
       });
       expect(stage).not.toBeNull();
       expect(buildFilmDrawtextChain(cues, 360, 640)).toContain("drawtext=");
+      expect(buildFilmDrawtextChain(cues, 360, 640)).not.toContain("box=1");
       await writeFile(filterPath, stage!.filter, "utf8");
       const flag = await filterScriptFlag(ffmpeg);
       await execFileAsync(ffmpeg, [
@@ -111,5 +124,85 @@ describe("storyboard-film subtitles", () => {
       else process.env.FFMPEG_PATH = prevEnv;
       await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
+  });
+
+  it("splits viral short chunks cleanly without trailing commas/periods or broken numbers", () => {
+    expect(cleanCaptionDisplay("果柄还是青的，")).toBe("果柄还是青的");
+    expect(cleanCaptionDisplay("你不是外星来的吗？")).toBe("你不是外星来的吗？");
+    const chunks = splitViralCaptionChunks("你们地球人买樱桃的时候，怎么都只知道挑大的啊？这盒29.9元。");
+    expect(chunks.length).toBeGreaterThanOrEqual(3);
+    expect(chunks.some((c) => c.includes("29.9元"))).toBe(true);
+    expect(chunks.every((c) => !/[，。；、]$/.test(c))).toBe(true);
+  });
+
+  it("aligns cues onto real speech intervals so leading and mid-scene silences never cause early/lagging captions", () => {
+    // 0.0-0.8s opening silence, 0.8-4.2s speech 1, 4.2-6.5s silent hologram scan, 6.5-10.2s speech 2, 10.2-11.0s tail silence
+    const intervals = speechIntervalsFromSilences(
+      [
+        { start: 0, end: 0.8 },
+        { start: 4.2, end: 6.5 },
+        { start: 10.2, end: 11.0 },
+      ],
+      11.0,
+    );
+    expect(intervals).toEqual([
+      { startSec: 0.8, endSec: 4.2 },
+      { startSec: 6.5, endSec: 10.2 },
+    ]);
+
+    const shots = [
+      shot(1, 5, "你不是外星来的吗？梗全黄了。"),
+      shot(2, 6, "果柄还是青的，断面还在渗汁。"),
+    ];
+    const aligned = alignWindowCuesToSpeechIntervals(shots, 0, 11.0, intervals, splitViralCaptionChunks);
+    expect(aligned).not.toBeNull();
+    expect(aligned!.length).toBeGreaterThanOrEqual(3);
+    // First caption waits for real speech onset (~0.8s), never popping at 0.05s during silence
+    expect(aligned![0].startTime).toBeGreaterThanOrEqual(0.7);
+    // No caption straddles the 4.2-6.5s silent hologram scan window
+    const spansSilentGap = aligned!.some((c) => c.startTime < 4.5 && c.endTime > 6.2);
+    expect(spansSilentGap).toBe(false);
+    // Strictly monotonic non-overlapping
+    for (let i = 1; i < aligned!.length; i++) {
+      expect(aligned![i].startTime).toBeGreaterThanOrEqual(aligned![i - 1].endTime);
+    }
+    // Falls back gracefully when speech detection yields nothing
+    const fallback = buildSyncedFilmSubtitleCuesForWindow(shots, 0, 11.0, []);
+    expect(fallback.length).toBeGreaterThan(0);
+  });
+
+  it("aligns script chunks to ASR word timestamps while preserving exact script spelling", () => {
+    const cues = alignPiecesToAsrWords(
+      ["这盒樱桃29.9元", "果柄还是青的"],
+      [
+        { text: "这盒", startSec: 0.5, endSec: 1.0 },
+        { text: "樱桃", startSec: 1.0, endSec: 1.6 },
+        { text: "二十九块九", startSec: 1.6, endSec: 2.5 },
+        { text: "果柄", startSec: 3.8, endSec: 4.3 },
+        { text: "还是", startSec: 4.3, endSec: 4.7 },
+        { text: "青的", startSec: 4.7, endSec: 5.2 },
+      ],
+      10,
+      6,
+    );
+    expect(cues).not.toBeNull();
+    expect(cues![0].text).toBe("这盒樱桃29.9元");
+    expect(cues![0].startTime).toBeCloseTo(10.5, 1);
+    expect(cues![1].text).toBe("果柄还是青的");
+    expect(cues![1].startTime).toBeCloseTo(13.8, 1);
+  });
+
+  it("generates crisp boxless viral ASS with spring pop-in animation and numeric gold accent", () => {
+    const ass = buildFilmViralAss(
+      [{ text: "这盒只要29.9元，果柄青绿。", startTime: 1.0, endTime: 3.0 }],
+      720,
+      1280,
+    );
+    expect(ass).toContain("Style: Viral,");
+    expect(ass).toContain(",-1,0,0,0,"); // Bold enabled
+    expect(ass).toContain(",1,"); // BorderStyle=1 (outlined, no black box)
+    expect(ass).toContain("\\fscx93\\fscy93\\t(0,65,\\fscx103\\fscy103)");
+    expect(ass).toContain("\\1c&H0048E0FF&}29.9元");
+    expect(ass).not.toContain("果柄青绿。"); // trailing period stripped
   });
 });

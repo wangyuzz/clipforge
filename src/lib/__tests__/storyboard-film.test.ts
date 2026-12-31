@@ -10,7 +10,11 @@ import {
   resolveFilmModel,
   modelMaxSeconds,
   FILM_MAX_SECONDS,
+  FILM_TARGET_MAX_SECONDS,
+  FILM_SEGMENTED_MAX_SECONDS,
   FILM_FALLBACK_MODEL,
+  shouldUsePreviousTail,
+  detectFilmVisualStyle,
   estimateFilmSpend,
   parseUnitUsd,
 } from "@/lib/storyboard-film";
@@ -463,5 +467,53 @@ describe("多场次连贯拼接音频响度拉平与写实声音引导", () => {
     expect(p).toContain("场尾衔接要求");
     expect(p).toContain("结尾笑着指左下角小黄车");
     expect(p).toContain("画面以 @图片4 为基准");
+  });
+
+  it("方案 A 90s 上限（容错 95s）：12 镜 90s 脚本分段在每场 4-15s 内，且在硬切/场景切换边界智能不传旧尾帧", () => {
+    expect(FILM_TARGET_MAX_SECONDS).toBe(90);
+    expect(FILM_SEGMENTED_MAX_SECONDS).toBe(95);
+
+    const shots90: Shot[] = [
+      mkShot({ shotId: 1, duration: 7, sceneId: "s1_room", sceneRole: "main", continuity: "hard_cut", description: "外星人冷蓝光开场" }),
+      mkShot({ shotId: 2, duration: 8, sceneId: "s1_room", sceneRole: "main", continuity: "continue", description: "同房间继续对话" }),
+      mkShot({ shotId: 3, duration: 7, sceneId: "s2_shop", sceneRole: "cutaway", continuity: "hard_cut", description: "硬切水果店反差案例" }),
+      mkShot({ shotId: 4, duration: 8, sceneId: "s2_shop", sceneRole: "cutaway", continuity: "continue", description: "水果店老板摊手" }),
+      mkShot({ shotId: 5, duration: 8, sceneId: "s3_macro", sceneRole: "visualization", continuity: "hard_cut", description: "樱桃果皮微距全息扫描" }),
+      mkShot({ shotId: 6, duration: 7, sceneId: "s1_room", sceneRole: "main", continuity: "return", description: "切回主场景对话" }),
+      mkShot({ shotId: 7, duration: 8, sceneId: "s1_room", sceneRole: "product", continuity: "continue", description: "手掰果肉爆汁" }),
+      mkShot({ shotId: 8, duration: 7, sceneId: "s4_warehouse", sceneRole: "cutaway", continuity: "hard_cut", description: "源头冷链仓库直发" }),
+      mkShot({ shotId: 9, duration: 8, sceneId: "s1_room", sceneRole: "reaction", continuity: "return", description: "真香表情特写" }),
+      mkShot({ shotId: 10, duration: 7, sceneId: "s1_room", sceneRole: "product", continuity: "continue", description: "满碗展示" }),
+      mkShot({ shotId: 11, duration: 8, sceneId: "s1_room", sceneRole: "main", continuity: "continue", description: "双人互动" }),
+      mkShot({ shotId: 12, duration: 7, sceneId: "s1_room", sceneRole: "main", continuity: "continue", description: "结尾促单" }),
+    ];
+
+    expect(filmTotalSeconds(shots90)).toBe(90);
+    expect(shouldUsePreviousTail(shots90[0], shots90[1])).toBe(true); // same scene continue
+    expect(shouldUsePreviousTail(shots90[1], shots90[2])).toBe(false); // hard_cut to cutaway
+    expect(shouldUsePreviousTail(shots90[4], shots90[5])).toBe(false); // return from visualization
+    expect(detectFilmVisualStyle(shots90)).toBe("cinematic");
+
+    const segs = planFilmSegments(shots90, 15);
+    expect(segs.length).toBeGreaterThanOrEqual(6);
+    expect(segs.every((s) => s.duration >= 4 && s.duration <= 15)).toBe(true);
+
+    const cutPrompt = buildStoryboardFilmPrompt(
+      [shots90[2], shots90[3]],
+      undefined,
+      { productImage: true, previousTail: false },
+      {
+        targetSeconds: 15,
+        sceneContext: {
+          sceneIndex: 2,
+          sceneCount: segs.length,
+          isSceneCut: true,
+          previousLastLine: "我先带你看看别人怎么挑",
+        },
+      },
+    );
+    expect(cutPrompt).toContain("跨场跳切叙事");
+    expect(cutPrompt).toContain("严禁把上一场旧房间强行拖进新画面");
+    expect(cutPrompt).toContain("电影级商业广告摄影质感");
   });
 });

@@ -194,7 +194,7 @@ export default function ScriptPage() {
       // topic projects use /api/topic/script (no product needed); otherwise use the commerce script engine
       const endpoint = isTopic ? "/api/topic/script" : "/api/llm/script";
       const existingDur = scripts[selectedScript]?.totalDuration ?? 0;
-      const defaultTargetDuration = existingDur >= 15 && existingDur <= 60 ? existingDur : 25;
+      const defaultTargetDuration = existingDur >= 15 && existingDur <= 95 ? Math.min(existingDur, 90) : 30;
       const payload = isTopic
         ? {
             projectId: id,
